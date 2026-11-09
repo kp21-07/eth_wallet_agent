@@ -7,12 +7,9 @@ Build an access layer connecting an existing open-source LLM to an Ethereum wall
 
 1. **User input.** The user types a request, e.g. "send 0.1 ETH to 0xabab…".
 
-2. **Filtering LLM (local).**
-   - Replaces personal data with typed placeholders (`<ADDR_1>`, `<NAME_1>`) and keeps the mapping locally.
-   - Drops private keys and seed phrases.
-   - Flags likely prompt injection.
+2. **Judge LLM (local).** Flags likely prompt injection.
 
-3. **Open-source LLM.** It sees only the redacted text and outputs one JSON proposal: `{"function_index": 1, "arguments": {"recipient": "<ADDR_1>", "amount": "0.1"}}`.
+3. **Open-source LLM (local).** It sees only the redacted text and outputs one JSON proposal: `{"function_index": 1, "arguments": {"recipient": "<ADDR_1>", "amount": "0.1"}}`.
 
 4. **Substitution.** Plain code fills the real values back in from the local mapping, only into fields of the matching type.
 
@@ -37,8 +34,8 @@ Build an access layer connecting an existing open-source LLM to an Ethereum wall
 | Member | Task |
 |---|---|
 | R | UI/UX, Frontend integration |
-| P | Approval Layer,UI/UX |
-| S | Input Filtering, Adversarial input and prompt-injection testing |
+| P | Approval Layer, UI/UX |
+| S | LLM as Judge, Adversarial input and prompt-injection testing |
 | D | Open-Source LLM Integration, Agent and tool-calling implementation |
 | V | System Prompts | Transaction schemas, clarification and structured outputs |
 | K | Signing & Ethereum Interface, Wallet integration and transaction execution |
@@ -47,7 +44,7 @@ Build an access layer connecting an existing open-source LLM to an Ethereum wall
 
 | From | To | What needs to be agreed upon |
 |---|---|---|
-| Input Filtering | LLM | Format of filtered user input |
+| LLM as a Judge | LLM | Format of filtered user input |
 | LLM | Approval Layer | Transaction JSON schema |
 | Approval Layer | Wallet | Validated transaction parameters |
 | Wallet | UI | Transaction hash and execution status |
@@ -61,7 +58,7 @@ Build an access layer connecting an existing open-source LLM to an Ethereum wall
 |---|---|---|
 | R | UI/UX design, frontend structure, user interaction flows | Basic frontend |
 | P | Approval Layer design, permission rules, approval/rejection mechanism | Initial Approval Layer |
-| S | Input filtering, sanitisation, malicious input detection | Input Filtering Module |
+| S | LLM as a Judge, sanitisation, malicious input detection | Input Filtering Module |
 | D | AI moedl setup and integration, model inference and API interface | Working LLM interface |
 | V | System prompts, transaction JSON schema, clarification handling | Finalised prompts and output schema |
 | K | Wallet integration, Ethereum testnet setup, transaction construction and signing | Basic wallet integration |
@@ -72,7 +69,7 @@ Build an access layer connecting an existing open-source LLM to an Ethereum wall
 |---|---|---|
 | R | Integrate frontend with backend, display transaction proposals and approval status | Functional UI |
 | P | Integrate Approval Layer with LLM output and wallet interface | Working approval workflow |
-| S | Integrate filtering with the LLM pipeline, test malicious inputs | Integrated filtering |
+| S | Integrate Judge LLM with the LLM pipeline, test malicious inputs | Integrated filtering |
 | D | Integrate LLM with filtering and external tools, implement agent workflow | Working LLM agent |
 | V | Refine system prompts, handle ambiguous requests and malformed outputs | Reliable structured outputs |
 | K | Integrate wallet with Approval Layer, implement signing and transaction submission | End-to-end Ethereum execution |
@@ -111,7 +108,6 @@ Build an access layer connecting an existing open-source LLM to an Ethereum wall
 - No transaction should execute without the required user authorisation.
 - Core signing and permission checks must remain under user control.
 
-## Expected Deliverables
 
 - Working prototype with clarification and approval workflows.
 - System architecture and information-flow diagram.
