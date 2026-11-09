@@ -1,0 +1,219 @@
+import { useEffect, useState } from "react";
+import { getReview, authorise, reportResult } from "../api.js";
+import { sendWithMetaMask } from "../wallet.js";
+
+// "review & sign" screen (design 02). Opens over the console.
+//
+// Shows three columns side by side so the user can compare them:
+//   MODEL PROPOSED  — what the LLM suggested
+//   YOU AUTHORISED  — what the user confirmed
+//   WILL BE SIGNED  — what is actually in the transaction
+//
+// Signing steps when the user presses "sign":
+//   1. backend re-checks and returns the exact tx      (authorise)
+//   2. MetaMask shows its popup, signs and broadcasts   (sendWithMetaMask)
+//   3. backend is told the tx hash                      (reportResult)
+export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned }) {
+  const [review, setReview] = useState(null);
+  const [typed, setTyped] = useState("");
+  const [showRaw, setShowRaw] = useState(false);
+  const [step, setStep] = useState("idle"); // "idle" | "checking" | "metamask"
+  const [error, setError] = useState(null);
+
+  const busy = step !== "idle";
+
+  // Load the review data.
+  useEffect(() => {
+    getReview(proposalId)
+      .then(setReview)
+      .catch((e) => setError(e.message));
+  }, [proposalId]);
+
+  // Escape closes the screen (unless we're in the middle of signing).
+  useEffect(() => {
+    function onKey(event) {
+      if (event.key === "Escape" && !busy) onClose();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
+
+  // Is the typed amount right? (The backend checks again; this just enables the button.)
+  let amountOk = true;
+  if (review && review.require_typed_amount) {
+    amountOk = typed.trim() !== "" && Number(typed) === Number(review.will_sign.amount);
+  }
+  const canSign = review && review.all_match && amountOk && !busy;
+
+  async function sign() {
+    if (!canSign) return;
+    setError(null);
+    let sentToWallet = false;
+
+    try {
+      setStep("checking");
+      const { tx } = await authorise(proposalId, typed.trim());
+
+      setStep("metamask");
+      sentToWallet = true;
+      const txHash = await sendWithMetaMask(tx);
+
+      await reportResult(proposalId, { tx_hash: txHash, error: null });
+      onSigned(proposalId, txHash);
+    } catch (e) {
+      setError(e.message);
+      setStep("idle");
+      // Let the backend release the reserved spend if the wallet step failed.
+      if (sentToWallet) reportResult(proposalId, { tx_hash: null, error: e.message }).catch(() => {});
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-10 flex flex-col bg-bg">
+      {/* Header */}
+      <header className="flex items-center gap-4 border-b border-line px-5 py-3">
+        <span className="font-bold text-muted">▌efw</span>
+        <span className="text-muted">{sessionTitle}</span>
+      </header>
+
+      <div className="flex-1 overflow-y-auto px-4 py-14">
+        <div className="mx-auto max-w-3xl rounded-md border border-line bg-panel">
+          {/* Title row */}
+          <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            <h1 className="text-base font-semibold">review &amp; sign</h1>
+            {review &&
+              (review.all_match ? (
+                <span className="text-green">✓ all match</span>
+              ) : (
+                <span className="text-red">✗ mismatch</span>
+              ))}
+          </div>
+
+          {!review && !error && <div className="px-5 py-6 text-muted">loading…</div>}
+
+          {review && (
+            <>
+              {/* Three columns */}
+              <div className="grid grid-cols-1 border-b border-line sm:grid-cols-3">
+                <Column color="text-blue" title="MODEL PROPOSED">
+                  <div>{review.proposed.amount} {review.proposed.asset}</div>
+                  <div>→ {review.proposed.to}</div>
+                </Column>
+                <Column color="text-amber" title="YOU AUTHORISED">
+                  <div>
+                    {review.authorised.amount} {review.authorised.asset}, {review.authorised.times}
+                  </div>
+                  <div>→ {review.authorised.to}</div>
+                </Column>
+                <Column color="text-green" title="WILL BE SIGNED">
+                  <div>
+                    {review.will_sign.amount} {review.will_sign.asset} · fee ≤ {review.will_sign.max_fee}
+                  </div>
+                  {/* Full address, so the user can compare it with MetaMask's popup */}
+                  <div className="break-all">→ {review.will_sign.to_address}</div>
+                </Column>
+              </div>
+
+              {/* Provenance warning: untrusted content was involved */}
+              {review.tainted && (
+                <div className="border-b border-line px-5 py-3 text-amber">
+                  ⚠ built from untrusted content ({review.tainted_source}). Check the address
+                  above matches what the sender told you.
+                </div>
+              )}
+
+              {/* Mismatches, if the backend found any */}
+              {review.mismatches.length > 0 && (
+                <ul className="border-b border-line px-5 py-3 text-red">
+                  {review.mismatches.map((m, i) => (
+                    <li key={i}>✗ {m}</li>
+                  ))}
+                </ul>
+              )}
+
+              {/* What becomes public vs stays private */}
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-5 py-4">
+                <span>
+                  <span className="text-amber">public</span>{" "}
+                  <span className="text-muted">{review.public.join(", ")}</span>
+                </span>
+                <span>
+                  <span className="text-green">private</span>{" "}
+                  <span className="text-muted">{review.private.join(", ")}</span>
+                </span>
+                <button onClick={() => setShowRaw(!showRaw)} className="ml-auto text-muted underline">
+                  {showRaw ? "hide raw tx" : "raw tx"}
+                </button>
+              </div>
+
+              {showRaw && (
+                <pre className="overflow-x-auto border-b border-line px-5 py-4 text-xs text-muted">
+                  {JSON.stringify(review.tx, null, 2)}
+                </pre>
+              )}
+
+              {/* Typed amount + sign / cancel */}
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  sign();
+                }}
+                className="flex flex-wrap items-center gap-3 px-5 py-4"
+              >
+                {review.require_typed_amount && (
+                  <label className="flex w-64 items-center gap-3 rounded border border-line px-3 py-2">
+                    <span className="text-xs leading-tight text-muted">
+                      type
+                      <br />
+                      amount
+                    </span>
+                    <input
+                      value={typed}
+                      onChange={(event) => setTyped(event.target.value)}
+                      placeholder={review.will_sign.amount}
+                      disabled={busy}
+                      autoFocus
+                      className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted/40"
+                    />
+                    {amountOk && <span className="text-green">✓</span>}
+                  </label>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={!canSign}
+                  className="rounded bg-green px-4 py-2 font-semibold text-bg hover:brightness-110 disabled:opacity-40"
+                >
+                  sign ⏎
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={busy}
+                  className="rounded border border-line px-4 py-2 text-muted hover:text-text disabled:opacity-40"
+                >
+                  cancel
+                </button>
+
+                {step === "checking" && <span className="text-muted">checking with approval layer…</span>}
+                {step === "metamask" && <span className="text-amber">confirm in MetaMask…</span>}
+              </form>
+            </>
+          )}
+
+          {error && <div className="border-t border-line px-5 py-3 text-red">✗ {error}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// One of the three comparison columns.
+function Column({ color, title, children }) {
+  return (
+    <div className="flex flex-col gap-1.5 border-line px-5 py-4 sm:border-l sm:first:border-l-0">
+      <div className={"text-xs tracking-widest " + color}>{title}</div>
+      {children}
+    </div>
+  );
+}

@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+/*
+  Colour palette taken from the designs.
+  Use them in JSX like: bg-bg, bg-panel, border-line, text-muted, text-green ...
+*/
+@theme {
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+
+  --color-bg: #0a0c0e;       /* page background */
+  --color-panel: #0f1316;    /* cards, sidebar items */
+  --color-line: #232a30;     /* borders */
+  --color-text: #d6dde3;     /* normal text */
+  --color-muted: #7d8790;    /* secondary text */
+
+  --color-green: #86e08f;    /* user, success, primary button */
+  --color-amber: #e3b341;    /* questions, warnings, untrusted */
+  --color-blue: #79c0ff;     /* labels from efw */
+  --color-red: #f47067;      /* blocked, errors */
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 14px;
+}
