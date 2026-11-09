@@ -184,13 +184,6 @@ def validate_args(fn_idx, args):
             if not isinstance(args[0], dict) or not args[0]:
                 raise ValueError("Invalid transaction")
         case 7:
-            if not isinstance(args[0], str) or not args[0]:
-                raise ValueError("Invalid token")
-
-            args[1] = parse_address(args[1])
-            parse_eth_amount(args[2])
-
-        case 7:
             if not (isinstance(args[0], str) and isinstance(args[1], str) and isinstance(args[2], int)):
                 raise ValueError("Invalid arguments to prepare_eth_transaction")
 
