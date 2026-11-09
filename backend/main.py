@@ -5,7 +5,7 @@ from interface import EthInterface
 from agent import model
 from agent import read_file_to_string
 
-def main(eth: EthInterface):
+def main(eth: EthInterface, llm_json: str, handlers: dict):
     
     try:
         approval_manager = ApprovalManager()
@@ -52,9 +52,13 @@ def main(eth: EthInterface):
         return {"status" : "ERROR", "message" : str(e)}
 
 if __name__ == '__main__':
-    prompt = read_file_to_string("prompts/prompt.txt")
-    llm_json = model(prompt, 0)
-    print(llm_json)
+    
+    prompt = input("Enter Prompt for the Model:\n")
+    llm_json = model(prompt, "0")
+
+    if not llm_json:
+        exit()
+
     w3 = Web3(HTTPProvider("http://127.0.0.1:8545"))
     eth = EthInterface(w3)
 
@@ -70,4 +74,5 @@ if __name__ == '__main__':
         8: eth.read_transaction_details,
         9: eth.read_transaction_status,
     }
-    print(main(eth))
+
+    print(main(eth, llm_json, handlers))

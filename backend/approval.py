@@ -1,6 +1,7 @@
 import json
 import re
 from dataclasses import dataclass
+from config import Config
 
 # ╔═══════════════════════════════════════════════════════════════╗
 # ║                     TRASACTION VALIDATION                     ║
@@ -14,29 +15,27 @@ class ProposedTx:
     fn_args: list
 
 FUNCTION_REGISTRY = {
-    0: ("read_balance_wei",                 1),
-    1: ("read_balance_eth",                 1),
-    2: ("read_gas_price_wei",               0),
-    3: ("read_gas_price_gwei",              0),
-    4: ("estimate_gas",                     1),
-    5: ("estimate_transaction_fee_wei",     1),
-    6: ("estimate_transaction_fee_eth",     1),
-    7: ("prepare_eth_transaction",          3),
-    8: ("read_transaction_details",         1),
-    9: ("read_transaction_status",          1)
+    0: ("read_balance_wei",             1),
+    1: ("read_balance_eth",             1),
+    2: ("read_gas_price_wei",           0),
+    3: ("read_gas_price_gwei",          0),
+    4: ("estimate_gas",                 1),
+    5: ("estimate_transaction_fee_wei", 1),
+    6: ("estimate_transaction_fee_eth", 1),
+    7: ("prepare_eth_transaction",      3),
+    8: ("read_transaction_details",     1),
+    9: ("read_transaction_status",      1)
 }
 
 # {
 #     "0": {
 #         "fn_index": 2,
-#         "fn_name": "resolve_ens",
-#         "arg_0": "vitalik.eth"
+#         "fn_name": "read_gas_price_wei",
 #     },
 #     "1": {
-#         "fn_index": 4,
-#         "fn_name": "prepare_eth_transfer",
-#         "arg_0": "$OUT_0",
-#         "arg_1": "0.5"
+#         "fn_index": 1,
+#         "fn_name": "read_balance_eth",
+#         "arg_0": "0x1111111111111111111111111111111111111111"
 #     }
 # }
 
@@ -218,7 +217,7 @@ def process_txs(txs: list[ProposedTx], handlers: dict):
                 args[i] = outputs[ref_step]
 
             if isinstance(arg, str) and arg == "$ACTIVE_WALLET":
-                args[i] = "0x123456789123456789123456789123456789abcd"
+                args[i] = Config.active_wallet
 
         result = process_tx(tx, args, handlers)
 
