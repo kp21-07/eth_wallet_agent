@@ -2,6 +2,8 @@ from web3 import Web3, HTTPProvider
 from approval import ApprovalManager
 from approval import parse_transactions, process_txs
 from interface import EthInterface
+from agent import model
+from agent import read_file_to_string
 
 def main(eth: EthInterface):
     
@@ -50,22 +52,11 @@ def main(eth: EthInterface):
         return {"status" : "ERROR", "message" : str(e)}
 
 if __name__ == '__main__':
-
-    llm_json = """
-    {
-        "0" : {
-            "fn_index" : 7,
-            "fn_name" : "prepare_eth_transaction",
-            "arg_0" : "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
-            "arg_1" : "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
-            "arg_2" : 1
-        }
-    }
-    """
-
+    prompt = read_file_to_string("prompts/prompt.txt")
+    llm_json = model(prompt, 0)
+    print(llm_json)
     w3 = Web3(HTTPProvider("http://127.0.0.1:8545"))
     eth = EthInterface(w3)
-
 
     handlers = {
         0: eth.read_balance_wei,

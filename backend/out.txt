@@ -1,0 +1,8 @@
+Status Code: 200
+Ram spike: 0
+Elapsed Time: 0:00:26.071382
+Output JSON:
+{"0":{"fn_index":1,"fn_name":"read_balance_eth","arg_0":"$ACTIVE_WALLET"}}
+
+{"0":{"fn_index":1,"fn_name":"read_balance_eth","arg_0":"$ACTIVE_WALLET"}}
+{'status': 'COMPLETED', 'outputs': [0]}

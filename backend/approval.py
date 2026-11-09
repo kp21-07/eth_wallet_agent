@@ -217,6 +217,9 @@ def process_txs(txs: list[ProposedTx], handlers: dict):
 
                 args[i] = outputs[ref_step]
 
+            if isinstance(arg, str) and arg == "$ACTIVE_WALLET":
+                args[i] = "0x123456789123456789123456789123456789abcd"
+
         result = process_tx(tx, args, handlers)
 
         outputs.append(result)
