@@ -1,19 +1,12 @@
-from approval_layer.approval import ApprovalManager, PreparedTransaction
-from approval_layer.parser import ProposedTx, parse_transactions, process_txs
+from web3 import Web3, HTTPProvider
+from approval import ApprovalManager
+from approval import parse_transactions, process_txs
+from interface import EthInterface
 
-class Signer:
-    def __init__(self):
-        pass
-
-    def sign_transaction(self, tx: PreparedTransaction):
-        return (tx.transaction, True)
-
-def main():
+def main(eth: EthInterface):
     
     try:
         approval_manager = ApprovalManager()
-
-        signer = Signer()
 
         txs = parse_transactions(llm_json)
 
@@ -24,7 +17,7 @@ def main():
 
         prepared_txs = [
             output for output in outputs
-            if isinstance(output, PreparedTransaction)
+            if isinstance(output, dict)
         ]
 
         # No transaction preparation required
@@ -47,7 +40,7 @@ def main():
         
         # Sign the transactions
         signed_txs = [
-            signer.sign_transaction(tx)
+            eth.sign_and_send_transaction(tx)
             for tx in prepared_txs
         ]
 
@@ -56,38 +49,34 @@ def main():
     except Exception as e:
         return {"status" : "ERROR", "message" : str(e)}
 
-def get_eth_balance():
-    pass
-
-def get_erc20_balance(s: str):
-    pass
-
 if __name__ == '__main__':
 
     llm_json = """
     {
-        "0": {
-            "fn_index": 0,
-            "fn_name": "get_eth_balance"
-        },
-        "1": {
-            "fn_index": 1,
-            "fn_name": "get_erc20_balance",
-            "arg_0": "Hi"
+        "0" : {
+            "fn_index" : 7,
+            "fn_name" : "prepare_eth_transaction",
+            "arg_0" : "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+            "arg_1" : "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+            "arg_2" : 1
         }
     }
     """
 
+    w3 = Web3(HTTPProvider("http://127.0.0.1:8545"))
+    eth = EthInterface(w3)
+
+
     handlers = {
-        0: get_eth_balance,
-        1: get_erc20_balance,
-    #     2: resolve_ens,
-    #     3: estimate_gas_and_simulate,
-    #     4: prepare_eth_transfer,
-    #     5: prepare_erc20_transfer,
-    #     6: prepare_erc20_approve,
-    #     7: store_local_private_note,
-    #     8: explain_action,
-    #     9: request_clarification
+        0: eth.read_balance_wei,
+        1: eth.read_balance_eth,
+        2: eth.read_gas_price_wei,
+        3: eth.read_gas_price_gwei,
+        4: eth.estimate_gas,
+        5: eth.estimate_transaction_fee_wei,
+        6: eth.estimate_transaction_fee_eth,
+        7: eth.prepare_eth_transaction,
+        8: eth.read_transaction_details,
+        9: eth.read_transaction_status,
     }
-    print(main())
+    print(main(eth))

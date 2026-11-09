@@ -1,7 +1,6 @@
 import json
 import re
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
 
 # ╔═══════════════════════════════════════════════════════════════╗
 # ║                     TRASACTION VALIDATION                     ║
@@ -15,16 +14,16 @@ class ProposedTx:
     fn_args: list
 
 FUNCTION_REGISTRY = {
-    0: ("get_eth_balance", 0),
-    1: ("get_erc20_balance", 1),
-    2: ("resolve_ens", 1),
-    3: ("estimate_gas_and_simulate", 3),
-    4: ("prepare_eth_transfer", 2),
-    5: ("prepare_erc20_transfer", 3),
-    6: ("prepare_erc20_approve", 3),
-    7: ("store_local_private_note", 2),
-    8: ("explain_action", 1),
-    9: ("request_clarification", 1)
+    0: ("read_balance_wei",                 1),
+    1: ("read_balance_eth",                 1),
+    2: ("read_gas_price_wei",               0),
+    3: ("read_gas_price_gwei",              0),
+    4: ("estimate_gas",                     1),
+    5: ("estimate_transaction_fee_wei",     1),
+    6: ("estimate_transaction_fee_eth",     1),
+    7: ("prepare_eth_transaction",          3),
+    8: ("read_transaction_details",         1),
+    9: ("read_transaction_status",          1)
 }
 
 # {
@@ -174,39 +173,17 @@ def validate_args(fn_idx, args):
 
     match fn_idx:
 
-        case 0:
+        case 0 | 1:
+            if not isinstance(args[0], str) or not args[0]:
+                raise ValueError("Invalid address")
+
+        case 2 | 3:
             pass
 
-        case 1:
-            if not isinstance(args[0], str) or not args[0]:
-                raise ValueError("Invalid token")
-
-        case 2:
-            if not isinstance(args[0], str) or not args[0]:
-                raise ValueError("Invalid ENS domain")
-
-        case 3:
-            args[0] = parse_address(args[0])
-            parse_eth_amount(args[1])
-
-            if not isinstance(args[2], str):
-                raise ValueError("Invalid calldata")
-
-            if not re.fullmatch(r"0x(?:[0-9a-fA-F]{2})*", args[2]):
-                raise ValueError("Invalid hex calldata")
-
-        case 4:
-            args[0] = parse_address(args[0])
-            parse_eth_amount(args[1])
-
-        case 5:
-            if not isinstance(args[0], str) or not args[0]:
-                raise ValueError("Invalid token")
-
-            args[1] = parse_address(args[1])
-            parse_eth_amount(args[2])
-
-        case 6:
+        case 4 | 5 | 6:
+            if not isinstance(args[0], dict) or not args[0]:
+                raise ValueError("Invalid transaction")
+        case 7:
             if not isinstance(args[0], str) or not args[0]:
                 raise ValueError("Invalid token")
 
@@ -214,12 +191,12 @@ def validate_args(fn_idx, args):
             parse_eth_amount(args[2])
 
         case 7:
-            if not all(isinstance(x, str) for x in args):
-                raise ValueError("Invalid note arguments")
+            if not (isinstance(args[0], str) and isinstance(args[1], str) and isinstance(args[2], int)):
+                raise ValueError("Invalid arguments to prepare_eth_transaction")
 
         case 8 | 9:
             if not isinstance(args[0], str) or not args[0]:
-                raise ValueError("Invalid text argument")
+                raise ValueError("Invalid transaction hash")
 
 def process_tx(tx: ProposedTx, args: list, handlers: dict):
 
@@ -253,28 +230,21 @@ def process_txs(txs: list[ProposedTx], handlers: dict):
 
     return outputs
 
-@dataclass(frozen=True)
-class PreparedTransaction:
-    transaction: tuple
-    description: str
-    network: str
-    estimated_fee: str
-
 class ApprovalManager:
 
-    def display_transaction(self, prepared_tx: PreparedTransaction):
+    def display_transaction(self, prepared_tx: dict):
         print("""
         ╔═══════════════════════════════════════════════════════════════╗
         ║                      TRASACTION APPROVAL                      ║
         ╚═══════════════════════════════════════════════════════════════╝
         """)
-        print(f"Description   : {prepared_tx.description}")
-        print(f"Network       : {prepared_tx.network}")
-        print(f"Estimated Fee : {prepared_tx.estimated_fee}")
-        print(f"Transaction   : {prepared_tx.transaction}")
+        print(f"From    : {prepared_tx["from"]}")
+        print(f"To      : {prepared_tx["to"]}")
+        print(f"Value   : {prepared_tx["value"]}")
+        print(f"ChainID : {prepared_tx["chainId"]}")
         print()
         print("<---------------------------|[ --- ]|--------------------------->")
-    def request_approval(self, prepared_tx: PreparedTransaction) -> bool:
+    def request_approval(self, prepared_tx: dict) -> bool:
         self.display_transaction(prepared_tx)
 
         response = input(
