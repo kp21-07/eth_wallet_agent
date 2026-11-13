@@ -1,0 +1,74 @@
+// Small inline SVG icons, used instead of text symbols like ✓ ✗ ⚠ ⏎
+// (those render differently on every OS/font and look out of place).
+// They take the current text colour and size, so put them next to text:
+//   <span className="text-green"><CheckIcon /> all match</span>
+
+function Svg({ children, className = "" }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.25"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={"inline-block h-[1em] w-[1em] shrink-0 align-[-0.15em] " + className}
+    >
+      {children}
+    </svg>
+  );
+}
+
+export function CheckIcon(props) {
+  return (
+    <Svg {...props}>
+      <path d="M20 6 9 17l-5-5" />
+    </Svg>
+  );
+}
+
+export function XIcon(props) {
+  return (
+    <Svg {...props}>
+      <path d="M18 6 6 18M6 6l12 12" />
+    </Svg>
+  );
+}
+
+export function AlertIcon(props) {
+  return (
+    <Svg {...props}>
+      <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+      <path d="M12 9v4M12 17h.01" />
+    </Svg>
+  );
+}
+
+export function ShieldIcon(props) {
+  return (
+    <Svg {...props}>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <path d="m9.5 9.5 5 5M14.5 9.5l-5 5" />
+    </Svg>
+  );
+}
+
+export function EnterIcon(props) {
+  return (
+    <Svg {...props}>
+      <path d="m9 10-5 5 5 5" />
+      <path d="M20 4v7a4 4 0 0 1-4 4H4" />
+    </Svg>
+  );
+}
+
+// Small filled circle, e.g. "connected" status.
+export function Dot({ className = "bg-green" }) {
+  return <span className={"inline-block h-2 w-2 rounded-full " + className} />;
+}
+
+// The green bar in front of "efw".
+export function LogoBar({ className = "bg-green" }) {
+  return <span className={"inline-block h-4 w-1.5 align-[-0.2em] " + className} />;
+}

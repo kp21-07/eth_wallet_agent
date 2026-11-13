@@ -2,8 +2,6 @@
 //  api.js  —  THE ONLY FILE THAT TALKS TO THE PYTHON BACKEND
 // =====================================================================
 //
-//  BACKEND TEAM: everything you need to implement is described here.
-//
 //  - Each function below = one HTTP endpoint on the FastAPI server.
 //  - The comment above each function shows the exact JSON in and out.
 //  - Vite forwards "/api/..." to http://127.0.0.1:8000 (see vite.config.js).
@@ -27,6 +25,10 @@
 //         { "label": "Ravi K.",  "hint": "new" } ] }
 //     -> Clicking option N sends the text "N" (1-based) as a new message.
 //
+//     Without options = free-text question; the user types the answer:
+//     { "type": "clarify", "question": "what is Ravi K.'s address?", "options": [] }
+//     Use this when a field is missing, e.g. a new recipient's address.
+//
 //  3. Proposal (validated by the approval layer, NOT yet signed)
 //     { "type": "proposal",
 //       "id": "a41f",                     // approval request id
@@ -35,8 +37,7 @@
 //       "to_address": "0x9b2E...c41D",    // full address
 //       "fee": "~0.0004 ETH",
 //       "note": "memo stays private",     // optional
-//       "warning": null,                  // optional, e.g. "new address — confirm with the sender first"
-//                                         // if set, UI shows "verify address" instead of "review & sign"
+//       "warning": null,                  // optional, shown in amber, e.g. "new address — not in your address book"
 //       "tainted": false,                 // true if untrusted content was in the model's context
 //       "tainted_source": null,           // e.g. "web page · example-studio.test"
 //       "checks": [                       // approval-layer checks
@@ -150,23 +151,6 @@ export function cancelProposal(proposalId) {
   return request("POST", "/proposals/" + proposalId + "/cancel", {});
 }
 
-// ---------------------------------------------------------------------
-// POST /api/proposals/{id}/verify-address
-// Request:  { "address": "0xAb12...77Ef" }   // what the user got from the sender
-//                                            // through ANOTHER channel (not the web page)
-// Response: { "proposal": <updated proposal message> }
-//           with "warning": null and the recipient check now ok.
-//           If the address does NOT match: HTTP 400 with a message like
-//           "address does not match — do not pay".
-//
-// BACKEND: compare case-insensitively with the proposal's to_address.
-// Optionally add it to the address book. Write it to the audit log.
-// ---------------------------------------------------------------------
-export function verifyAddress(proposalId, address) {
-  if (USE_MOCK) return mock.verifyAddress(proposalId, address);
-  return request("POST", "/proposals/" + proposalId + "/verify-address", { address: address });
-}
-
 // =====================================================================
 //  REVIEW & SIGN  (the screen that opens from "review & sign")
 // =====================================================================
@@ -236,4 +220,169 @@ export function authorise(proposalId, typedAmount) {
 export function reportResult(proposalId, result) {
   if (USE_MOCK) return mock.reportResult(proposalId, result);
   return request("POST", "/proposals/" + proposalId + "/result", result);
+}
+
+// =====================================================================
+//  PERMISSIONS & LIMITS  (the "permissions" page, design 04)
+// =====================================================================
+//
+//  Two things live here:
+//    - the POLICY: global limits every action is checked against
+//    - GRANTS: standing permissions (e.g. "10 USDC every week to ravi.eth")
+//
+//  Limits are numbers in ETH, sent as strings ("0.10") to avoid float issues.
+// ---------------------------------------------------------------------
+
+// ---------------------------------------------------------------------
+// GET /api/policy
+// Response:
+// {
+//   "file": "~/.efw/policy.toml",
+//   "version": 3,
+//   "limits": {
+//     "per_tx_max_eth": "0.10",
+//     "daily_max_eth": "0.25",
+//     "typed_confirm_above_eth": "0.01",
+//     "only_address_book": true,          // only pay address-book recipients
+//     "block_unlimited_approvals": true   // refuse ERC-20 approve(max)
+//   }
+// }
+// ---------------------------------------------------------------------
+export function getPolicy() {
+  if (USE_MOCK) return mock.getPolicy();
+  return request("GET", "/policy");
+}
+
+// ---------------------------------------------------------------------
+// POST /api/policy
+// Request:  { "message": "<text below>", "signature": "0x…" }
+// Response: { "version": 4 }
+//
+// The user signs the new policy in MetaMask (no gas, nothing on-chain).
+// The message looks like this (built by buildPolicyMessage below):
+//
+//     efw policy update
+//     version: 4
+//     {"per_tx_max_eth":"0.10","daily_max_eth":"0.25", ... }
+//
+// BACKEND must:
+//   1. recover the signer from (message, signature) — in Python:
+//        from eth_account import Account
+//        from eth_account.messages import encode_defunct
+//        signer = Account.recover_message(encode_defunct(text=message), signature=signature)
+//   2. check signer == the user's wallet address        (otherwise 403)
+//   3. check version == current version + 1             (stops replaying old policies)
+//   4. read the limits from the JSON line OF THE MESSAGE (not from anywhere else)
+//   5. validate the numbers, save the file, write the audit log
+// ---------------------------------------------------------------------
+export function savePolicy(message, signature) {
+  if (USE_MOCK) return mock.savePolicy(message, signature);
+  return request("POST", "/policy", { message: message, signature: signature });
+}
+
+// Builds the exact text the user signs. Kept here so frontend and backend
+// agree on one format.
+export function buildPolicyMessage(version, limits) {
+  return "efw policy update\nversion: " + version + "\n" + JSON.stringify(limits);
+}
+
+// ---------------------------------------------------------------------
+// GET /api/grants
+// Response:
+// {
+//   "requests": [                     // waiting for the user's decision
+//     { "id": "g9", "session": "rent-monthly",
+//       "summary": "recurring transfer · 10 USDC every week · to ravi.eth · for 8 weeks",
+//       "details": "total exposure: 80 USDC · revocable any time · each payment still checked against limits" }
+//   ],
+//   "active": [
+//     { "id": "g1",
+//       "scope": "native transfer", "target": "address book",
+//       "limit": "0.10/tx · 0.25/day",
+//       "used": "0.05 ETH", "used_fraction": 0.2,   // 0..1 for the bar, null = no bar
+//       "expires": "never", "enforced_by": "local policy engine" }
+//   ]
+// }
+// ---------------------------------------------------------------------
+export function getGrants() {
+  if (USE_MOCK) return mock.getGrants();
+  return request("GET", "/grants");
+}
+
+// POST /api/grants/{id}/revoke          Response: { "ok": true }
+// Must take effect immediately: later actions under this grant are refused.
+export function revokeGrant(grantId) {
+  if (USE_MOCK) return mock.revokeGrant(grantId);
+  return request("POST", "/grants/" + grantId + "/revoke", {});
+}
+
+// POST /api/grants/requests/{id}/approve   Response: { "ok": true }
+// POST /api/grants/requests/{id}/deny      Response: { "ok": true }
+// Approved grants still go through the global limits on every payment.
+export function answerGrantRequest(requestId, approve) {
+  if (USE_MOCK) return mock.answerGrantRequest(requestId, approve);
+  const action = approve ? "/approve" : "/deny";
+  return request("POST", "/grants/requests/" + requestId + action, {});
+}
+
+// =====================================================================
+//  PRIVACY  (the "privacy" page, design 05)
+// =====================================================================
+
+// ---------------------------------------------------------------------
+// GET /api/privacy
+// Response:
+// {
+//   "ledger": {                                 // who can see what
+//     "parties": ["local model", "local node", "logs", "public chain"],
+//     "rows": [
+//       { "data": "private key / seed", "access": ["never", "never", "never", "never"] },
+//       { "data": "request text",       "access": ["yes", "no", "redacted", "no"] },
+//       ...
+//     ]
+//   },
+//   "settings": {
+//     "node": "localhost:8545",      // the local Ethereum node (Anvil)
+//     "redact_logs": true            // strip names/memos before writing logs
+//   }
+// }
+// Everything (model, node, signer) runs on the user's machine, so there
+// are no outside services in the table. The only party outside this
+// machine is the public chain, which sees what any transaction reveals.
+//
+// "access" values are short words. The UI colours them:
+//   "no" / "never" / "n/a"  -> green  (not shared)
+//   anything else           -> amber  (shared, fully or partly: "yes", "hashed"…)
+//
+// BACKEND: build the ledger from the CURRENT settings, so it is always
+// true for how the system is actually running right now.
+// ---------------------------------------------------------------------
+export function getPrivacy() {
+  if (USE_MOCK) return mock.getPrivacy();
+  return request("GET", "/privacy");
+}
+
+// ---------------------------------------------------------------------
+// POST /api/privacy/settings
+// Request:  { "redact_logs": false }
+// Response: { "ok": true }
+// ---------------------------------------------------------------------
+export function saveLogSettings(settings) {
+  if (USE_MOCK) return mock.saveLogSettings(settings);
+  return request("POST", "/privacy/settings", settings);
+}
+
+// ---------------------------------------------------------------------
+// GET /api/audit-log
+// Response: [ { "time": "14:02:12", "event": "PROPOSED", "ref": "a41f",
+//               "text": "transfer 0.05 ETH → \"ravi\"", "by": "model" }, ... ]
+// Oldest first. Append-only, stored on this machine.
+// "event" is one of: PROPOSED, CLARIFIED, VALIDATED, AUTHORISED, SIGNED,
+//                    DISCLOSED, BLOCKED, POLICY
+// "by" is "model", "user" or null.
+// Logs must never contain keys/seeds; with redact_logs on, no names/memos.
+// ---------------------------------------------------------------------
+export function getAuditLog() {
+  if (USE_MOCK) return mock.getAuditLog();
+  return request("GET", "/audit-log");
 }
