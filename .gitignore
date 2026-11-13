@@ -1,4 +1,16 @@
-__pycache__/
 old/
+
+# React
 node_modules/
 dist/
+
+# Python
+__pycache__/
+.venv/
+
+# Vim
+*.swp
+tags
+
+# pytest
+.pytest_cache/

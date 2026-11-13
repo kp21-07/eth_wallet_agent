@@ -1,1 +1,8 @@
-web3
+web3>=8.0.0
+requests>=2.34.2
+beautifulsoup4>=4.15.0
+fastapi>=0.162.6
+uvicorn>=0.54.0
+pydantic>=2.14.3
+# dev
+pytest>=9.2.0

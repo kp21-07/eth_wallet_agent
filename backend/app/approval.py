@@ -1,0 +1,270 @@
+"""Approval layer: never trusts model output.
+
+  parse_transactions()   strict JSON -> list[ProposedTx], structure checked against registry.py
+  canonicalise_txs()     placeholders substituted by type, every argument validated and
+                         converted to a canonical value (lower-case address, int wei, ...)
+  process_txs()          resolves $OUT_n references and runs the registered handlers
+  ApprovalManager        shows the user exactly what will be handed to their wallet
+
+(No spending policies yet: those come in the next pass.)
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
+from typing import Any, Callable
+
+from web3 import Web3
+
+from .config import Config
+from .registry import BY_INDEX, ArgType, FunctionSpec, Kind
+
+
+class ValidationError(ValueError):
+    """Model output rejected. Messages never echo the raw (attacker-influenced) value."""
+
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                     TRANSACTION VALIDATION                    ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
+ACTIVE_WALLET = "$ACTIVE_WALLET"
+OUT_RE = re.compile(r"\$OUT_(0|[1-9][0-9]*)")
+
+
+@dataclass
+class ProposedTx:
+    step: int
+    fn_idx: int
+    fn_name: str
+    fn_args: list[str]                             # raw model output (may hold placeholders)
+    args: list[Any] = field(default_factory=list)  # canonical values, filled by canonicalise_txs
+
+    @property
+    def spec(self) -> FunctionSpec:
+        return BY_INDEX[self.fn_idx]
+
+    @property
+    def kind(self) -> Kind:
+        return self.spec.kind
+
+
+# {"0": {"fn_index": 2, "fn_name": "read_gas_price_wei"},
+#  "1": {"fn_index": 1, "fn_name": "read_balance_eth", "arg_0": "<ADDR_1>"}}
+
+def _no_duplicate_keys(pairs):
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValidationError("duplicate keys in JSON object")
+    return dict(pairs)
+
+
+def _reject_constant(name):
+    raise ValidationError(f"non-finite number {name} not allowed")
+
+
+def strict_json_loads(text: str) -> Any:
+    """json.loads that rejects duplicate keys (last-wins smuggling) and NaN/Infinity."""
+    try:
+        return json.loads(text, object_pairs_hook=_no_duplicate_keys, parse_constant=_reject_constant)
+    except json.JSONDecodeError as e:
+        raise ValidationError(f"Invalid JSON: {e.msg}") from e
+
+
+def parse_transactions(json_string: str, max_steps: int | None = None) -> list[ProposedTx]:
+    max_steps = max_steps or Config.max_steps
+    data = strict_json_loads(json_string)
+
+    if not isinstance(data, dict):
+        raise ValidationError("Root must be a JSON object")
+    if not data:
+        raise ValidationError("Transaction sequence cannot be empty")
+    if len(data) > max_steps:
+        raise ValidationError(f"Too many steps (max {max_steps})")
+    if list(data.keys()) != [str(i) for i in range(len(data))]:
+        raise ValidationError("Execution keys must be sequential")
+
+    txs: list[ProposedTx] = []
+
+    for step, tx in enumerate(data.values()):
+        if not isinstance(tx, dict):
+            raise ValidationError(f"Step {step} must be an object")
+        if "fn_index" not in tx or "fn_name" not in tx:
+            raise ValidationError(f"Missing function metadata at step {step}")
+
+        fn_idx, fn_name = tx["fn_index"], tx["fn_name"]
+        if type(fn_idx) is not int:  # also rejects bool
+            raise ValidationError(f"fn_index at step {step} must be an integer")
+        if fn_idx not in BY_INDEX:
+            raise ValidationError(f"Unknown function index at step {step}")
+        spec = BY_INDEX[fn_idx]
+        if fn_name != spec.name:
+            raise ValidationError(f"Function name mismatch at step {step}")
+        if set(tx.keys()) != {"fn_index", "fn_name", *spec.arg_keys}:
+            raise ValidationError(f"Invalid argument keys at step {step}")
+
+        args = []
+        for key, (_, arg_type) in zip(spec.arg_keys, spec.args):
+            value = tx[key]
+            if not isinstance(value, str):
+                raise ValidationError(f"{key} at step {step} must be a string")
+            if not value.strip():
+                raise ValidationError(f"{key} at step {step} is empty")
+
+            if arg_type is ArgType.TX_REF:
+                m = OUT_RE.fullmatch(value)
+                if not m:
+                    raise ValidationError(f"{key} at step {step} must be a $OUT_n reference")
+                ref = int(m.group(1))
+                if ref >= step:
+                    raise ValidationError(f"Step {step} cannot reference current or future output")
+                if txs[ref].kind is not Kind.PREPARE:
+                    raise ValidationError(f"Step {step} must reference a prepared transaction")
+            elif "$OUT_" in value:
+                # Outputs may only flow into transaction slots. Stops e.g. "amount = my balance".
+                raise ValidationError(f"{key} at step {step} cannot reference another step's output")
+
+            args.append(value)
+
+        txs.append(ProposedTx(step=step, fn_idx=fn_idx, fn_name=fn_name, fn_args=args))
+
+    if any(t.kind is Kind.CLARIFY for t in txs) and len(txs) != 1:
+        raise ValidationError("request_clarification must be the only function")
+
+    return txs
+
+
+def is_clarification(txs: list[ProposedTx]) -> bool:
+    return len(txs) == 1 and txs[0].kind is Kind.CLARIFY
+
+
+# ── argument parsers (return canonical values) ──────────────────────────────
+
+ADDR = re.compile(r"0x[0-9a-fA-F]{40}")
+TXH = re.compile(r"0x[0-9a-fA-F]{64}")
+AMT = re.compile(r"(0|[1-9][0-9]{0,29})(\.[0-9]{1,18})?")
+
+
+def parse_address(v: Any) -> str:
+    if not isinstance(v, str) or not ADDR.fullmatch(v):
+        raise ValidationError("Invalid Ethereum address")
+    if int(v, 16) == 0:
+        raise ValidationError("Zero address is not allowed")
+    body = v[2:]
+    if body != body.lower() and body != body.upper() and not Web3.is_checksum_address(v):
+        raise ValidationError("Address checksum mismatch (possible typo)")
+    return v.lower()
+
+
+def parse_tx_hash(v: Any) -> str:
+    if not isinstance(v, str) or not TXH.fullmatch(v):
+        raise ValidationError("Invalid transaction hash")
+    return v.lower()
+
+
+def parse_eth_amount(v: Any) -> int:
+    """ETH decimal STRING -> int wei. Floats rejected on purpose (precision)."""
+    if not isinstance(v, str) or not AMT.fullmatch(v):
+        raise ValidationError("Invalid ETH amount")
+    whole, _, frac = v.partition(".")
+    wei = int(whole) * 10**18 + int(frac.ljust(18, "0"))
+    if wei <= 0:
+        raise ValidationError("Amount must be greater than zero")
+    return wei
+
+
+Substitute = Callable[[str, ArgType], str]
+
+
+def _identity(value: str, _t: ArgType) -> str:
+    return value
+
+
+def canonicalise_txs(txs: list[ProposedTx], substitute: Substitute | None = None) -> list[ProposedTx]:
+    """Substitute placeholders (by type) and validate every argument.
+
+    `substitute` is privacy.Redactor.substitute in the pipeline; it raises if the
+    model used a placeholder in the wrong slot or produced a raw address.
+    """
+    substitute = substitute or _identity
+    out = []
+    for tx in txs:
+        canonical = []
+        for raw, (name, arg_type) in zip(tx.fn_args, tx.spec.args):
+            match arg_type:
+                case ArgType.TX_REF:
+                    canonical.append(raw)  # resolved at execution time
+                case ArgType.ADDRESS:
+                    if raw == ACTIVE_WALLET:
+                        if name == "target_address":
+                            raise ValidationError("$ACTIVE_WALLET cannot be the recipient")
+                        canonical.append(parse_address(Config.active_wallet))
+                    else:
+                        canonical.append(parse_address(substitute(raw, arg_type)))
+                case ArgType.TX_HASH:
+                    canonical.append(parse_tx_hash(substitute(raw, arg_type)))
+                case ArgType.ETH_AMOUNT:
+                    canonical.append(parse_eth_amount(substitute(raw, arg_type)))
+                case ArgType.TEXT:
+                    canonical.append(substitute(raw, arg_type))
+        out.append(replace(tx, args=canonical))
+    return out
+
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                          EXECUTION                            ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
+def process_txs(txs: list[ProposedTx], handlers: dict[int, Callable]) -> list[Any]:
+    """Run READ and PREPARE steps in order. Nothing here signs or sends."""
+    outputs: list[Any] = []
+    for tx in txs:
+        if tx.kind is Kind.CLARIFY:
+            outputs.append(tx.args[0])
+            continue
+        if tx.fn_idx not in handlers:
+            raise ValidationError(f"No handler registered for {tx.fn_name}")
+        args = [
+            outputs[int(OUT_RE.fullmatch(a).group(1))] if arg_type is ArgType.TX_REF else a
+            for a, (_, arg_type) in zip(tx.args, tx.spec.args)
+        ]
+        outputs.append(handlers[tx.fn_idx](*args))
+    return outputs
+
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                      USER APPROVAL (CLI)                      ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
+def wei_to_eth(wei: int) -> str:
+    return format((Decimal(wei) / Decimal(10**18)).normalize(), "f")
+
+
+class ApprovalManager:
+
+    def display_transaction(self, prepared_tx: dict, warnings: list[str] | None = None):
+        print("""
+        ╔═══════════════════════════════════════════════════════════════╗
+        ║                     TRANSACTION APPROVAL                      ║
+        ╚═══════════════════════════════════════════════════════════════╝
+        """)
+        print(f"From     : {prepared_tx['from']}")
+        print(f"To       : {prepared_tx['to']}")
+        print(f"Value    : {wei_to_eth(prepared_tx['value'])} ETH ({prepared_tx['value']} wei)")
+        print(f"ChainID  : {prepared_tx['chainId']}")
+        print(f"Gas      : {prepared_tx.get('gas')}")
+        if "maxFeePerGas" in prepared_tx:
+            max_fee = prepared_tx["gas"] * prepared_tx["maxFeePerGas"]
+            print(f"Max fee  : {wei_to_eth(max_fee)} ETH")
+        for w in warnings or []:
+            print(f"WARNING  : {w}")
+        print()
+        print("<---------------------------|[ --- ]|--------------------------->")
+
+    def request_approval(self, prepared_tx: dict, warnings: list[str] | None = None) -> bool:
+        self.display_transaction(prepared_tx, warnings)
+        response = input("Do you approve this transaction? (yes/no): ").strip().lower()
+        return response == "yes"

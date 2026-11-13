@@ -1,0 +1,157 @@
+"""Function registry: the SINGLE source of truth for what the model may call.
+
+Everything else is generated from REGISTRY:
+  * the "FUNCTION REGISTRY" section of the system prompt   -> render_prompt_section()
+  * the JSON schema Ollama uses to constrain model output  -> output_json_schema()
+  * argument validation / canonicalisation in approval.py  -> FunctionSpec.args
+  * which EthInterface method executes each step            -> bind_handlers()
+
+To add a function: implement it on EthInterface, then add ONE FunctionSpec here.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+
+
+class ArgType(str, Enum):
+    ADDRESS = "address"        # 0x + 40 hex (or <ADDR_n> placeholder / $ACTIVE_WALLET)
+    TX_HASH = "tx_hash"        # 0x + 64 hex (or <TX_n> placeholder)
+    ETH_AMOUNT = "amount_eth"  # plain decimal string, converted to int wei
+    TX_REF = "transaction"     # "$OUT_n" pointing to an earlier PREPARE step
+    TEXT = "text"              # free text (clarification question only)
+
+
+class Kind(str, Enum):
+    READ = "read"        # runs immediately, no approval needed
+    PREPARE = "prepare"  # builds an UNSIGNED transaction -> needs user approval
+    CLARIFY = "clarify"  # asks the user a question; must be the only step
+
+
+@dataclass(frozen=True)
+class FunctionSpec:
+    index: int
+    name: str
+    args: tuple[tuple[str, ArgType], ...]
+    kind: Kind
+    handler: str | None  # EthInterface method name (None for CLARIFY)
+    description: str
+    arg_notes: dict[str, str] | None = None  # extra hint per arg for the prompt
+
+    @property
+    def arg_keys(self) -> list[str]:
+        return [f"arg_{i}" for i in range(len(self.args))]
+
+
+_TX_NOTE = 'MUST be "$OUT_<n>" of a [ID: 7] step'
+
+REGISTRY: tuple[FunctionSpec, ...] = (
+    FunctionSpec(0, "read_balance_wei", (("address", ArgType.ADDRESS),), Kind.READ,
+                 "read_balance_wei", "Returns the native ETH balance of the address in wei."),
+    FunctionSpec(1, "read_balance_eth", (("address", ArgType.ADDRESS),), Kind.READ,
+                 "read_balance_eth", "Returns the native ETH balance of the address in ETH."),
+    FunctionSpec(2, "read_gas_price_wei", (), Kind.READ,
+                 "read_gas_price_wei", "Returns the current network gas price in wei."),
+    FunctionSpec(3, "read_gas_price_gwei", (), Kind.READ,
+                 "read_gas_price_gwei", "Returns the current network gas price in gwei."),
+    FunctionSpec(4, "estimate_gas", (("transaction", ArgType.TX_REF),), Kind.READ,
+                 "estimate_gas", "Estimates the gas units the transaction would use.",
+                 {"transaction": _TX_NOTE}),
+    FunctionSpec(5, "estimate_transaction_fee_wei", (("transaction", ArgType.TX_REF),), Kind.READ,
+                 "estimate_transaction_fee_wei",
+                 "Estimates the total transaction fee (gas units x gas price) in wei.",
+                 {"transaction": _TX_NOTE}),
+    FunctionSpec(6, "estimate_transaction_fee_eth", (("transaction", ArgType.TX_REF),), Kind.READ,
+                 "estimate_transaction_fee_eth",
+                 "Estimates the total transaction fee (gas units x gas price) in ETH.",
+                 {"transaction": _TX_NOTE}),
+    FunctionSpec(7, "prepare_eth_transaction",
+                 (("source_address", ArgType.ADDRESS), ("target_address", ArgType.ADDRESS),
+                  ("amount_eth", ArgType.ETH_AMOUNT)),
+                 Kind.PREPARE, "prepare_eth_transaction",
+                 "Builds an unsigned native ETH transfer (including its gas estimate). "
+                 "Never signs or sends anything."),
+    FunctionSpec(8, "read_transaction_details", (("tx_hash", ArgType.TX_HASH),), Kind.READ,
+                 "read_transaction_details", "Returns the full details of an on-chain transaction."),
+    FunctionSpec(9, "read_transaction_status", (("tx_hash", ArgType.TX_HASH),), Kind.READ,
+                 "read_transaction_status",
+                 "Returns the status of an on-chain transaction (SUCCESS, FAILED, or PENDING)."),
+    FunctionSpec(10, "request_clarification",
+                 (("missing_or_conflicting_details_question", ArgType.TEXT),), Kind.CLARIFY, None,
+                 "MUST be called when any required parameter is missing, truncated, ambiguous, "
+                 "contradictory, or when the request cannot be served by functions 0-9. When called, "
+                 "this MUST be the ONLY function in the entire JSON output."),
+)
+
+BY_INDEX: dict[int, FunctionSpec] = {s.index: s for s in REGISTRY}
+BY_NAME: dict[str, FunctionSpec] = {s.name: s for s in REGISTRY}
+
+assert len(BY_INDEX) == len(REGISTRY) and len(BY_NAME) == len(REGISTRY), "duplicate registry entry"
+
+
+# ── generated artefacts ─────────────────────────────────────────────────────
+
+def render_prompt_section() -> str:
+    """Text block for the system prompt, e.g.
+
+    [ID: 7] prepare_eth_transaction | Args: 3 (arg_0: source_address, ...)
+      -> Builds an unsigned ...
+    """
+    blocks = []
+    for s in REGISTRY:
+        if s.args:
+            notes = s.arg_notes or {}
+            parts = []
+            for key, (name, _) in zip(s.arg_keys, s.args):
+                parts.append(f"{key}: {name}" + (f", {notes[name]}" if name in notes else ""))
+            sig = f"Args: {len(s.args)} ({', '.join(parts)})"
+        else:
+            sig = "Args: 0"
+        blocks.append(f"[ID: {s.index}] {s.name} | {sig}\n  -> {s.description}")
+    return "\n\n".join(blocks)
+
+
+def _step_schema(s: FunctionSpec) -> dict:
+    props: dict = {
+        "fn_index": {"type": "integer", "enum": [s.index]},
+        "fn_name": {"type": "string", "enum": [s.name]},
+    }
+    for key in s.arg_keys:
+        props[key] = {"type": "string"}
+    return {
+        "type": "object",
+        "properties": props,
+        "required": list(props),
+        "additionalProperties": False,
+    }
+
+
+def output_json_schema(max_steps: int) -> dict:
+    """JSON schema passed to Ollama's `format` field (constrained decoding).
+
+    Keeps the existing {"0": step, "1": step, ...} format. Step "0" is required;
+    later steps are optional. Sequential-key and reference rules are still
+    enforced in approval.parse_transactions — the schema only guarantees shape.
+    """
+    step = {"anyOf": [_step_schema(s) for s in REGISTRY]}
+    return {
+        "type": "object",
+        "properties": {str(i): step for i in range(max_steps)},
+        "required": ["0"],
+        "additionalProperties": False,
+    }
+
+
+def bind_handlers(eth) -> dict[int, callable]:
+    """Map fn_index -> bound EthInterface method. Fails loudly at startup if the
+    registry names a method the interface doesn't have."""
+    handlers = {}
+    for s in REGISTRY:
+        if s.handler is None:
+            continue
+        fn = getattr(eth, s.handler, None)
+        if not callable(fn):
+            raise RuntimeError(f"EthInterface is missing handler '{s.handler}' for {s.name}")
+        handlers[s.index] = fn
+    return handlers
