@@ -140,10 +140,10 @@ def run_pipeline(
     trace["redacted_input"] = red_text
 
     # 4. Judge.
-    verdict = judge.evaluate_intent(red_text, red_external)
-    trace["judge"] = {"decision": verdict.decision, "reason": verdict.reason, "latency": round(verdict.latency, 3)}
-    if not verdict.safe:
-        return _result("BLOCKED", trace, external, reason=f"Request blocked by the safety check: {verdict.reason}")
+    decision, evaluated_text = judge.evaluate_intent(red_text, attached_files=attachments)
+    trace["judge"] = {"decision": decision, "reason": f"intent marked as {decision}"}
+    if decision != "SAFE":
+        return _result("BLOCKED", trace, external, reason=f"Request blocked by the safety check: intent marked as {decision}")
 
     # 5. Agent.
     raw = agent_fn(red_text, session_id, red_external)

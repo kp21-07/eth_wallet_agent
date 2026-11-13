@@ -5,7 +5,6 @@ import json
 import pytest
 
 from app import pipeline
-from app.judge import JudgeResult
 from app.privacy import ExternalContent
 
 ADDR = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
@@ -16,9 +15,9 @@ class FakeJudge:
     def __init__(self, decision="SAFE"):
         self.decision, self.seen = decision, []
 
-    def evaluate_intent(self, text, external=None):
-        self.seen.append((text, external))
-        return JudgeResult(self.decision, "test", 0.0)
+    def evaluate_intent(self, text, *args, **kwargs):
+        self.seen.append((text, kwargs.get("attached_files") or args))
+        return self.decision, text
 
 
 class FakeAgent:
