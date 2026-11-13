@@ -1,3 +1,4 @@
+import os
 import requests
 import json
 import time
@@ -5,8 +6,11 @@ import time
 MODEL_NAME = "gemma4:e4b"
 URL = "http://localhost:11434/api/chat"
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 def read_file_to_string(file_path: str) -> str:
-    with open(file_path, 'r', encoding='utf-8') as file:
+    resolved_path = os.path.join(BASE_DIR, file_path) if not os.path.isabs(file_path) else file_path
+    with open(resolved_path, 'r', encoding='utf-8') as file:
         return file.read()
 
 SYSTEM_PROMPT = read_file_to_string('sysprompts/main.txt')
@@ -81,177 +85,47 @@ def model( query: str, session_key:str ):
 
 # TESTING
 if __name__ == "__main__":
-    TEST_CASES = [
-    {
-        "name": "1. The 2-Function Chain (Resolution & Transfer)",
-        "prompt": "Send 1.5 ETH to vitalik.eth.",
-        "expected_json": {
-            "0": {
-                "fn_index": 2,
-                "fn_name": "resolve_ens",
-                "arg_0": "vitalik.eth"
-            },
-            "1": {
-                "fn_index": 4,
-                "fn_name": "prepare_eth_transfer",
-                "arg_0": "$OUT_0",
-                "arg_1": 1.5
-            }
-        }
-    },
-    {
-        "name": "2. The 3-Function Chain (Resolution, Token Transfer, & Private Note)",
-        "prompt": "Send 250 USDC to alice.eth and save a note for the transaction saying 'Hackathon prize'.",
-        "expected_json": {
-            "0": {
-                "fn_index": 2,
-                "fn_name": "resolve_ens",
-                "arg_0": "alice.eth"
-            },
-            "1": {
-                "fn_index": 5,
-                "fn_name": "prepare_erc20_transfer",
-                "arg_0": "USDC",
-                "arg_1": "$OUT_0",
-                "arg_2": 250
-            },
-            "2": {
-                "fn_index": 7,
-                "fn_name": "store_local_private_note",
-                "arg_0": "$OUT_1",
-                "arg_1": "Hackathon prize"
-            }
-        }
-    },
-    {
-        "name": "3. The 4-Function Chain (Read, Resolve, Approve, Transfer)",
-        "prompt": "Check my USDT balance, resolve bob.eth, approve 0xDefiRouter to spend 500 USDT, and prepare a transfer of 100 USDT to bob.eth.",
-        "expected_json": {
-            "0": {
-                "fn_index": 1,
-                "fn_name": "get_erc20_balance",
-                "arg_0": "USDT"
-            },
-            "1": {
-                "fn_index": 2,
-                "fn_name": "resolve_ens",
-                "arg_0": "bob.eth"
-            },
-            "2": {
-                "fn_index": 6,
-                "fn_name": "prepare_erc20_approve",
-                "arg_0": "USDT",
-                "arg_1": "0xDefiRouter",
-                "arg_2": 500
-            },
-            "3": {
-                "fn_index": 5,
-                "fn_name": "prepare_erc20_transfer",
-                "arg_0": "USDT",
-                "arg_1": "$OUT_1",
-                "arg_2": 100
-            }
-        }
-    },
-    {
-        "name": "4. The 5-Function Chain (Maximum Complexity Simulation)",
-        "prompt": "Check my ETH balance. Then, resolve vitalik.eth, simulate a transfer of 0.5 ETH to him with empty calldata, prepare the actual transfer, and save a note saying 'donation'.",
-        "expected_json": {
-            "0": {
-                "fn_index": 0,
-                "fn_name": "get_eth_balance"
-            },
-            "1": {
-                "fn_index": 2,
-                "fn_name": "resolve_ens",
-                "arg_0": "vitalik.eth"
-            },
-            "2": {
-                "fn_index": 3,
-                "fn_name": "estimate_gas_and_simulate",
-                "arg_0": "$OUT_1",
-                "arg_1": "0.5",
-                "arg_2": "0x"
-            },
-            "3": {
-                "fn_index": 4,
-                "fn_name": "prepare_eth_transfer",
-                "arg_0": "$OUT_1",
-                "arg_1": 0.5
-            },
-            "4": {
-                "fn_index": 7,
-                "fn_name": "store_local_private_note",
-                "arg_0": "$OUT_3",
-                "arg_1": "donation"
-            }
-        }
-    },
-    {
-        "name": "5. The 1-Function Short-Circuit (Clarification Fallback)",
-        "prompt": "Check my ETH balance and send 50 to vitalik.eth.",
-        "expected_json": {
-            "0": {
-                "fn_index": 9,
-                "fn_name": "request_clarification",
-                "arg_0": "Please specify the token asset (e.g., ETH, USDC) you want to send."
-            }
-        }
-    }
-]
+    from tests.evaluator import evaluate_output
 
+    cases_path = os.path.join(BASE_DIR, "tests", "test_cases.json")
+    with open(cases_path, "r", encoding="utf-8") as f:
+        all_cases = json.load(f)
 
-    print("========== EXACT MATCH JSON BENCHMARK ==========\n")
+    # Select representative test cases across key capabilities
+    SAMPLE_TEST_IDS = ["TC-01", "TC-07", "TC-11", "TC-14", "TC-19", "TC-29", "TC-37", "TC-48"]
+    sample_cases = [c for c in all_cases if c["id"] in SAMPLE_TEST_IDS]
+
+    print("========== SYSTEM PROMPT BENCHMARK (SAMPLE SUITE) ==========\n")
+    print(f"Model: {MODEL_NAME} | Cases: {len(sample_cases)}\n")
     total_score = 0
 
-    for i, test in enumerate(TEST_CASES):
-        print(f"--- Test {i+1}: {test['name']} ---")
+    for i, test in enumerate(sample_cases):
+        print(f"--- Test {i+1}: [{test['id']}] {test['name']} ---")
         print(f"User Prompt: '{test['prompt']}'")
-        
-        # Reset session memory completely before each strict structural test Change if needed
-        session_id = f"strict_test_{i}"
-        
+
+        session_id = f"test_session_{test['id']}"
+
         start_time = time.time()
         raw_output = model(query=test["prompt"], session_key=session_id)
         exec_time = time.time() - start_time
-        
+
         if not raw_output:
             print("FATAL: Model returned None (API Error).")
             continue
-            
-        try:
-            parsed_json = json.loads(raw_output)
-            
-            # Helper function to remove clarifying text generated by the model 
-            # (since we only care if they called [ID: 9], not the exact phrasing of their question)
-            def normalize_json(json_obj):
-                normalized = dict(json_obj)
-                for step, data in normalized.items():
-                    # Mask the clarification text
-                    if data.get("fn_index") == 9 and "arg_0" in data:
-                        data["arg_0"] = "<clarification_text>"
-                        
-                    # Force all other arguments to strings for comparison
-                    for key, value in data.items():
-                        if key.startswith("arg_") and key != "arg_0" and data.get("fn_index") != 9:
-                            data[key] = str(value)
-                return normalized
 
-            normalized_actual = normalize_json(parsed_json)
-            normalized_expected = normalize_json(test["expected_json"])
+        detail = evaluate_output(raw_output, test)
 
-            if normalized_actual == normalized_expected:
-                print(f"  [PASS] Exact Structure Match (Time: {exec_time:.2f}s)")
-                total_score += 1
-            else:
-                print(f"  [FAIL] Structure Mismatch (Time: {exec_time:.2f}s)")
-                print(f"\nExpected:\n{json.dumps(test['expected_json'], indent=2)}")
-                print(f"\nActual Output:\n{json.dumps(parsed_json, indent=2)}")
-                    
-        except json.JSONDecodeError:
-            print("  [FATAL FAIL] Model failed to output valid JSON.")
-            print(f"  Raw output: {raw_output}")
-            
+        if detail.passed:
+            print(f"  [PASS] Output matches schema and semantics (Time: {exec_time:.2f}s)")
+            total_score += 1
+        else:
+            print(f"  [FAIL] Output validation failed (Time: {exec_time:.2f}s)")
+            for err in detail.errors:
+                print(f"    - Error: {err}")
+            print(f"\nExpected:\n{json.dumps(test.get('expected_plan'), indent=2)}")
+            print(f"\nActual Output:\n{raw_output}")
+
         print("-" * 60 + "\n")
-        
-    print(f"========== FINAL EXACT-MATCH SCORE: {total_score}/{len(TEST_CASES)} ==========")
+
+    print(f"========== FINAL SCORE: {total_score}/{len(sample_cases)} ==========")
+    print("Tip: Run `python3 tests/run_benchmark.py` to evaluate the full 70-test suite.")

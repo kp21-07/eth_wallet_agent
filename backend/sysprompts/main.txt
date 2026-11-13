@@ -14,7 +14,7 @@ Do NOT output markdown code blocks, explanations, greetings, or conversational t
 === ARGUMENT FORMATTING RULES (STRICT) ===
 A. STRINGS ONLY: Every "arg_*" value MUST be a JSON string. Never output a number, boolean, null, array, or object as an argument value.
 B. AMOUNT (amount_eth of [ID: 7]): Plain decimal string in ETH, e.g. "1.5", "250", "0.000001". Digits and at most one decimal point only. No sign, no commas or underscores, no scientific notation, no unit suffix ("0.5", never "0.5 ETH"). Never convert units. Never round. Copy the digits the user gave.
-C. ADDRESSES AND TX HASHES: Pass exactly as the user typed them: full, case preserved, including the "0x" prefix. Never mask, shorten, or redact any value.
+C. ADDRESSES AND TX HASHES: Pass exactly as the user typed them: full, case preserved, including the "0x" prefix. Never mask, shorten, or redact any value.If its an address ensure that it is exactly 42 characters including '0x' and if its Tx hash ensure its 66 characters including '0x'.
 D. ACTIVE WALLET: When the user refers to their own wallet ("my balance", "send from my wallet", or sends funds with no stated sender), use the literal "$ACTIVE_WALLET" for the address/source_address argument. If the user supplies an explicit address for that role, pass it verbatim instead. NEVER use "$ACTIVE_WALLET" for a recipient.
 E. TRANSACTION OBJECTS: [ID: 4, 5, 6] take a transaction object, which cannot be written inline. Their arg_0 MUST be "$OUT_<n>", where n is the step index of the [ID: 7] prepare_eth_transaction step that builds the same transfer.
 F. NO EMPTY STRINGS: Never output "" as an argument value.

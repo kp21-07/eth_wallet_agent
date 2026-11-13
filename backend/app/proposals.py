@@ -1,0 +1,101 @@
+"""Approval requests ("proposals") waiting for the user.
+
+A proposal stores the EXACT unsigned transaction the approval layer built. The UI
+only ever sends back an id + the typed amount, never transaction fields, so the
+user cannot be tricked into approving one thing while another is executed.
+
+Lifecycle:  pending -> authorised -> signed
+               |  ^          |
+               |  +----------+  (wallet error / user rejected in MetaMask)
+               +-> cancelled / expired
+Each authorisation is single-use; a signed proposal can never be authorised again.
+(Spending limits / policies are not implemented yet.)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+PROPOSAL_TTL = 15 * 60  # seconds a proposal stays valid
+
+
+def action_hash(tx: dict) -> str:
+    """Hash of the canonical unsigned tx. Recomputed at authorise time."""
+    canon = json.dumps(tx, sort_keys=True, separators=(",", ":"))
+    return "0x" + hashlib.sha256(canon.encode()).hexdigest()
+
+
+class ProposalError(Exception):
+    def __init__(self, message: str, status_code: int = 400):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+@dataclass
+class Proposal:
+    id: str
+    session_id: str
+    tx: dict                      # unsigned, hex-encoded wallet request
+    action_hash: str
+    model_args: dict              # what the model proposed (placeholders, raw strings)
+    recipient_source: str | None  # "user" | "external:<src>"
+    tainted: bool
+    warning: str | None           # must be cleared (verify-address) before signing
+    checks: list[dict]
+    message: dict = field(default_factory=dict)  # the chat message dict (kept in sync)
+    status: str = "pending"
+    created_at: float = field(default_factory=time.time)
+    tx_hash: str | None = None
+
+    @property
+    def expired(self) -> bool:
+        return time.time() > self.created_at + PROPOSAL_TTL
+
+
+class ProposalStore:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._items: dict[str, Proposal] = {}
+
+    def add(self, **kw: Any) -> Proposal:
+        pid = secrets.token_hex(4)
+        p = Proposal(id=pid, action_hash=action_hash(kw["tx"]), **kw)
+        with self._lock:
+            self._items[pid] = p
+        return p
+
+    def get(self, pid: str) -> Proposal:
+        p = self._items.get(pid)
+        if p is None:
+            raise ProposalError("unknown proposal", 404)
+        return p
+
+    def set_status(self, p: Proposal, status: str) -> None:
+        p.status = status
+        p.message["status"] = status
+
+    def begin_authorise(self, pid: str) -> Proposal:
+        """Atomically move pending -> authorised (single-use)."""
+        with self._lock:
+            p = self.get(pid)
+            if p.status == "cancelled":
+                raise ProposalError("this proposal was cancelled", 409)
+            if p.status == "signed":
+                raise ProposalError("this approval was already used", 409)
+            if p.status == "authorised":
+                raise ProposalError("this proposal is already waiting for the wallet", 409)
+            if p.expired:
+                self.set_status(p, "cancelled")
+                raise ProposalError("this proposal expired — ask again", 410)
+            if p.warning:
+                raise ProposalError("recipient not verified yet", 403)
+            if action_hash(p.tx) != p.action_hash:
+                raise ProposalError("stored transaction was modified (hash mismatch)", 409)
+            self.set_status(p, "authorised")
+            return p

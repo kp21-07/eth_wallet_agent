@@ -1,0 +1,250 @@
+"""Privacy controls.
+
+1. Secret gate      find_secrets()   - refuse input that looks like a private key or seed
+                                       phrase BEFORE it reaches the judge, the LLM or a log.
+2. Redaction        Redactor         - the LLM never sees real addresses / tx hashes. They are
+                                       swapped for <ADDR_n> / <TX_n> placeholders and swapped
+                                       back by plain code, only into arguments of the matching
+                                       type. A raw address in model output is rejected: the
+                                       model never saw one, so it must have been fabricated.
+3. Log scrubbing    redact_for_log() / RedactingFilter - logs never hold secrets or full addresses.
+4. Safe fetching    safe_fetch()     - external content is fetched with SSRF guards and size
+                                       limits, and is always marked as untrusted.
+
+These are heuristics: see CHANGES.md "Known limitations".
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import logging
+import re
+import socket
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+import requests
+
+from .config import Config
+from .registry import ArgType
+
+# ── patterns ────────────────────────────────────────────────────────────────
+ADDR_RE = re.compile(r"(?<![0-9a-zA-Z])0x[0-9a-fA-F]{40}(?![0-9a-zA-Z])")
+TX_RE = re.compile(r"(?<![0-9a-zA-Z])0x[0-9a-fA-F]{64}(?![0-9a-zA-Z])")
+BARE_HEX64_RE = re.compile(r"(?<![0-9a-zA-Z])[0-9a-fA-F]{64}(?![0-9a-zA-Z])")
+ANY_HEX64_RE = re.compile(r"(?<![0-9a-zA-Z])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-zA-Z])")
+SENSITIVE_WORDS_RE = re.compile(r"private[\s_-]*key|secret|seed|mnemonic|recovery phrase|passphrase", re.I)
+PLACEHOLDER_RE = re.compile(r"<(ADDR|TX)_(\d+)>")
+WORD_RE = re.compile(r"[a-z]+")
+MNEMONIC_MIN_WORDS = 12
+
+try:
+    from eth_account.hdaccount.mnemonic import Language, Mnemonic
+
+    _BIP39 = frozenset(Mnemonic(Language.ENGLISH).wordlist)
+except Exception:  # pragma: no cover - eth_account ships with web3
+    _BIP39 = frozenset()
+
+
+# ── 1. secret gate ──────────────────────────────────────────────────────────
+
+def _has_mnemonic(text: str) -> bool:
+    """12+ consecutive BIP-39 words = probably a seed phrase."""
+    if not _BIP39:
+        return False
+    run = 0
+    for token in re.split(r"[\s,;]+", text.lower()):
+        if token in _BIP39:
+            run += 1
+            if run >= MNEMONIC_MIN_WORDS:
+                return True
+        elif token:
+            run = 0
+    return False
+
+
+def find_secrets(text: str) -> list[str]:
+    """Return the KINDS of secret-like data found (never the data itself)."""
+    if not isinstance(text, str) or not text:
+        return []
+    kinds = set()
+    if BARE_HEX64_RE.search(text):
+        kinds.add("possible_private_key")  # 64 hex with no 0x: how keys are usually exported
+    if SENSITIVE_WORDS_RE.search(text) and ANY_HEX64_RE.search(text):
+        kinds.add("possible_private_key")  # "my private key is 0x..."
+    if _has_mnemonic(text):
+        kinds.add("possible_seed_phrase")
+    return sorted(kinds)
+
+
+# ── 2. placeholder redaction ────────────────────────────────────────────────
+
+class RedactionError(ValueError):
+    """Model output referenced a value it was never given, or used it in the wrong slot."""
+
+
+@dataclass
+class Entry:
+    placeholder: str
+    value: str
+    source: str  # "user" or "external:<url>"
+
+
+@dataclass
+class Redactor:
+    """One per chat session, so the same address keeps the same placeholder across turns."""
+
+    entries: dict[str, Entry] = field(default_factory=dict)  # placeholder -> Entry
+    _by_value: dict[str, str] = field(default_factory=dict)   # lower(value) -> placeholder
+    _counters: dict[str, int] = field(default_factory=lambda: {"ADDR": 0, "TX": 0})
+
+    def _placeholder_for(self, kind: str, value: str, source: str) -> str:
+        key = value.lower()
+        if key in self._by_value:
+            return self._by_value[key]
+        self._counters[kind] += 1
+        ph = f"<{kind}_{self._counters[kind]}>"
+        self.entries[ph] = Entry(ph, value, source)
+        self._by_value[key] = ph
+        return ph
+
+    def redact(self, text: str, source: str = "user") -> str:
+        # Hashes first: a 64-hex string contains a 40-hex prefix.
+        text = TX_RE.sub(lambda m: self._placeholder_for("TX", m.group(0), source), text)
+        return ADDR_RE.sub(lambda m: self._placeholder_for("ADDR", m.group(0), source), text)
+
+    def restore(self, text: str) -> str:
+        """Put real values back into free text shown to the USER (e.g. a clarification)."""
+        return PLACEHOLDER_RE.sub(
+            lambda m: self.entries[m.group(0)].value if m.group(0) in self.entries else m.group(0), text
+        )
+
+    def source_of(self, placeholder: str) -> str | None:
+        e = self.entries.get(placeholder)
+        return e.source if e else None
+
+    def substitute(self, value: str, arg_type: ArgType) -> str:
+        """Map a model-produced argument back to a real value, enforcing its type."""
+        if not isinstance(value, str):
+            return value
+        if arg_type is ArgType.TEXT:
+            return self.restore(value)
+
+        m = PLACEHOLDER_RE.fullmatch(value)
+        if m:
+            if value not in self.entries:
+                raise RedactionError(f"unknown placeholder {value}")
+            expected = {ArgType.ADDRESS: "ADDR", ArgType.TX_HASH: "TX"}.get(arg_type)
+            if m.group(1) != expected:
+                raise RedactionError(f"{value} cannot be used as {arg_type.value}")
+            return self.entries[value].value
+
+        if PLACEHOLDER_RE.search(value):
+            raise RedactionError(f"placeholder embedded inside {arg_type.value} argument")
+        if TX_RE.search(value) or ADDR_RE.search(value):
+            # The model only ever saw placeholders, so a raw value was invented
+            # (or copied from an injection that slipped past redaction).
+            raise RedactionError(f"model produced a raw {arg_type.value} it was never given")
+        return value
+
+
+# ── 3. log scrubbing ────────────────────────────────────────────────────────
+
+def _short(m: re.Match) -> str:
+    s = m.group(0)
+    return s[:6] + "…" + s[-4:]
+
+
+def redact_for_log(text: str) -> str:
+    if not isinstance(text, str):
+        text = str(text)
+    if find_secrets(text):
+        return "[withheld: possible secret]"
+    text = TX_RE.sub(_short, text)
+    return ADDR_RE.sub(_short, text)
+
+
+class RedactingFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = redact_for_log(record.getMessage())
+        record.args = ()
+        return True
+
+
+def get_logger(name: str) -> logging.Logger:
+    logger = logging.getLogger(name)
+    if not any(isinstance(f, RedactingFilter) for f in logger.filters):
+        logger.addFilter(RedactingFilter())
+    return logger
+
+
+# ── 4. safe fetching of untrusted external content ──────────────────────────
+
+class FetchError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class ExternalContent:
+    source: str  # e.g. "web:example.com/invoice"
+    text: str
+
+
+def _check_host(host: str) -> None:
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror as e:
+        raise FetchError("host does not resolve") from e
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+                or ip.is_multicast or ip.is_unspecified):
+            raise FetchError("refusing to fetch a local / private network address")
+
+
+def _html_to_text(raw: bytes) -> str:
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(raw, "html.parser")
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
+    return soup.get_text(separator="\n", strip=True)
+
+
+def safe_fetch(url: str) -> ExternalContent:
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        raise FetchError("only http(s) URLs can be fetched")
+    if not parts.hostname:
+        raise FetchError("URL has no host")
+    if parts.username or parts.password:
+        raise FetchError("URLs with credentials are not fetched")
+    if parts.netloc.lower() not in Config.fetch_allow_hosts:
+        _check_host(parts.hostname)
+
+    try:
+        with requests.get(
+            url,
+            headers={"User-Agent": Config.fetch_user_agent, "Accept": "text/html,text/plain"},
+            timeout=Config.fetch_timeout,
+            allow_redirects=False,  # a redirect could point at a private address
+            stream=True,
+        ) as resp:
+            if 300 <= resp.status_code < 400:
+                raise FetchError("redirects are not followed")
+            resp.raise_for_status()
+            ctype = resp.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            if ctype not in ("text/html", "text/plain", ""):
+                raise FetchError(f"unsupported content type {ctype}")
+            raw = b""
+            for chunk in resp.iter_content(8192):
+                raw += chunk
+                if len(raw) > Config.fetch_max_bytes:
+                    raw = raw[: Config.fetch_max_bytes]
+                    break
+    except requests.RequestException as e:
+        raise FetchError(f"fetch failed ({type(e).__name__})") from e
+
+    text = _html_to_text(raw) if ctype in ("text/html", "") else raw.decode("utf-8", "replace")
+    source = f"web:{parts.hostname}{parts.path}"
+    return ExternalContent(source=source, text=text[: Config.fetch_max_chars])

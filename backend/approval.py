@@ -24,7 +24,8 @@ FUNCTION_REGISTRY = {
     6: ("estimate_transaction_fee_eth", 1),
     7: ("prepare_eth_transaction",      3),
     8: ("read_transaction_details",     1),
-    9: ("read_transaction_status",      1)
+    9: ("read_transaction_status",      1),
+    10: ("request_clarification",       1)
 }
 
 # {
@@ -127,7 +128,7 @@ def parse_transactions(json_string: str) -> list[ProposedTx]:
             )
 
         # Clarification must be the only function
-        if any(tx.fn_idx == 9 for tx in txs) and len(txs) != 1:
+        if any(tx.fn_idx == 10 for tx in txs) and len(txs) != 1:
             raise ValueError(
                 "request_clarification must be the only function"
             )
@@ -183,12 +184,16 @@ def validate_args(fn_idx, args):
             if not isinstance(args[0], dict) or not args[0]:
                 raise ValueError("Invalid transaction")
         case 7:
-            if not (isinstance(args[0], str) and isinstance(args[1], str) and isinstance(args[2], int)):
+            if not (isinstance(args[0], str) and isinstance(args[1], str) and (isinstance(args[2], (int, float, str)))):
                 raise ValueError("Invalid arguments to prepare_eth_transaction")
 
         case 8 | 9:
             if not isinstance(args[0], str) or not args[0]:
                 raise ValueError("Invalid transaction hash")
+
+        case 10:
+            if not isinstance(args[0], str) or not args[0]:
+                raise ValueError("Invalid clarification question")
 
 def process_tx(tx: ProposedTx, args: list, handlers: dict):
 
