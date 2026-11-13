@@ -63,7 +63,8 @@
 
 import * as mock from "./mockBackend.js";
 
-export const USE_MOCK = true; // BACKEND: set to false when the server is ready
+// Real backend by default. Run `VITE_USE_MOCK=true npm run dev` for the offline mock.
+export const USE_MOCK = import.meta.env.VITE_USE_MOCK === "true";
 
 // Small helper: send JSON, get JSON back, throw on HTTP errors.
 async function request(method, path, body) {

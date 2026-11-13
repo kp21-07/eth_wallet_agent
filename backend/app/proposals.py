@@ -46,7 +46,7 @@ class Proposal:
     model_args: dict              # what the model proposed (placeholders, raw strings)
     recipient_source: str | None  # "user" | "external:<src>"
     tainted: bool
-    warning: str | None           # must be cleared (verify-address) before signing
+    warning: str | None           # shown to the user (amber); informational, not a gate
     checks: list[dict]
     message: dict = field(default_factory=dict)  # the chat message dict (kept in sync)
     status: str = "pending"
@@ -93,8 +93,6 @@ class ProposalStore:
             if p.expired:
                 self.set_status(p, "cancelled")
                 raise ProposalError("this proposal expired — ask again", 410)
-            if p.warning:
-                raise ProposalError("recipient not verified yet", 403)
             if action_hash(p.tx) != p.action_hash:
                 raise ProposalError("stored transaction was modified (hash mismatch)", 409)
             self.set_status(p, "authorised")

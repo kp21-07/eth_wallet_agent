@@ -290,3 +290,60 @@ Lifecycle: `pending → authorised → signed`. Side exits: `cancelled`, `expire
 On a 2 GB GPU, Ollama swapped `gemma4:e4b` and `llama3.2` in and out of memory on every request (31 reloads in 25 min), so each request took about 185 s. `JUDGE_MODEL` now defaults to the agent model.
 
 Measured: judge 22–29 s, agent 9–61 s, so 30–85 s per request, with the same verdicts (transfer SAFE, balance SAFE, injection UNSAFE). Set `JUDGE_MODEL=llama3.2` to use a separate judge on machines where both fit in memory. Comparing judge accuracy between the two models is still to do, for the failure analysis.
+
+---
+
+## Merged the new frontend (permissions, privacy, audit log, slash commands) (2026-11-14)
+
+The pulled frontend (`003546a add remaining frontend`) extends the `api.js` contract and drops the verify-address UI.
+
+### Implemented for real
+- **`app/audit.py` (new)**: an in-memory, append-only audit log for `GET /api/audit-log`. Entries look like `{time, event, ref, text, by}`, with events from the contract: PROPOSED, CLARIFIED, VALIDATED, AUTHORISED, SIGNED, DISCLOSED, BLOCKED, POLICY. Texts never include the user's request text; secret-like text is withheld; with `redact_logs` on, addresses and hashes are shortened. Every entry is mirrored to the redacting server log.
+- **Where events come from** (`server.py`):
+
+  | Situation | Events |
+  |---|---|
+  | Fetched web page | DISCLOSED (website ← your IP) |
+  | Secret gate or judge refusal | BLOCKED |
+  | Model output rejected by validation | BLOCKED |
+  | Clarification question | CLARIFIED |
+  | Read-only request | VALIDATED |
+  | Proposal | PROPOSED (the model's own args, e.g. `→ <ADDR_1>`) + VALIDATED |
+  | Typed confirm | AUTHORISED |
+  | Wallet signed | SIGNED + DISCLOSED (what the chain sees) |
+  | Wallet broadcast a different tx | BLOCKED |
+  | Cancel, wallet error | BLOCKED (by user) |
+  | Policy / privacy setting changed | POLICY |
+
+  The old `audit()` helper is gone.
+- **`app/policy.py` (new)**: `GET/POST /api/policy`. A policy update is accepted only if:
+  1. the message has the exact format `efw policy update\nversion: N\n{json}`
+  2. the EIP-191 signature recovers (`eth_account`) to `ACTIVE_WALLET` (otherwise 403)
+  3. `N == current + 1` (otherwise 409: stops replaying an old signed policy)
+  4. the limits come only from the signed message: exact key set, decimal-string ETH values, booleans, daily ≥ per-tx
+- **`GET /api/privacy`**: the who-can-see-what table, generated from the current settings and describing what this backend actually does. It has an extra party, **"websites you link"**. The contract says there are no outside parties, but the URL fetcher does contact the site, which sees your IP and the time.
+- **`POST /api/privacy/settings`**: toggles redaction in the audit log. The server's own log always stays redacted.
+
+### Stubs (not implemented yet)
+- **Policy enforcement:** limits are stored and signature-protected but the approval layer **does not enforce** them. The response includes `"enforced": false`, and VALIDATED entries say "limits not enforced yet". The policy lives in memory, so `file` says "in memory (not persisted yet)" and a restart resets it to version 1. `require_typed_amount` is always true; it ignores `typed_confirm_above_eth`.
+- **Grants:** `GET /api/grants` returns empty lists. Revoke, approve and deny return 404 "not implemented yet".
+
+### Behaviour change: a recipient from a web page no longer blocks signing
+The new UI has no verify-address box. It enables "review & sign" only when all checks pass, and shows `warning` as amber text. Keeping the old 403 gate would make every invoice payment a dead end, so:
+- `proposals.begin_authorise` no longer refuses on `warning`
+- the check is now "recipient taken from untrusted content — double-check it (warning)" with `ok: true`; the amber warning and the review screen's "built from untrusted content" banner remain
+- `POST /verify-address` still exists but the UI doesn't call it
+
+**This weakens the redirect defence:** a recipient taken from a page is now protected only by the warning, the typed amount and the user's attention. Bringing back an out-of-band check (or a policy rule such as `only_address_book`) is the fix to discuss for the failure analysis.
+
+### Frontend
+- `src/api.js`: `USE_MOCK` defaults to false again (the pull reset it to `true`). Use `VITE_USE_MOCK=true npm run dev` for the mock.
+
+### Tests (91 passing)
+- Updated: the external-recipient test now checks it is flagged + tainted but signable, and the audit order is DISCLOSED → PROPOSED → VALIDATED → AUTHORISED.
+- New:
+  - the policy signature flow: wrong signer 403; skipped version 409; replay 409; a value edited after signing → signer mismatch 403; daily < per-tx 400; extra key 400
+  - grants stubs
+  - the privacy ledger following the redaction setting
+  - audit redaction and secret withholding
+- Each test now gets a fresh audit log.
