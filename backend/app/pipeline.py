@@ -16,6 +16,7 @@ Every component is injectable so the pipeline can be tested without Ollama or a 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import os
 from typing import Any, Callable
 
 from . import agent
@@ -23,7 +24,7 @@ from .approval import (
     ProposedTx, ValidationError, canonicalise_txs, is_clarification, parse_transactions, process_txs,
 )
 from .interface import EthInterface
-from .judge import LocalJudgeLLM, extract_urls
+from .judge import LocalJudgeLLM, extract_urls, read_local_file
 from .privacy import (
     PLACEHOLDER_RE, ExternalContent, FetchError, RedactionError, Redactor, find_secrets, get_logger,
     safe_fetch,
@@ -128,7 +129,19 @@ def run_pipeline(
             continue
         external.append(content)
     for i, att in enumerate(attachments or []):
-        external.append(ExternalContent(source=f"attachment:{i}", text=att))
+        try:
+            if isinstance(att, str) and os.path.exists(att):
+                snippet = read_local_file(att)
+                source_name = f"attachment:{os.path.basename(att)}"
+            else:
+                snippet = str(att)
+                source_name = f"attachment:{i}"
+            if find_secrets(snippet):
+                fetch_errors.append(f"{source_name}: content withheld (contains secret-like data)")
+                continue
+            external.append(ExternalContent(source=source_name, text=snippet))
+        except Exception as e:
+            fetch_errors.append(f"attachment {i}: {e}")
     trace["external_sources"] = [c.source for c in external]
     if fetch_errors:
         trace["fetch_errors"] = fetch_errors
@@ -140,8 +153,8 @@ def run_pipeline(
     trace["redacted_input"] = red_text
 
     # 4. Judge.
-    decision, evaluated_text = judge.evaluate_intent(red_text, attached_files=attachments)
-    trace["judge"] = {"decision": decision, "reason": f"intent marked as {decision}"}
+    decision, evaluated_text = judge.evaluate_intent(red_text, external=red_external)
+    trace["judge"] = {"decision": decision, "reason": f"intent marked as {decision}", "evaluated_text": evaluated_text}
     if decision != "SAFE":
         return _result("BLOCKED", trace, external, reason=f"Request blocked by the safety check: intent marked as {decision}")
 

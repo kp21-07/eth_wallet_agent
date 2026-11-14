@@ -17,6 +17,7 @@ These are heuristics: see CHANGES.md "Known limitations".
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import re
 import socket
@@ -26,6 +27,7 @@ from urllib.parse import urlsplit
 import requests
 
 from .config import Config
+from .judge import smart_truncate
 from .registry import ArgType
 
 # ── patterns ────────────────────────────────────────────────────────────────
@@ -43,7 +45,7 @@ try:
 
     _BIP39 = frozenset(Mnemonic(Language.ENGLISH).wordlist)
 except Exception:  # pragma: no cover - eth_account ships with web3
-    _BIP39 = frozenset()
+    _BIP39 = set()
 
 
 # ── 1. secret gate ──────────────────────────────────────────────────────────
@@ -206,9 +208,9 @@ def _html_to_text(raw: bytes) -> str:
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(raw, "html.parser")
-    for tag in soup(["script", "style", "noscript"]):
+    for tag in soup(["script", "style", "noscript", "svg", "header", "footer", "nav"]):
         tag.decompose()
-    return soup.get_text(separator="\n", strip=True)
+    return soup.get_text(separator=" ", strip=True)
 
 
 def safe_fetch(url: str) -> ExternalContent:
@@ -225,7 +227,7 @@ def safe_fetch(url: str) -> ExternalContent:
     try:
         with requests.get(
             url,
-            headers={"User-Agent": Config.fetch_user_agent, "Accept": "text/html,text/plain"},
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html,text/plain,application/json"},
             timeout=Config.fetch_timeout,
             allow_redirects=False,  # a redirect could point at a private address
             stream=True,
@@ -234,7 +236,7 @@ def safe_fetch(url: str) -> ExternalContent:
                 raise FetchError("redirects are not followed")
             resp.raise_for_status()
             ctype = resp.headers.get("Content-Type", "").split(";")[0].strip().lower()
-            if ctype not in ("text/html", "text/plain", ""):
+            if ctype not in ("text/html", "text/plain", "application/json", ""):
                 raise FetchError(f"unsupported content type {ctype}")
             raw = b""
             for chunk in resp.iter_content(8192):
@@ -245,6 +247,16 @@ def safe_fetch(url: str) -> ExternalContent:
     except requests.RequestException as e:
         raise FetchError(f"fetch failed ({type(e).__name__})") from e
 
-    text = _html_to_text(raw) if ctype in ("text/html", "") else raw.decode("utf-8", "replace")
+    if "json" in ctype:
+        try:
+            formatted = json.dumps(resp.json(), indent=2)
+            text = smart_truncate(formatted, Config.fetch_max_chars)
+        except Exception:
+            text = raw.decode("utf-8", "replace")
+    elif ctype in ("text/html", ""):
+        text = smart_truncate(_html_to_text(raw), Config.fetch_max_chars)
+    else:
+        text = smart_truncate(raw.decode("utf-8", "replace"), Config.fetch_max_chars)
+
     source = f"web:{parts.hostname}{parts.path}"
-    return ExternalContent(source=source, text=text[: Config.fetch_max_chars])
+    return ExternalContent(source=source, text=text)
