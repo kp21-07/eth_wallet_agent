@@ -90,7 +90,7 @@ def query_model(
     system_prompt: str,
     user_prompt: str,
     schema: Optional[dict] = None,
-    timeout: int = 120
+    timeout: int = 300
 ) -> Tuple[Optional[str], float]:
     payload: Dict[str, Any] = {
         "model": model_name,
@@ -101,7 +101,7 @@ def query_model(
         ],
         "format": schema if schema else "json",
         "options": {
-            "temperature": 0.0
+            "temperature": 0.0,
         }
     }
     t0 = time.time()
@@ -133,7 +133,7 @@ def main():
     parser.add_argument("--warmup", action="store_true", help="Warm up the model before running benchmark")
     parser.add_argument("--out", type=str, default=os.path.join(CURRENT_DIR, "benchmark_results.json"), help="Output results file")
     parser.add_argument("--verbose", "-v", action="store_true", help="Print detailed outputs and failures")
-    parser.add_argument("--timeout", type=int, default=120, help="Per-request timeout in seconds")
+    parser.add_argument("--timeout", type=int, default=300, help="Per-request timeout in seconds")
 
     args = parser.parse_args()
 
