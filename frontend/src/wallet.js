@@ -3,11 +3,15 @@
 // =====================================================================
 //
 //  MetaMask shows its own confirmation popup, signs with the user's key,
-//  and broadcasts the transaction. The private key never leaves MetaMask:
-//  not to this page, not to the backend, not to the model.
+//  and (for transactions) broadcasts. The private key never leaves
+//  MetaMask: not to this page, not to the backend, not to the model.
+//
+//  Two things we ask MetaMask to do:
+//    sendWithMetaMask(tx)        -> sign + send a transaction (review & sign)
+//    signMessage(text, address)  -> sign a text message (saving the policy)
 //
 //  While USE_MOCK is true (see api.js), no MetaMask is needed: we return
-//  a fake transaction hash so the screen can be demoed.
+//  fake hashes / signatures so the screens can be demoed.
 // =====================================================================
 
 import { USE_MOCK } from "./api.js";
@@ -16,31 +20,50 @@ function short(address) {
   return address.slice(0, 6) + "…" + address.slice(-4);
 }
 
-// Sends the exact transaction `tx` (from the backend) to MetaMask.
-// Returns the transaction hash, or throws an Error with a readable message.
-export async function sendWithMetaMask(tx) {
-  if (USE_MOCK) {
-    await new Promise((resolve) => setTimeout(resolve, 900));
-    return fakeHash();
-  }
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
+// Returns MetaMask's selected account, and checks it is `expectedAddress`.
+// Opens MetaMask's "connect" popup the first time.
+async function getAccount(expectedAddress) {
   const ethereum = window.ethereum;
   if (!ethereum) {
     throw new Error("MetaMask not found. Install the extension and reload the page.");
   }
 
-  // 1. Ask MetaMask which account is selected (opens a connect popup the first time).
   const accounts = await ethereum.request({ method: "eth_requestAccounts" });
   const account = accounts[0];
-  if (account.toLowerCase() !== tx.from.toLowerCase()) {
+  if (account.toLowerCase() !== expectedAddress.toLowerCase()) {
     throw new Error(
-      "MetaMask is on account " + short(account) + ", but this approval is for " +
-        short(tx.from) + ". Switch account in MetaMask."
+      "MetaMask is on account " + short(account) + ", but this is for " +
+        short(expectedAddress) + ". Switch account in MetaMask."
     );
   }
+  return account;
+}
 
-  // 2. Make sure MetaMask is on the same chain the approval was made for.
-  const chainHex = await ethereum.request({ method: "eth_chainId" });
+// Turns MetaMask's "user pressed reject" error into a readable message.
+function readableError(error) {
+  if (error.code === 4001) return new Error("You rejected the request in MetaMask.");
+  return new Error("MetaMask error: " + (error.message || error));
+}
+
+// ---------------------------------------------------------------------
+// Sends the exact transaction `tx` (from the backend) to MetaMask.
+// Returns the transaction hash, or throws an Error with a readable message.
+// ---------------------------------------------------------------------
+export async function sendWithMetaMask(tx) {
+  if (USE_MOCK) {
+    await wait(900);
+    return fakeHex(64);
+  }
+
+  // 1. Right account?
+  await getAccount(tx.from);
+
+  // 2. Right chain?
+  const chainHex = await window.ethereum.request({ method: "eth_chainId" });
   if (parseInt(chainHex, 16) !== Number(tx.chainId)) {
     throw new Error(
       "MetaMask is on chain " + parseInt(chainHex, 16) + ", but this approval is for chain " +
@@ -60,15 +83,39 @@ export async function sendWithMetaMask(tx) {
   };
 
   try {
-    return await ethereum.request({ method: "eth_sendTransaction", params: [params] });
+    return await window.ethereum.request({ method: "eth_sendTransaction", params: [params] });
   } catch (error) {
-    if (error.code === 4001) throw new Error("You rejected the transaction in MetaMask.");
-    throw new Error("MetaMask error: " + (error.message || error));
+    throw readableError(error);
   }
 }
 
-function fakeHash() {
+// ---------------------------------------------------------------------
+// Asks MetaMask to sign a plain text message (EIP-191 "personal_sign").
+// This does NOT send anything to the chain and costs no gas.
+// The backend can check the signature came from the user's wallet.
+// Returns the signature ("0x" + 130 hex chars).
+// ---------------------------------------------------------------------
+export async function signMessage(message, expectedAddress) {
+  if (USE_MOCK) {
+    await wait(700);
+    return fakeHex(130);
+  }
+
+  const account = await getAccount(expectedAddress);
+
+  // personal_sign wants the message as hex-encoded UTF-8 bytes.
+  const bytes = new TextEncoder().encode(message);
+  const hexMessage = "0x" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+  try {
+    return await window.ethereum.request({ method: "personal_sign", params: [hexMessage, account] });
+  } catch (error) {
+    throw readableError(error);
+  }
+}
+
+function fakeHex(length) {
   let hex = "0x";
-  for (let i = 0; i < 64; i++) hex += "0123456789abcdef"[Math.floor(Math.random() * 16)];
+  for (let i = 0; i < length; i++) hex += "0123456789abcdef"[Math.floor(Math.random() * 16)];
   return hex;
 }

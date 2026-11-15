@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getReview, authorise, reportResult } from "../api.js";
 import { sendWithMetaMask } from "../wallet.js";
+import { CheckIcon, XIcon, AlertIcon, EnterIcon, LogoBar } from "./Icons.jsx";
 
 // "review & sign" screen (design 02). Opens over the console.
 //
@@ -72,7 +73,9 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
     <div className="fixed inset-0 z-10 flex flex-col bg-bg">
       {/* Header */}
       <header className="flex items-center gap-4 border-b border-line px-5 py-3">
-        <span className="font-bold text-muted">▌efw</span>
+        <span className="flex items-center gap-2 font-bold text-muted">
+          <LogoBar className="bg-muted" /> efw
+        </span>
         <span className="text-muted">{sessionTitle}</span>
       </header>
 
@@ -83,9 +86,13 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
             <h1 className="text-base font-semibold">review &amp; sign</h1>
             {review &&
               (review.all_match ? (
-                <span className="text-green">✓ all match</span>
+                <span className="flex items-center gap-1.5 text-green">
+                  <CheckIcon /> all match
+                </span>
               ) : (
-                <span className="text-red">✗ mismatch</span>
+                <span className="flex items-center gap-1.5 text-red">
+                  <XIcon /> mismatch
+                </span>
               ))}
           </div>
 
@@ -116,9 +123,12 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
 
               {/* Provenance warning: untrusted content was involved */}
               {review.tainted && (
-                <div className="border-b border-line px-5 py-3 text-amber">
-                  ⚠ built from untrusted content ({review.tainted_source}). Check the address
-                  above matches what the sender told you.
+                <div className="flex items-start gap-2 border-b border-line px-5 py-3 text-amber">
+                  <AlertIcon className="mt-0.5" />
+                  <span>
+                    built from untrusted content ({review.tainted_source}). Check the address above is
+                    the one you expect.
+                  </span>
                 </div>
               )}
 
@@ -126,7 +136,9 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
               {review.mismatches.length > 0 && (
                 <ul className="border-b border-line px-5 py-3 text-red">
                   {review.mismatches.map((m, i) => (
-                    <li key={i}>✗ {m}</li>
+                    <li key={i} className="flex items-center gap-2">
+                      <XIcon /> {m}
+                    </li>
                   ))}
                 </ul>
               )}
@@ -175,16 +187,16 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
                       autoFocus
                       className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted/40"
                     />
-                    {amountOk && <span className="text-green">✓</span>}
+                    {amountOk && <CheckIcon className="text-green" />}
                   </label>
                 )}
 
                 <button
                   type="submit"
                   disabled={!canSign}
-                  className="rounded bg-green px-4 py-2 font-semibold text-bg hover:brightness-110 disabled:opacity-40"
+                  className="inline-flex items-center gap-2 rounded bg-green px-4 py-2 font-semibold text-bg hover:brightness-110 disabled:opacity-40"
                 >
-                  sign ⏎
+                  sign <EnterIcon />
                 </button>
                 <button
                   type="button"
@@ -201,7 +213,12 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
             </>
           )}
 
-          {error && <div className="border-t border-line px-5 py-3 text-red">✗ {error}</div>}
+          {error && (
+            <div className="flex items-start gap-2 border-t border-line px-5 py-3 text-red">
+              <XIcon className="mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
         </div>
       </div>
     </div>

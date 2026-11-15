@@ -89,13 +89,12 @@ Build an access layer connecting an existing open-source LLM to an Ethereum wall
 
 | Component | Proposed Technology |
 |---|---|
-| Frontend | React Native |
-| Backend | Python / FastAPI or TypeScript |
-| LLM | TBD |
-| LLM Inference | TBD |
+| Frontend | React |
+| Backend | Python / FastAPI |
+| LLM | Ollama |
 | Blockchain | Anvil |
 | Wallet | MetaMask |
-| Blockchain Interaction | web3.py / ethers.js |
+| Blockchain Interaction | web3.py |
 
 ## Non-negotiable System Design Principles
 

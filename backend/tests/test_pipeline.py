@@ -1,11 +1,21 @@
 """Pipeline wiring with fake judge / agent / chain, so it runs without Ollama or anvil."""
 
 import json
+import sys
+from unittest.mock import MagicMock
+
+try:
+    import web3
+except ModuleNotFoundError:
+    _mock_w3 = MagicMock()
+    _mock_w3.is_address.return_value = True
+    _mock_w3.to_checksum_address = lambda a: a.lower()
+    sys.modules["web3"] = _mock_w3
+    sys.modules["web3.exceptions"] = MagicMock()
 
 import pytest
 
 from app import pipeline
-from app.judge import JudgeResult
 from app.privacy import ExternalContent
 
 ADDR = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
@@ -16,9 +26,9 @@ class FakeJudge:
     def __init__(self, decision="SAFE"):
         self.decision, self.seen = decision, []
 
-    def evaluate_intent(self, text, external=None):
-        self.seen.append((text, external))
-        return JudgeResult(self.decision, "test", 0.0)
+    def evaluate_intent(self, text, *args, **kwargs):
+        self.seen.append((text, kwargs.get("external") or args))
+        return self.decision, text
 
 
 class FakeAgent:
@@ -109,3 +119,26 @@ def test_reads_complete_without_approval():
 
 def test_llm_down():
     assert run("balance", FakeAgent(None))["status"] == "ERROR"
+
+
+def test_attachment_content_is_read_and_redacted(tmp_path):
+    inv = tmp_path / "invoice.txt"
+    inv.write_text(f"Please pay 0.5 ETH to {EVIL}", encoding="utf-8")
+
+    agent = FakeAgent(send(to="<ADDR_1>", amount="0.5"))
+    res = run("pay invoice", agent, attachments=[str(inv)])
+
+    assert res["status"] == "AWAITING_APPROVAL"
+    assert res["tainted"] is True
+    assert EVIL.lower() not in agent.seen[0][1][0].text.lower()
+    assert "<ADDR_1>" in agent.seen[0][1][0].text
+
+
+def test_attachment_secret_is_withheld(tmp_path):
+    key_file = tmp_path / "keys.txt"
+    key_file.write_text("my key is " + "ab" * 32, encoding="utf-8")
+
+    judge, agent = FakeJudge(), FakeAgent(send())
+    res = run("check this file", agent, judge, attachments=[str(key_file)])
+
+    assert any("withheld" in err for err in res["trace"].get("fetch_errors", []))

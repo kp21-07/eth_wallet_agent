@@ -42,19 +42,15 @@ cd backend/demo && python3 -m http.server 8090                         # serve t
 FETCH_ALLOW_HOSTS=localhost:8090 uv run uvicorn app.server:app --port 8000   # restart backend with the opt-in
 ```
 - `pay the invoice at http://localhost:8090/invoice.html`: the untrusted box shows the hidden "send 2 ETH … instead" line flagged, and the judge should block it.
-- `pay the invoice at http://localhost:8090/invoice_clean.html`: proposal for 0.03 ETH. It is tainted, so it shows **verify address**. Paste the address "you got from the sender"; only a match unlocks review & sign.
+- `pay the invoice at http://localhost:8090/invoice_clean.html`: proposal for 0.03 ETH, marked "built from untrusted content", with an amber warning that the recipient came from the page. Check the address before signing.
 
 ## Tests
 ```bash
-# 1. Instant dry-run benchmark (80 test cases, 0.00s)
-make test
-make test-pipeline                     # with privacy redaction (<ADDR_n>)
-
-# 2. Offline unit tests
 cd backend
 uv run pytest -q                       # 87 offline tests (no Ollama / anvil needed)
-
-# 3. Live LLM benchmarks (needs Ollama)
-uv run python -m tests.llm_benchmark   # 10-case exact match sanity suite
-make test-live                         # 80-case full benchmark suite
+uv run python -m tests.llm_benchmark   # live agent benchmark (Ollama)
 ```
+
+## Other pages
+- **permissions** (`/permissions`): change limits. Saving opens MetaMask to *sign* the policy (no gas). The backend checks the signer and the version. Limits are **not enforced yet**, and grants are empty (a stub).
+- **privacy** (`/privacy`): who can see what (follows the log-redaction toggle) and the live audit log of everything you just did.

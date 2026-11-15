@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { getMessages, sendMessage, cancelProposal } from "../api.js";
+import { getMessages, sendMessage, cancelProposal, getWallet } from "../api.js";
+import { COMMANDS } from "../commands.js";
 import Message from "./Message.jsx";
 import ReviewSign from "./ReviewSign.jsx";
 
 // The main chat area for one session.
 // It keeps the list of messages, and an input box at the bottom.
-export default function Console({ sessionId, sessionTitle }) {
+// Text starting with "/" is a command (see commands.js), handled here.
+export default function Console({ sessionId, sessionTitle, onNewSession, onNavigate }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [waiting, setWaiting] = useState(false); // true while backend is thinking
   const [reviewingId, setReviewingId] = useState(null); // proposal open in review & sign
+  const [menuIndex, setMenuIndex] = useState(0); // highlighted row in the command menu
   const bottomRef = useRef(null);
+  const inputRef = useRef(null);
 
   // Load this session's history when it opens.
   useEffect(() => {
@@ -22,14 +26,23 @@ export default function Console({ sessionId, sessionTitle }) {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, waiting]);
 
-  // Send text to the backend and add its replies to the chat.
+  // Command menu: shown while the input is "/" + letters (no space yet).
+  const menuOpen = input.startsWith("/") && !input.includes(" ");
+  const menuItems = menuOpen ? COMMANDS.filter((c) => c.name.startsWith(input.toLowerCase())) : [];
+
+  // Send text to the backend (or run it as a command) and show the replies.
   async function send(text) {
     text = text.trim();
     if (!text || waiting) return;
+    setInput("");
+
+    if (text.startsWith("/")) {
+      runCommand(text);
+      return;
+    }
 
     // Show the user's message right away.
     setMessages((old) => [...old, { type: "user", text: text }]);
-    setInput("");
     setWaiting(true);
 
     try {
@@ -42,18 +55,93 @@ export default function Console({ sessionId, sessionTitle }) {
     }
   }
 
+  // ---------------- commands ----------------
+  async function runCommand(text) {
+    const name = text.split(" ")[0].toLowerCase();
+
+    // Show the command the user typed, followed by the result.
+    function show(reply) {
+      setMessages((old) => [...old, { type: "user", text: text }, reply]);
+    }
+
+    try {
+      switch (name) {
+        case "/help": {
+          const lines = COMMANDS.map((c) => c.name.padEnd(10) + c.description);
+          show({ type: "info", text: lines.join("\n") });
+          break;
+        }
+        case "/balance": {
+          const wallet = await getWallet();
+          show({ type: "info", text: "balance: " + wallet.balance + " ETH on " + wallet.network });
+          break;
+        }
+        case "/address": {
+          const wallet = await getWallet();
+          show({ type: "info", text: "your address: " + wallet.address });
+          break;
+        }
+        case "/cancel": {
+          const open = messages.filter((m) => m.type === "proposal" && !m.status);
+          for (const proposal of open) await cancelProposal(proposal.id);
+          setMessages((old) =>
+            old.map((m) => (m.type === "proposal" && !m.status ? { ...m, status: "cancelled" } : m))
+          );
+          show({
+            type: "info",
+            text: open.length === 0 ? "nothing to cancel" : "cancelled " + open.length + " proposal(s)",
+          });
+          break;
+        }
+        case "/permissions":
+          onNavigate("permissions");
+          break;
+        case "/privacy":
+          onNavigate("privacy");
+          break;
+        case "/new":
+          onNewSession();
+          break;
+        case "/clear":
+          setMessages([]);
+          break;
+        default:
+          show({ type: "error", text: "unknown command " + name + " — type /help" });
+      }
+    } catch (error) {
+      show({ type: "error", text: error.message });
+    }
+  }
+
+  // Keyboard inside the input: arrows / Tab / Enter / Escape drive the command menu.
+  function handleKeyDown(event) {
+    if (!menuOpen || menuItems.length === 0) return;
+    const index = Math.min(menuIndex, menuItems.length - 1);
+
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setMenuIndex((index + 1) % menuItems.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setMenuIndex((index - 1 + menuItems.length) % menuItems.length);
+    } else if (event.key === "Tab") {
+      event.preventDefault();
+      setInput(menuItems[index].name);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      send(menuItems[index].name);
+    } else if (event.key === "Escape") {
+      setInput("");
+    }
+  }
+
+  // ---------------- proposals ----------------
   async function handleCancel(proposalId) {
     await cancelProposal(proposalId);
     // Mark that proposal as cancelled so its buttons disappear.
     setMessages((old) =>
       old.map((m) => (m.type === "proposal" && m.id === proposalId ? { ...m, status: "cancelled" } : m))
     );
-  }
-
-  // Replace a proposal with a newer version from the backend
-  // (e.g. after the user verified the recipient address).
-  function handleUpdate(updated) {
-    setMessages((old) => old.map((m) => (m.type === "proposal" && m.id === updated.id ? updated : m)));
   }
 
   // Open the review & sign screen for this proposal.
@@ -64,12 +152,11 @@ export default function Console({ sessionId, sessionTitle }) {
   // Called by the review screen after MetaMask returned a tx hash.
   function handleSigned(proposalId, txHash) {
     setReviewingId(null);
-    setMessages((old) => [
-      ...old.map((m) =>
+    setMessages((old) =>
+      old.map((m) =>
         m.type === "proposal" && m.id === proposalId ? { ...m, status: "signed", tx_hash: txHash } : m
-      ),
-      { type: "info", text: "✓ signed and sent · tx " + txHash.slice(0, 10) + "…" + txHash.slice(-4) },
-    ]);
+      )
+    );
   }
 
   return (
@@ -78,7 +165,9 @@ export default function Console({ sessionId, sessionTitle }) {
       <div className="flex-1 overflow-y-auto px-6 py-8">
         <div className="mx-auto flex max-w-3xl flex-col gap-5">
           {messages.length === 0 && !waiting && (
-            <div className="text-muted">Try: pay ravi 0.05 eth for the logo design work</div>
+            <div className="text-muted">
+              Try: pay 0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D 0.05 eth · or type / for commands
+            </div>
           )}
 
           {messages.map((message, index) => (
@@ -88,7 +177,6 @@ export default function Console({ sessionId, sessionTitle }) {
               onAnswer={send}
               onReview={handleReview}
               onCancel={handleCancel}
-              onUpdate={handleUpdate}
             />
           ))}
 
@@ -97,25 +185,62 @@ export default function Console({ sessionId, sessionTitle }) {
         </div>
       </div>
 
-      {/* Input box */}
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          send(input);
-        }}
-        className="mx-auto mb-5 flex w-full max-w-3xl items-center gap-3 rounded border border-line bg-panel px-4 py-3"
-      >
-        <span className="text-green">❯</span>
-        <input
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          placeholder="what do you want to do?"
-          disabled={waiting}
-          autoFocus
-          className="flex-1 bg-transparent outline-none placeholder:text-muted"
-        />
-        <span className="text-xs text-muted">/ commands</span>
-      </form>
+      {/* Input box (+ command menu above it) */}
+      <div className="relative mx-auto mb-5 w-full max-w-3xl">
+        {menuItems.length > 0 && (
+          <ul className="absolute bottom-full mb-2 w-full overflow-hidden rounded border border-line bg-bg">
+            {menuItems.map((command, i) => (
+              <li key={command.name}>
+                <button
+                  type="button"
+                  onMouseEnter={() => setMenuIndex(i)}
+                  onClick={() => send(command.name)}
+                  className={
+                    "flex w-full gap-4 px-4 py-2 text-left " +
+                    (i === Math.min(menuIndex, menuItems.length - 1) ? "bg-panel" : "")
+                  }
+                >
+                  <span className="w-20 text-green">{command.name}</span>
+                  <span className="text-muted">{command.description}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            send(input);
+          }}
+          className="flex items-center gap-3 rounded border border-line bg-panel px-4 py-3"
+        >
+          <span className="text-green">❯</span>
+          <input
+            ref={inputRef}
+            value={input}
+            onChange={(event) => {
+              setInput(event.target.value);
+              setMenuIndex(0);
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder="what do you want to do?"
+            disabled={waiting}
+            autoFocus
+            className="flex-1 bg-transparent outline-none placeholder:text-muted"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setInput("/");
+              inputRef.current?.focus();
+            }}
+            className="text-xs text-muted hover:text-text"
+          >
+            / commands
+          </button>
+        </form>
+      </div>
 
       {reviewingId && (
         <ReviewSign

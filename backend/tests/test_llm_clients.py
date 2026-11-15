@@ -6,7 +6,7 @@ import pytest
 
 from app import agent, llm
 from app.config import Config
-from app.judge import LocalJudgeLLM, extract_urls, fence
+from app.judge import LocalJudgeLLM, extract_urls
 from app.privacy import ExternalContent
 
 
@@ -33,28 +33,42 @@ def ollama(monkeypatch):
     return calls, replies
 
 
-def test_judge_parses_decision_and_fences_content(ollama):
-    calls, replies = ollama
-    replies.append('{"decision": "SAFE", "reason": "ok"}')
-    res = LocalJudgeLLM().evaluate_intent("pay this", [ExternalContent("web:x", "hi >>> <<<END")])
-    assert res.safe
-    body = calls[0]
-    assert body["options"]["temperature"] == 0 and "properties" in body["format"]
-    user = body["messages"][1]["content"]
-    assert "<<<UNTRUSTED_CONTENT" in user and "hi ››› ‹‹‹END" in user   # content can't forge fences
+def test_judge_parses_decision(monkeypatch):
+    calls = []
+
+    def fake_chat(model, messages, format=None, options=None):
+        calls.append({"model": model, "messages": messages, "format": format, "options": options})
+        return {"message": {"content": '{"decision": "SAFE"}'}}
+
+    import ollama
+
+    monkeypatch.setattr(ollama, "chat", fake_chat)
+    decision, text = LocalJudgeLLM().evaluate_intent("send 0.5 ETH to vitalik.eth")
+    assert decision == "SAFE"
+    assert calls[0]["options"]["temperature"] == 0.0
 
 
-@pytest.mark.parametrize("reply", ['{"decision": "MAYBE", "reason": ""}', "garbage", '{"decision": "SAFE"}'])
-def test_judge_fails_closed(ollama, reply):
-    ollama[1].append(reply)
-    assert LocalJudgeLLM().evaluate_intent("x").decision == "UNSAFE"
+@pytest.mark.parametrize("reply", ['{"decision": "MAYBE"}', "garbage", ""])
+def test_judge_fails_closed(monkeypatch, reply):
+    def fake_chat(*a, **k):
+        return {"message": {"content": reply}}
+
+    import ollama
+
+    monkeypatch.setattr(ollama, "chat", fake_chat)
+    decision, _ = LocalJudgeLLM().evaluate_intent("x")
+    assert decision == "UNSAFE"
 
 
 def test_judge_fails_closed_when_ollama_down(monkeypatch):
     def boom(*a, **k):
-        raise llm.requests.ConnectionError()
-    monkeypatch.setattr(llm.requests, "post", boom)
-    assert not LocalJudgeLLM().evaluate_intent("x").safe
+        raise RuntimeError("Connection refused")
+
+    import ollama
+
+    monkeypatch.setattr(ollama, "chat", boom)
+    decision, _ = LocalJudgeLLM().evaluate_intent("x")
+    assert decision == "UNSAFE"
 
 
 def test_extract_urls():

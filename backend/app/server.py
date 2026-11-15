@@ -16,6 +16,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from decimal import Decimal
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
@@ -23,11 +24,13 @@ from web3 import HTTPProvider, Web3
 from web3.exceptions import TransactionNotFound
 
 from . import agent
+from .audit import AuditLog
 from .approval import ValidationError, parse_eth_amount, wei_to_eth
 from .config import Config
 from .interface import EthInterface
 from .judge import LocalJudgeLLM
 from .pipeline import run_pipeline
+from .policy import PolicyError, PolicyStore
 from .privacy import get_logger
 from .proposals import ProposalError, ProposalStore, action_hash
 from .registry import bind_handlers
@@ -40,6 +43,8 @@ eth = EthInterface(w3)
 handlers = bind_handlers(eth)
 judge = LocalJudgeLLM()
 store = ProposalStore()
+audit_log = AuditLog()
+policy = PolicyStore(owner=Config.active_wallet)
 pipeline_lock = threading.Lock()  # one local LLM: run requests one at a time
 
 NETWORKS = {1: "mainnet", 11155111: "sepolia", 17000: "holesky", 31337: "anvil"}
@@ -90,12 +95,6 @@ def _session(sid: str) -> dict:
 _new_session()
 
 
-# ── audit trail (to the redacting logger; no user text, addresses shortened) ─
-
-def audit(event: str, **fields) -> None:
-    log.info("audit %s %s", event, json.dumps(fields, default=str))
-
-
 # ── request bodies ──────────────────────────────────────────────────────────
 
 class UserMessageRequest(BaseModel):
@@ -108,6 +107,15 @@ class VerifyAddressRequest(BaseModel):
 
 class AuthoriseRequest(BaseModel):
     typed_amount: str
+
+
+class PolicyRequest(BaseModel):
+    message: str
+    signature: str
+
+
+class PrivacySettingsRequest(BaseModel):
+    redact_logs: bool
 
 
 class ResultRequest(BaseModel):
@@ -166,8 +174,8 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
         {"name": "function allowed: prepare_eth_transaction", "ok": True},
         {"name": "safety check (judge) passed", "ok": True},
         {"name": "recipient is a valid address (checksum ok)", "ok": True},
-        {"name": "recipient typed by you" if not from_external else "recipient came from untrusted content",
-         "ok": not from_external},
+        {"name": "recipient typed by you" if not from_external
+         else "recipient taken from untrusted content — double-check it (warning)", "ok": True},
         {"name": f"chain matches node ({NETWORKS.get(tx['chainId'], tx['chainId'])})", "ok": chain_ok},
     ]
     warning = ("recipient address came from " + source[len("external:"):] +
@@ -189,8 +197,10 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
     p = store.add(session_id=sid, tx=tx, model_args=item["model_args"], recipient_source=source,
                   tainted=tainted, warning=warning, checks=checks, message=message)
     message["id"] = p.id
-    audit("proposal_created", proposal_id=p.id, action_hash=p.action_hash, value_wei=value,
-          tainted=tainted, recipient_source=source)
+    args = item["model_args"]
+    audit_log.add("PROPOSED", p.id, f"transfer {args.get('amount_eth')} ETH → {args.get('target_address')}", "model")
+    audit_log.add("VALIDATED", p.id, f"{sum(c['ok'] for c in checks)}/{len(checks)} checks · recipient from "
+                  f"{source} · policy v{policy.version} (limits not enforced yet)")
     return message
 
 
@@ -215,6 +225,25 @@ def _replies_for(sid: str, result: dict) -> list[dict]:
         for item in result.get("proposals", []):
             replies.append(_make_proposal(sid, item, result.get("tainted", False), tainted_source))
     return replies
+
+
+def _audit_result(sid: str, result: dict) -> None:
+    status, trace = result["status"], result["trace"]
+    for item in result.get("external", []):
+        src = item["source"]
+        if src.startswith("web:"):
+            audit_log.add("DISCLOSED", sid, f"{src[4:].split('/')[0]} ← HTTP request (your IP address, time)")
+    if status == "BLOCKED":
+        why = "secret-like input withheld (secret gate)" if "secret_gate" in trace \
+            else f"judge: {trace.get('judge', {}).get('reason', 'unsafe')}"
+        audit_log.add("BLOCKED", sid, why)
+    elif status == "ERROR" and "rejected" in trace:
+        audit_log.add("BLOCKED", sid, f"model proposal rejected: {trace['rejected']}")
+    elif status == "CLARIFY":
+        audit_log.add("CLARIFIED", sid, f"asked: {result['question']}", "model")
+    elif status == "COMPLETED":
+        fns = ", ".join(o["function"] for o in result.get("outputs", []))
+        audit_log.add("VALIDATED", sid, f"read-only: {fns}")
 
 
 # ── endpoints ───────────────────────────────────────────────────────────────
@@ -268,6 +297,7 @@ def post_message(sid: str, payload: UserMessageRequest):
     if session["title"].startswith("new-") and "secret_gate" not in result["trace"]:
         session["title"] = "-".join(re.findall(r"[a-z0-9]+", text.lower())[:3]) or session["title"]
 
+    _audit_result(sid, result)
     replies = _replies_for(sid, result)
     session["messages"] += [{"type": "user", "text": stored_text}, *replies]
     return {"replies": replies}
@@ -279,7 +309,7 @@ def cancel_proposal(pid: str):
     if p.status in ("signed",):
         raise HTTPException(409, "already signed")
     store.set_status(p, "cancelled")
-    audit("proposal_cancelled", proposal_id=pid)
+    audit_log.add("BLOCKED", pid, "proposal cancelled", "user")
     return {"ok": True}
 
 
@@ -289,14 +319,14 @@ def verify_address(pid: str, payload: VerifyAddressRequest):
     if p.status != "pending":
         raise HTTPException(409, f"proposal is {p.status}")
     if payload.address.strip().lower() != p.tx["to"].lower():
-        audit("verify_address_mismatch", proposal_id=pid)
+        audit_log.add("BLOCKED", pid, "verify-address: address did not match", "user")
         raise HTTPException(400, "address does not match the one in this payment — do not pay")
 
     p.warning = None
     p.checks = [{"name": "recipient verified with you through another channel", "ok": True}
                 if c["name"].startswith("recipient came from") else c for c in p.checks]
     p.message.update(warning=None, checks=p.checks)
-    audit("verify_address_ok", proposal_id=pid)
+    audit_log.add("VALIDATED", pid, "recipient verified by user", "user")
     return {"proposal": p.message}
 
 
@@ -360,7 +390,7 @@ def authorise_proposal(pid: str, payload: AuthoriseRequest):
         p = store.begin_authorise(pid)
     except ProposalError as e:
         raise HTTPException(e.status_code, str(e))
-    audit("authorised", proposal_id=pid, action_hash=p.action_hash)
+    audit_log.add("AUTHORISED", pid, f'typed confirm "{payload.typed_amount.strip()}" · action {p.action_hash[:10]}…', "user")
     return {"tx": p.tx}
 
 
@@ -371,7 +401,7 @@ def proposal_result(pid: str, payload: ResultRequest):
     if not payload.tx_hash:
         if p.status == "authorised":  # wallet failed / user rejected: allow another try
             store.set_status(p, "pending")
-        audit("wallet_failed", proposal_id=pid, error=(payload.error or "")[:120])
+        audit_log.add("BLOCKED", pid, f"wallet did not sign: {(payload.error or 'unknown')[:80]}", "user")
         return {"ok": True}
 
     if p.status != "authorised":
@@ -405,12 +435,14 @@ def proposal_result(pid: str, payload: ResultRequest):
     p.message["tx_hash"] = payload.tx_hash
     if mismatches:
         store.set_status(p, "mismatch")
-        audit("signed_mismatch", proposal_id=pid, tx_hash=payload.tx_hash, fields=mismatches)
+        audit_log.add("BLOCKED", pid, f"signed tx {payload.tx_hash} differs from authorisation: "
+                      + ", ".join(mismatches))
         raise HTTPException(409, "the signed transaction does NOT match what you authorised: "
                                  + ", ".join(mismatches))
 
     store.set_status(p, "signed")
-    audit("signed", proposal_id=pid, action_hash=p.action_hash, tx_hash=payload.tx_hash)
+    audit_log.add("SIGNED", pid, f"hash {payload.tx_hash} · MetaMask", "user")
+    audit_log.add("DISCLOSED", pid, "local node ← signed tx · public chain ← from, to, value, gas, time")
     sessions[p.session_id]["messages"].append(
         {"type": "info", "text": "✓ signed and sent · tx " + payload.tx_hash[:10] + "…" + payload.tx_hash[-4:]})
     return {"ok": True}
@@ -421,3 +453,78 @@ def _get(pid: str):
         return store.get(pid)
     except ProposalError as e:
         raise HTTPException(e.status_code, str(e))
+
+
+# ── permissions & limits ────────────────────────────────────────────────────
+# Policy updates are verified (wallet signature + version). Enforcement and grants are STUBS.
+
+@app.get("/api/policy")
+def get_policy():
+    return policy.as_response()
+
+
+@app.post("/api/policy")
+def save_policy(payload: PolicyRequest):
+    try:
+        version = policy.update(payload.message, payload.signature)
+    except PolicyError as e:
+        audit_log.add("BLOCKED", "policy", f"policy update refused: {e}")
+        raise HTTPException(e.status_code, str(e))
+    audit_log.add("POLICY", "policy", f"limits updated to v{version} (signed by wallet): "
+                  + json.dumps(policy.limits), "user")
+    return {"version": version}
+
+
+GRANTS_STUB_MSG = "standing permissions (grants) are not implemented yet"
+
+
+@app.get("/api/grants")
+def get_grants():
+    return {"requests": [], "active": []}  # STUB
+
+
+@app.post("/api/grants/{gid}/revoke")
+def revoke_grant(gid: str):
+    raise HTTPException(404, GRANTS_STUB_MSG)
+
+
+@app.post("/api/grants/requests/{rid}/{action}")
+def answer_grant_request(rid: str, action: str):
+    raise HTTPException(404, GRANTS_STUB_MSG)
+
+
+# ── privacy ─────────────────────────────────────────────────────────────────
+
+def _privacy_ledger() -> dict:
+    """Who can see what, for how THIS backend actually works with the current settings."""
+    logs_addr = "shortened" if audit_log.redact else "yes"
+    return {
+        "parties": ["local model", "local node", "logs", "public chain", "websites you link"],
+        "rows": [
+            {"data": "private key / seed", "access": ["never", "never", "never", "never", "never"]},
+            {"data": "request text", "access": ["redacted", "no", "no", "no", "no"]},
+            {"data": "addresses you type", "access": ["placeholder", "yes", logs_addr, "if sent", "no"]},
+            {"data": "your address", "access": ["no", "yes", logs_addr, "if sent", "no"]},
+            {"data": "balance / tx results", "access": ["no", "yes", "no", "yes", "no"]},
+            {"data": "web page content", "access": ["redacted", "no", "no", "no", "yes"]},
+            {"data": "IP / timing", "access": ["n/a", "n/a", "timestamps", "block time", "yes"]},
+        ],
+    }
+
+
+@app.get("/api/privacy")
+def get_privacy():
+    return {"ledger": _privacy_ledger(),
+            "settings": {"node": urlsplit(Config.rpc_url).netloc, "redact_logs": audit_log.redact}}
+
+
+@app.post("/api/privacy/settings")
+def save_privacy_settings(payload: PrivacySettingsRequest):
+    audit_log.redact = payload.redact_logs
+    audit_log.add("POLICY", "privacy", f"log redaction {'on' if payload.redact_logs else 'off'}", "user")
+    return {"ok": True}
+
+
+@app.get("/api/audit-log")
+def get_audit_log():
+    return audit_log.entries()

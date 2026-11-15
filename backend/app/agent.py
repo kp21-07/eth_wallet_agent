@@ -14,7 +14,6 @@ from pathlib import Path
 
 from . import llm
 from .config import Config
-from .judge import fence
 from .privacy import ExternalContent, get_logger
 from .registry import output_json_schema, render_prompt_section
 
@@ -52,6 +51,16 @@ def forget_last_turn(session_key: str) -> None:
     turns = history.get(session_key)
     if turns:
         turns.pop()
+
+
+FENCE_OPEN = "<<<UNTRUSTED_CONTENT"
+FENCE_CLOSE = "<<<END_UNTRUSTED_CONTENT>>>"
+
+
+def fence(content: ExternalContent) -> str:
+    """Wrap untrusted text so it can't close its own fence or pose as our markers."""
+    body = content.text.replace("<<<", "‹‹‹").replace(">>>", "›››")
+    return f'{FENCE_OPEN} source="{content.source}">>>\n{body}\n{FENCE_CLOSE}'
 
 
 def _build_user_message(query: str, external: list[ExternalContent] | None) -> str:
