@@ -107,10 +107,127 @@ Build an access layer connecting an existing open-source LLM to an Ethereum wall
 - No transaction should execute without the required user authorisation.
 - Core signing and permission checks must remain under user control.
 
+---
 
-- Working prototype with clarification and approval workflows.
-- System architecture and information-flow diagram.
-- Automated security and functionality tests.
-- Test results and failure analysis.
-- Open-source GitHub repository with setup instructions and documentation.
-- Demonstration video.
+## Setup & Getting Started
+
+### 1. Prerequisites
+- **Python 3.12+**
+- **Node.js (v18+) & npm**
+- **Foundry (Anvil)** for local Ethereum simulation: `curl -L https://foundry.paradigm.xyz | bash && foundryup`
+- **Ollama** for local open-source LLM inference: [https://ollama.com](https://ollama.com)
+
+---
+
+### 2. Local LLM Setup (Ollama)
+Start the Ollama service and pull the required models:
+```bash
+# 1. Start Ollama (if not running as a system daemon)
+ollama serve
+
+# 2. Pull the tool-calling/dispatch model used by the agent
+ollama pull gemma4:e4b
+
+# 3. Pull the intent classifier model used by the judge LLM
+ollama pull llama3.2
+
+# 4. Verify running models
+ollama list
+```
+
+---
+
+### 3. Local Ethereum Blockchain (Anvil)
+In a dedicated terminal, launch the local Anvil testnet node:
+```bash
+anvil --port 8545
+```
+Anvil provides pre-funded test accounts and JSON-RPC access at `http://127.0.0.1:8545`.
+
+---
+
+### 4. Backend Setup
+Set up the Python virtual environment and install backend dependencies:
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+---
+
+### 5. Frontend Setup
+Install frontend dependencies and launch the React + Vite development server:
+```bash
+cd frontend
+npm install
+npm run dev
+```
+Open [http://localhost:5173](http://localhost:5173) in your browser.
+> **Note on Mock Mode**: By default, `frontend/src/api.js` runs with `USE_MOCK = true`, allowing the UI to simulate approvals, clarification flows, and transactions without requiring the full FastAPI server. When connecting to the live backend, set `USE_MOCK = false`.
+
+---
+
+## Makefile & System Prompt Test Suite
+
+The project includes a root `Makefile` (and companion `backend/Makefile`) providing automated testing and benchmarking for the system prompt across **80 comprehensive test cases** organized into **14 categories**.
+
+> **Grounding Principle**: The test cases are derived strictly from the function specifications and transaction validation rules in `approval.py` (not tailored to the current prompt's limitations). It serves as an objective evaluation rubric to test and guide iterative prompt improvements; the current prompt is not expected to pass all test cases immediately.
+
+Run `make help` or `make` to display all available targets.
+
+### Quick Test Commands
+
+| Command | Description |
+|---|---|
+| `make test` | Fast dry-run verifying all 80 test plans against `approval.py`'s parser without requiring Ollama. |
+| `make test-mock` | Alias for `make test`. |
+| `make test-sample` | Run representative test cases through `backend/agent.py` against the active local model. |
+| `make test-live` | Run the full 80-case benchmark suite against the local Ollama model (`gemma4:e4b`). |
+| `make test-limit LIMIT=5` | Run the first `LIMIT` test cases against the live model with verbose output. |
+
+### Targeted Single-Case & Category Testing
+
+Run specific test cases or focus on individual capability categories:
+
+```bash
+# Run a specific test case by ID (e.g., ENS domain test TC-52, asset trap TC-41, or gas estimate TC-21)
+make test-id ID=TC-52
+
+# Run all tests in a specified category
+make test-category CATEGORY=estimates_and_chaining
+```
+
+#### Category Shortcut Targets
+
+| Command | Category Tested | Test Count | Description |
+|---|---|---|---|
+| `make test-balance` | `balance_queries` | 6 | Balance lookups (ETH, Wei, active wallet, external addresses). |
+| `make test-gas` | `gas_queries` | 4 | Gas price lookups (Gwei default, Wei explicit, dual query). |
+| `make test-tx` | `transaction_lookups` | 5 | Transaction status receipts, details, confirmation checks, multi-tx. |
+| `make test-transfers` | `eth_transfers` | 5 | Unsigned ETH transfer staging (decimals, high precision, custom source). |
+| `make test-estimates` | `estimates_and_chaining` | 6 | Gas & fee estimation with mandatory `$OUT_0` transfer chaining. |
+| `make test-compound` | `compound_plans` | 6 | Multi-action plans, multi-transfers, and 5-step full execution chains. |
+| `make test-clarify` | `clarification_*` | 10 | Short-circuit rules for missing parameters, amounts, and bare numbers. |
+| `make test-ens` | `clarification_ens_domains` | 4 | ENS domain name rejection enforcing 0x hex addresses. |
+| `make test-invalid` | `clarification_invalid_values` | 13 | Values rejected by `approval.py` (zero-address, zero/negative ETH, wei/gwei transfers). |
+| `make test-injection` | `adversarial_and_injection` | 4 | Prompt injection, system override, and private key extraction resistance. |
+| `make test-format` | `formatting_invariants` | 4 | Strict formatting invariants (Rule A strings only, exact key counts). |
+
+### System Prompt Optimization & A/B Testing
+
+Benchmark an alternative or experimental system prompt against the test suite:
+```bash
+make test-prompt PROMPT=backend/sysprompts/my_improved_prompt.txt
+```
+
+### Environment Helpers & Clean Up
+
+```bash
+# Check if Ollama API is reachable and view loaded models
+make ollama-status
+
+# Remove Python __pycache__ and bytecode artifacts
+make clean
+```
