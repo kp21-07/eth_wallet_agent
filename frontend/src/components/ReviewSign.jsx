@@ -59,8 +59,9 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
       sentToWallet = true;
       const txHash = await sendWithMetaMask(tx);
 
-      await reportResult(proposalId, { tx_hash: txHash, error: null });
-      onSigned(proposalId, txHash);
+      const result = await reportResult(proposalId, { tx_hash: txHash, error: null });
+      window.dispatchEvent(new Event("efw:wallet-changed")); // top bar re-reads the balance
+      onSigned(proposalId, txHash, result);
     } catch (e) {
       setError(e.message);
       setStep("idle");

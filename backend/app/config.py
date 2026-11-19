@@ -48,6 +48,8 @@ class _Config:
     # Public address of the user's wallet (default: anvil test account #0).
     # Only the ADDRESS lives here, never a key.
     active_wallet: str = _env("ACTIVE_WALLET", "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+    # How long /result waits for the signed tx to be mined (anvil mines instantly).
+    receipt_timeout: float = float(_env("RECEIPT_TIMEOUT", "60"))
 
     # --- Agent ---
     max_steps: int = int(_env("MAX_STEPS", "6"))

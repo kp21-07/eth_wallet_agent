@@ -98,7 +98,7 @@ function ProposalMessage({ message, onReview, onCancel }) {
   const passed = checks.filter((check) => check.ok).length;
   const allPassed = passed === checks.length;
   const cancelled = message.status === "cancelled";
-  const signed = message.status === "signed";
+  const signed = ["signed", "submitted", "confirmed"].includes(message.status);
 
   return (
     <div className={"rounded border border-line bg-panel p-4" + (cancelled ? " opacity-50" : "")}>

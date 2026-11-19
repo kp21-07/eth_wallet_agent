@@ -14,3 +14,6 @@ tags
 
 # pytest
 .pytest_cache/
+
+# Local anvil chain state (make run-anvil)
+.anvil/

@@ -4,7 +4,9 @@ A proposal stores the EXACT unsigned transaction the approval layer built. The U
 only ever sends back an id + the typed amount, never transaction fields, so the
 user cannot be tricked into approving one thing while another is executed.
 
-Lifecycle:  pending -> authorised -> signed
+Lifecycle:  pending -> authorised -> submitted -> confirmed | failed
+            (authorised -> pending again on wallet error or a dropped nonce-gap tx;
+             -> stuck if a nonce-gap tx could not be dropped; -> mismatch if the wallet changed the tx)
                |  ^          |
                |  +----------+  (wallet error / user rejected in MetaMask)
                +-> cancelled / expired
@@ -86,8 +88,11 @@ class ProposalStore:
             p = self.get(pid)
             if p.status == "cancelled":
                 raise ProposalError("this proposal was cancelled", 409)
-            if p.status == "signed":
+            if p.status in ("signed", "submitted", "confirmed", "failed", "mismatch"):
                 raise ProposalError("this approval was already used", 409)
+            if p.status == "stuck":
+                raise ProposalError("a previous attempt is stuck in the node's queue and could still execute; "
+                                    "cancel it in MetaMask first", 409)
             if p.status == "authorised":
                 raise ProposalError("this proposal is already waiting for the wallet", 409)
             if p.expired:

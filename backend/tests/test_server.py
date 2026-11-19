@@ -39,9 +39,25 @@ def client(monkeypatch):
     return TestClient(server.app)
 
 
-def chain_returns(monkeypatch, **overrides):
-    onchain = {"from": FROM, "to": TO, "value": 10**17, "input": b"", "chainId": 31337, **overrides}
-    monkeypatch.setattr(server, "w3", SimpleNamespace(eth=SimpleNamespace(get_transaction=lambda h: onchain)))
+def chain_returns(monkeypatch, receipt_status=1, chain_nonce=0, mined=True, **overrides):
+    """Fake node: the tx the wallet broadcast, its receipt, the account nonce, anvil admin calls."""
+    onchain = {"from": FROM, "to": TO, "value": 10**17, "input": b"", "chainId": 31337, "nonce": 0,
+               "blockNumber": 7 if mined else None, **overrides}
+    dropped = []
+
+    def wait_for_receipt(h, timeout=None, poll_latency=None):
+        if not mined:
+            raise TimeoutError("not mined")
+        return {"status": receipt_status, "blockNumber": 7, "gasUsed": 21000, "effectiveGasPrice": 2 * 10**9}
+
+    fake = SimpleNamespace(
+        eth=SimpleNamespace(get_transaction=lambda h: onchain,
+                            get_transaction_count=lambda addr, block="latest": chain_nonce,
+                            wait_for_transaction_receipt=wait_for_receipt),
+        provider=SimpleNamespace(make_request=lambda method, params: dropped.append((method, params))),
+    )
+    monkeypatch.setattr(server, "w3", fake)
+    return dropped
 
 
 def propose(client, monkeypatch, result):
@@ -66,12 +82,15 @@ def test_full_happy_path(client, monkeypatch):
     assert client.post(f"/api/proposals/{prop['id']}/authorise", json={"typed_amount": "0.1"}).status_code == 409
 
     chain_returns(monkeypatch)
-    assert client.post(f"/api/proposals/{prop['id']}/result", json={"tx_hash": TXH}).json() == {"ok": True}
+    res = client.post(f"/api/proposals/{prop['id']}/result", json={"tx_hash": TXH}).json()
+    assert res["ok"] is True and res["status"] == "confirmed"
     assert client.post(f"/api/proposals/{prop['id']}/authorise", json={"typed_amount": "0.1"}).status_code == 409
 
     history = client.get("/api/sessions/s1/messages").json()
     assert history[0] == {"type": "user", "text": "send"}
-    assert history[1]["status"] == "signed" and history[1]["tx_hash"] == TXH
+    assert history[1]["status"] == "confirmed" and history[1]["tx_hash"] == TXH
+    assert history[1]["block"] == 7 and history[1]["fee_eth"] == "0.000042"
+    assert history[-1]["text"].startswith("✓ confirmed in block 7")
 
 
 @pytest.mark.parametrize("field,value", [("value", 2 * 10**18), ("to", FROM), ("input", b"\x01")])
@@ -207,3 +226,59 @@ def test_audit_log_redacts_addresses_and_never_holds_secrets():
     log.add("SIGNED", "p1", f"to {TO}", "user")
     texts = [e["text"] for e in log.entries()]
     assert TO not in texts[0] and "withheld" in texts[1] and TO in texts[2]
+
+
+
+# ── after signing: nonce gap, receipt ──────────────────────────────────────
+
+def _authorised(client, monkeypatch):
+    pid = propose(client, monkeypatch, awaiting())[-1]["id"]
+    assert client.post(f"/api/proposals/{pid}/authorise", json={"typed_amount": "0.1"}).status_code == 200
+    return pid
+
+
+def test_result_reports_confirmation_details(client, monkeypatch):
+    pid = _authorised(client, monkeypatch)
+    chain_returns(monkeypatch)
+    body = client.post(f"/api/proposals/{pid}/result", json={"tx_hash": TXH}).json()
+    assert body["status"] == "confirmed" and body["block"] == 7 and "confirmed in block 7" in body["message"]
+    assert [e["event"] for e in client.get("/api/audit-log").json()][-3:] == ["SIGNED", "CONFIRMED", "DISCLOSED"]
+
+
+def test_nonce_gap_on_anvil_drops_stuck_tx_and_allows_resign(client, monkeypatch):
+    """MetaMask remembers an old chain: it used nonce 2, the fresh anvil expects 0."""
+    pid = _authorised(client, monkeypatch)
+    dropped = chain_returns(monkeypatch, mined=False, nonce=2, chain_nonce=0)
+    r = client.post(f"/api/proposals/{pid}/result", json={"tx_hash": TXH})
+    assert r.status_code == 409 and "out of sync" in r.json()["detail"] and "Clear activity tab data" in r.json()["detail"]
+    assert dropped == [("anvil_dropTransaction", [TXH])]          # can't execute later by surprise
+    assert server.store.get(pid).status == "pending"               # safe to sign again after the reset
+    assert client.post(f"/api/proposals/{pid}/authorise", json={"typed_amount": "0.1"}).status_code == 200
+
+
+def test_nonce_gap_off_anvil_is_stuck_and_not_resignable(client, monkeypatch):
+    pid = _authorised(client, monkeypatch)
+    monkeypatch.setattr(server, "_chain_id", lambda: 11155111)     # e.g. sepolia: can't drop txs
+    chain_returns(monkeypatch, mined=False, nonce=5, chain_nonce=3, chainId=11155111)
+    server.store.get(pid).tx["chainId"] = 11155111
+    server.store.get(pid).action_hash = __import__("app.proposals", fromlist=["action_hash"]).action_hash(
+        server.store.get(pid).tx)
+    r = client.post(f"/api/proposals/{pid}/result", json={"tx_hash": TXH})
+    assert r.status_code == 409 and "stuck" in r.json()["detail"]
+    assert server.store.get(pid).status == "stuck"
+    assert client.post(f"/api/proposals/{pid}/authorise", json={"typed_amount": "0.1"}).status_code == 409
+
+
+def test_reverted_tx_is_reported_as_failed(client, monkeypatch):
+    pid = _authorised(client, monkeypatch)
+    chain_returns(monkeypatch, receipt_status=0)
+    r = client.post(f"/api/proposals/{pid}/result", json={"tx_hash": TXH})
+    assert r.status_code == 409 and "failed (reverted)" in r.json()["detail"]
+    assert server.store.get(pid).status == "failed"
+
+
+def test_not_mined_in_time_is_submitted_not_confirmed(client, monkeypatch):
+    pid = _authorised(client, monkeypatch)
+    chain_returns(monkeypatch, mined=False, nonce=0, chain_nonce=0)   # valid nonce, just slow
+    body = client.post(f"/api/proposals/{pid}/result", json={"tx_hash": TXH}).json()
+    assert body["status"] == "submitted" and server.store.get(pid).status == "submitted"

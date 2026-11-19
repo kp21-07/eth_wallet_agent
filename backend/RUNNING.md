@@ -3,8 +3,9 @@
 Four processes, each in its own terminal. Nothing here holds a private key; MetaMask signs.
 
 ```bash
-# 1. Local chain (chain id 31337, 10 funded test accounts)
-anvil
+# 1. Local chain (chain id 31337, 10 funded test accounts). State is saved in .anvil/ when you
+#    stop it with Ctrl+C and resumed next time, so MetaMask's nonces stay valid.
+make run-anvil        # fresh chain instead: make reset-anvil (then clear MetaMask activity!)
 
 # 2. Ollama (usually already running as a service; check with: curl localhost:11434)
 ollama pull gemma4:e4b      # once (agent + judge; optional separate judge: ollama pull llama3.2, JUDGE_MODEL=llama3.2)
@@ -24,7 +25,9 @@ npm run dev   # open the printed URL (http://localhost:5173)
 ## MetaMask
 1. Add a network: RPC `http://127.0.0.1:8545`, chain id `31337`, symbol `ETH`.
 2. Import anvil's **Private key (0)** (printed by `anvil`). The account is `0xf39F…2266`, which is the backend's default `ACTIVE_WALLET`. To use another account, start the backend with `ACTIVE_WALLET=0x…`.
-3. After restarting anvil, go to MetaMask → Settings → Advanced → **Clear activity tab data**. Otherwise old nonces make transactions fail.
+3. With `make run-anvil` you don't need to reset MetaMask on restarts. Only after `make reset-anvil`
+   (or a plain `anvil`), go to MetaMask → Settings → Advanced → **Clear activity tab data**. Otherwise MetaMask
+   reuses old nonces and the transaction gets stuck; the backend detects this and tells you.
 
 ## Things to try in the UI
 | Type | Expect |

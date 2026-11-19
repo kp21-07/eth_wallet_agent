@@ -2,7 +2,7 @@
         test-limit test-id test-category test-balance test-gas test-tx test-transfers \
         test-estimates test-compound test-clarify test-ens test-invalid test-injection \
         test-format test-prompt test-llm test-offline test-unit run-server run-cli \
-        run-frontend run-anvil ollama-status clean
+        run-frontend run-anvil reset-anvil ollama-status clean
 
 PYTHON := python3
 BACKEND_DIR := backend
@@ -44,7 +44,8 @@ help:
 	@echo "  make test-format               - Test formatting invariants (strings only, key count)"
 	@echo ""
 	@echo "Running the Stack:"
-	@echo "  make run-anvil                  - Start local Anvil Ethereum testnet node"
+	@echo "  make run-anvil                  - Start local Anvil node; chain state persists in .anvil/ (Ctrl+C saves)"
+	@echo "  make reset-anvil                - Delete saved chain state (then clear MetaMask activity!)"
 	@echo "  make run-server                 - Start FastAPI backend server (:8000)"
 	@echo "  make run-cli                    - Interactive CLI session with agent & judge"
 	@echo "  make run-frontend               - Start Vite frontend dev server (:5173)"
@@ -137,11 +138,25 @@ test-offline:
 		$(MAKE) test-mock; \
 	fi
 
+# Chain state (balances, nonces, blocks) is saved to $(ANVIL_STATE) when anvil exits
+# and loaded on the next start, so MetaMask's nonces stay valid across restarts.
+# Stop anvil with Ctrl+C so it can save.
+ANVIL_STATE ?= .anvil/state.json
+
 run-anvil:
-	anvil
+	@mkdir -p $(dir $(ANVIL_STATE))
+	@if [ -f $(ANVIL_STATE) ]; then echo "Resuming chain from $(ANVIL_STATE) (Ctrl+C to stop and save)"; \
+	 else echo "Starting a NEW chain; it will be saved to $(ANVIL_STATE) on exit (Ctrl+C)"; fi
+	anvil --state $(ANVIL_STATE)
+
+reset-anvil:
+	@rm -f $(ANVIL_STATE)
+	@echo "Chain state deleted. The next 'make run-anvil' starts a fresh chain (all nonces back to 0)."
+	@echo "NOW reset MetaMask too: Settings -> Advanced -> Clear activity tab data"
+	@echo "(otherwise MetaMask keeps using old nonces and transactions get stuck)."
 
 run-server:
-	cd $(BACKEND_DIR) && uvicorn app.server:app --port 8000
+	cd $(BACKEND_DIR) && uv run uvicorn app.server:app --port 8000
 
 run-cli:
 	cd $(BACKEND_DIR) && $(PYTHON) -m app.main_test

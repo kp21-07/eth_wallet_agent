@@ -478,7 +478,8 @@ def proposal_result(pid: str, payload: ResultRequest):
         except TransactionNotFound:
             time.sleep(0.5)
     if onchain is None:
-        raise HTTPException(404, "transaction not found on the node")
+        raise HTTPException(404, "transaction not found on the node — is MetaMask connected to the same "
+                                 f"node as the backend ({Config.rpc_url})?")
 
     expected, mismatches = p.tx, []
     if onchain["from"].lower() != expected["from"].lower():
@@ -501,13 +502,75 @@ def proposal_result(pid: str, payload: ResultRequest):
         raise HTTPException(409, "the signed transaction does NOT match what you authorised: "
                                  + ", ".join(mismatches))
 
-    store.set_status(p, "signed")
-    log.info("[proposal %s] ✓ on-chain tx matches what you authorised — marked signed", pid)
+    # ── Nonce check: a nonce ahead of the chain can never be mined (MetaMask out of sync) ──
+    if onchain.get("blockNumber") is None:
+        chain_nonce = w3.eth.get_transaction_count(onchain["from"], "latest")
+        if onchain["nonce"] > chain_nonce:
+            _handle_nonce_gap(p, payload.tx_hash, onchain["nonce"], chain_nonce)  # raises
+
+    # ── Wait for the receipt: only a mined, successful tx counts as done ──
+    log.info("[proposal %s] ▶ tx matches what you authorised — waiting for it to be mined (max %.0fs)",
+             pid, Config.receipt_timeout)
+    store.set_status(p, "submitted")
+    try:
+        receipt = w3.eth.wait_for_transaction_receipt(payload.tx_hash, timeout=Config.receipt_timeout,
+                                                      poll_latency=0.5)
+    except Exception:  # web3 TimeExhausted, RPC errors
+        log.warning("[proposal %s] ✗ not mined after %.0fs — left as submitted", pid, Config.receipt_timeout)
+        audit_log.add("SIGNED", pid, f"hash {payload.tx_hash} · MetaMask · not mined yet", "user")
+        return {"ok": True, "status": "submitted",
+                "message": f"Sent, but not mined after {Config.receipt_timeout:.0f}s. Check the node; "
+                           "it may still confirm."}
+
+    fee_wei = receipt["gasUsed"] * receipt.get("effectiveGasPrice", 0)
+    info = {"block": receipt["blockNumber"], "gas_used": receipt["gasUsed"], "fee_eth": _fmt_eth(fee_wei)}
+    p.message.update(info)
+    if receipt["status"] != 1:
+        store.set_status(p, "failed")
+        log.warning("[proposal %s] ✗ mined in block %s but FAILED (reverted)", pid, info["block"])
+        audit_log.add("FAILED", pid, f"hash {payload.tx_hash} reverted in block {info['block']}")
+        raise HTTPException(409, f"the transaction was mined in block {info['block']} but failed (reverted); "
+                                 f"no ETH was transferred, fee paid {info['fee_eth']} ETH")
+
+    store.set_status(p, "confirmed")
+    log.info("[proposal %s] ✓ confirmed in block %s · gas %s · fee %s ETH", pid, info["block"],
+             info["gas_used"], info["fee_eth"])
     audit_log.add("SIGNED", pid, f"hash {payload.tx_hash} · MetaMask", "user")
+    audit_log.add("CONFIRMED", pid, f"block {info['block']} · fee {info['fee_eth']} ETH")
     audit_log.add("DISCLOSED", pid, "local node ← signed tx · public chain ← from, to, value, gas, time")
-    sessions[p.session_id]["messages"].append(
-        {"type": "info", "text": "✓ signed and sent · tx " + payload.tx_hash[:10] + "…" + payload.tx_hash[-4:]})
-    return {"ok": True}
+    text = (f"✓ confirmed in block {info['block']} · fee {info['fee_eth']} ETH · tx "
+            f"{payload.tx_hash[:10]}…{payload.tx_hash[-4:]}")
+    sessions[p.session_id]["messages"].append({"type": "info", "text": text})
+    return {"ok": True, "status": "confirmed", "message": text, **info}
+
+
+def _handle_nonce_gap(p, tx_hash: str, tx_nonce: int, chain_nonce: int) -> None:
+    """The wallet used a nonce ahead of the chain (typically: anvil restarted without
+    --state, MetaMask still remembers the old chain). The tx sits in the node's queue and
+    would execute LATER, by surprise, once the gap is filled. Drop it if the node allows
+    (anvil), so the user can safely sign again; otherwise mark it stuck."""
+    dropped = False
+    if _chain_id() == 31337:  # local anvil only: dev-node admin method
+        try:
+            w3.provider.make_request("anvil_dropTransaction", [tx_hash])
+            dropped = True
+        except Exception:
+            pass
+    fix = ("In MetaMask: Settings → Advanced → Clear activity tab data, then sign again. "
+           "(Start anvil with `make run-anvil` so its state survives restarts.)")
+    log.warning("[proposal %s] ✗ nonce gap: wallet used nonce %d, chain expects %d — %s", p.id, tx_nonce,
+                chain_nonce, "stuck tx dropped" if dropped else "tx left in the node's queue")
+    audit_log.add("BLOCKED", p.id, f"wallet out of sync: used nonce {tx_nonce}, chain expects {chain_nonce}"
+                  + (" · stuck tx dropped" if dropped else ""))
+    if dropped:
+        store.set_status(p, "pending")  # never executed and can't execute later: safe to sign again
+        raise HTTPException(409, f"Your wallet is out of sync with this chain (it used nonce {tx_nonce}, "
+                                 f"the chain expects {chain_nonce}), so nothing was sent. The stuck transaction "
+                                 f"was removed. {fix}")
+    store.set_status(p, "stuck")  # NOT re-signable: the queued tx could still execute later
+    raise HTTPException(409, f"Your wallet is out of sync with this chain (nonce {tx_nonce}, chain expects "
+                             f"{chain_nonce}). The transaction is stuck and may execute later. Cancel it in "
+                             f"MetaMask before trying again. {fix}")
 
 
 def _get(pid: str):

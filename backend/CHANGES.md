@@ -526,3 +526,34 @@ When the judge blocks a request, it now **copies the exact text that makes it un
   - `mark_unsafe` reuses the prompt prefix and falls back on error
   - `mark_parts` only marks real text
   - overlapping and touching quotes are merged
+
+---
+
+## Signed ≠ done: nonce check, receipt confirmation, persistent anvil (2026-11-20)
+
+**Bug found:** a 2 ETH transfer showed "signed", but no balance changed. Anvil had been restarted without saving state (back at block 0, so it expected nonce 0), while MetaMask still remembered the old chain and used nonces 1 and 2. Both transactions sat in anvil's *queued* pool forever. The backend only checked `get_transaction` (does the tx exist?), so it marked the proposal signed. A later nonce-0 transaction would have filled the gap and executed the stale queued transfers by surprise.
+
+- **`app/server.py` `POST /api/proposals/{id}/result`:**
+  - **Nonce check** (unmined tx with a nonce above the account's chain nonce):
+    - on local anvil (chainId 31337) it calls `anvil_dropTransaction`, so the stuck tx can never execute later, puts the proposal back to `pending` (safe to sign again), and returns 409 with exact MetaMask reset instructions
+    - elsewhere it marks the proposal `stuck` (not re-signable, because the queued tx could still execute) and tells the user to cancel it in MetaMask
+  - **Receipt wait** (`wait_for_transaction_receipt`, `RECEIPT_TIMEOUT` default 60 s): `confirmed` with block / gas used / fee, or `failed` (reverted, 409), or `submitted` if not mined in time.
+  - The response is now `{ok, status, message, block, gas_used, fee_eth}`.
+  - The chat history gets "✓ confirmed in block N · fee X ETH · tx …".
+  - Audit: SIGNED + new **CONFIRMED** / **FAILED** events + DISCLOSED.
+  - "Transaction not found" now names the RPC the backend uses (MetaMask may be on a different node).
+- **`app/proposals.py`:** statuses `submitted`, `confirmed`, `failed`, `stuck`. Any used status refuses a second authorise; `stuck` explains why.
+- **`app/audit.py`:** events `CONFIRMED`, `FAILED`. **`app/config.py`:** `RECEIPT_TIMEOUT`.
+- **Frontend:**
+  - `ReviewSign.jsx` passes the backend's result on and fires `efw:wallet-changed`
+  - `App.jsx` re-reads the wallet (top-bar balance) on that event; before, it only loaded once on page load
+  - `Console.jsx` shows the confirmation message
+  - `Message.jsx` treats `submitted`/`confirmed` proposals as done, so the buttons don't come back after a reload
+- **`Makefile`:**
+  - `make run-anvil` now runs `anvil --state .anvil/state.json`. The chain is saved on Ctrl+C and resumed on the next start, so MetaMask's nonces stay valid across restarts. (It creates the folder; anvil silently doesn't save if it doesn't exist.)
+  - New `make reset-anvil` deletes the state and prints the MetaMask reset reminder. `.anvil/` is git-ignored.
+- **Tests (113 passing):** confirmation details and audit order; nonce gap on anvil (dropped, re-signable); nonce gap elsewhere (stuck, not re-signable); reverted → failed; not mined in time → submitted.
+- **Live:**
+  - stale nonce 2 on a fresh chain → 409 "out of sync…", queue empty afterwards
+  - correct nonce → "✓ confirmed in block 1 · fee 0.000042 ETH", recipient 10000 → 10002, wallet 9998
+  - anvil `--state` restart keeps block 1 / nonce 1 / balance

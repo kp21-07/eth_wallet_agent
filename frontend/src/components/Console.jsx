@@ -167,13 +167,16 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   }
 
   // Called by the review screen after MetaMask returned a tx hash.
-  function handleSigned(proposalId, txHash) {
+  // `result` is the backend's answer from POST /result: { status: "confirmed" | "submitted", message, ... }
+  function handleSigned(proposalId, txHash, result) {
     setReviewingId(null);
-    setMessages((old) =>
-      old.map((m) =>
-        m.type === "proposal" && m.id === proposalId ? { ...m, status: "signed", tx_hash: txHash } : m
-      )
-    );
+    const status = (result && result.status) || "signed";
+    setMessages((old) => [
+      ...old.map((m) =>
+        m.type === "proposal" && m.id === proposalId ? { ...m, status: status, tx_hash: txHash } : m
+      ),
+      ...(result && result.message ? [{ type: "info", text: result.message }] : []),
+    ]);
   }
 
   return (

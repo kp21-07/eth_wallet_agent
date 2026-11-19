@@ -15,7 +15,8 @@ from .privacy import find_secrets, get_logger, redact_for_log
 
 log = get_logger("app.audit")
 
-EVENTS = {"PROPOSED", "CLARIFIED", "VALIDATED", "AUTHORISED", "SIGNED", "DISCLOSED", "BLOCKED", "POLICY"}
+EVENTS = {"PROPOSED", "CLARIFIED", "VALIDATED", "AUTHORISED", "SIGNED", "CONFIRMED", "FAILED",
+          "DISCLOSED", "BLOCKED", "POLICY"}
 
 
 class AuditLog:
