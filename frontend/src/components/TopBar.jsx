@@ -1,6 +1,9 @@
+import { useState } from "react";
 import { Dot, LogoBar } from "./Icons.jsx";
 
-// Top bar: logo, page tabs, network, short wallet address, balance.
+// Top bar, three parts:
+//   left: logo + page tabs   ·   centre: network, address, balance   ·   right: empty
+// Click the address to switch between short ("0x71C4…9A3e") and full.
 
 // "0x71C4f0...809A3e" -> "0x71C4…9A3e"
 function shortAddress(address) {
@@ -15,14 +18,16 @@ const PAGES = [
 ];
 
 export default function TopBar({ wallet, page, onNavigate }) {
+  const [showFull, setShowFull] = useState(false);
+
   return (
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
+    <header className="grid grid-cols-1 items-center gap-3 border-b border-line px-5 py-3 md:grid-cols-[1fr_auto_1fr]">
+      {/* Left: logo + tabs */}
       <div className="flex items-center gap-5">
         <span className="flex items-center gap-2 font-bold text-green">
           <LogoBar /> efw
         </span>
 
-        {/* Page tabs */}
         <nav className="flex gap-1">
           {PAGES.map((p) => (
             <button
@@ -39,15 +44,34 @@ export default function TopBar({ wallet, page, onNavigate }) {
         </nav>
       </div>
 
+      {/* Centre: wallet */}
       {wallet ? (
-        <span className="flex items-center gap-2 text-muted">
-          <Dot /> {wallet.network} · {shortAddress(wallet.address)} · {wallet.balance} ETH
-        </span>
+        <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-3 gap-y-1">
+          <span className="flex items-center gap-2 text-muted">
+            <Dot /> {wallet.network}
+          </span>
+
+          <button
+            onClick={() => setShowFull(!showFull)}
+            title={showFull ? "show short address" : "show full address"}
+            className="rounded px-2 py-0.5 text-muted hover:bg-panel hover:text-text"
+          >
+            {/* select-all: one click selects the whole address, easy to copy */}
+            <span className={showFull ? "select-all break-all" : ""}>
+              {showFull ? wallet.address : shortAddress(wallet.address)}
+            </span>
+          </button>
+
+          <span className="font-semibold text-text">{wallet.balance} ETH</span>
+        </div>
       ) : (
-        <span className="flex items-center gap-2 text-muted">
+        <div className="flex items-center justify-center gap-2 text-muted">
           <Dot className="bg-muted" /> connecting…
-        </span>
+        </div>
       )}
+
+      {/* Right: empty, keeps the wallet part centred */}
+      <div className="hidden md:block" />
     </header>
   );
 }
