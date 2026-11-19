@@ -13,20 +13,35 @@ def _env(name: str, default: str) -> str:
     return os.environ.get(name, default)
 
 
+def _keep_alive(value: str) -> int | str:
+    """Ollama wants a number of seconds (-1 = keep loaded forever) or a duration like "30m"."""
+    return int(value) if value.lstrip("-").isdigit() else value
+
+
+def _num_gpu(value: str) -> int | None:
+    """Layers to put on the GPU. 0 = CPU only (default). "auto" = let Ollama decide."""
+    return None if value == "auto" else int(value)
+
+
 @dataclass(frozen=True)
 class _Config:
     # --- Local LLMs (Ollama) ---
     ollama_url: str = _env("OLLAMA_URL", "http://localhost:11434")
     agent_model: str = _env("AGENT_MODEL", "gemma4:e4b")
-    # Same model as the agent by default: on low-VRAM machines Ollama otherwise unloads/reloads
-    # the two models on every request (~185s/request vs 30-85s measured on a 2 GB MX570).
-    # Set JUDGE_MODEL=llama3.2 for a separate judge if both fit in memory.
-    judge_model: str = _env("JUDGE_MODEL", _env("AGENT_MODEL", "gemma4:e4b"))
+    # Separate small judge. CPU-only, both models stay loaded together (~6 GB RAM measured),
+    # and llama3.2 judges in ~1 s once its prompt is cached vs ~12.5 s for gemma4:e4b.
+    judge_model: str = _env("JUDGE_MODEL", "llama3.2")
     llm_timeout: float = float(_env("LLM_TIMEOUT", "300"))  # CPU/iGPU machines are slow on a cold prompt
     # The agent system prompt alone is ~3k tokens; Ollama may default to 4096 on small GPUs,
     # which would silently truncate it once history / external content is added.
     llm_num_ctx: int = int(_env("LLM_NUM_CTX", "8192"))
-    llm_keep_alive: str = _env("LLM_KEEP_ALIVE", "30m")
+    # Judge input = short system prompt + request + at most ~12k chars of external content.
+    judge_num_ctx: int = int(_env("JUDGE_NUM_CTX", "4096"))
+    # -1 = keep both models (and their cached system prompts) loaded until Ollama restarts.
+    llm_keep_alive: int | str = _keep_alive(_env("LLM_KEEP_ALIVE", "-1"))
+    # 0 = run entirely on CPU. Must be identical for warm-up and real requests:
+    # changing num_gpu / num_ctx between calls makes Ollama reload the model.
+    llm_num_gpu: int | None = _num_gpu(_env("LLM_NUM_GPU", "0"))
 
     # --- Ethereum ---
     rpc_url: str = _env("RPC_URL", "http://127.0.0.1:8545")

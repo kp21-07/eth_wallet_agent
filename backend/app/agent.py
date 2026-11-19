@@ -37,8 +37,8 @@ OUTPUT_SCHEMA = output_json_schema(Config.max_steps)
 history: dict[str, list[tuple[str, str]]] = {}
 
 
-def warm_up() -> None:
-    llm.warm_up(Config.agent_model, SYSTEM_PROMPT)
+def warm_up() -> bool:
+    return llm.warm_up(Config.agent_model, SYSTEM_PROMPT)
 
 
 def reset_session(session_key: str) -> None:

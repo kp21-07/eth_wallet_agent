@@ -33,7 +33,7 @@ class AuditLog:
         entry = {"time": time.strftime("%H:%M:%S"), "event": event, "ref": ref or "-", "text": text, "by": by}
         with self._lock:
             self._entries.append(entry)
-        log.info("audit %s #%s %s", event, entry["ref"], text)
+        log.debug("audit %s #%s %s", event, entry["ref"], text)
 
     def entries(self) -> list[dict]:
         with self._lock:

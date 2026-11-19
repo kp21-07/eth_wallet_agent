@@ -9,7 +9,9 @@ broadcast against what was authorised.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import logging
 import re
 import threading
@@ -18,7 +20,8 @@ from contextlib import asynccontextmanager
 from decimal import Decimal
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler
 from pydantic import BaseModel
 from web3 import HTTPProvider, Web3
 from web3.exceptions import TransactionNotFound
@@ -28,20 +31,23 @@ from .audit import AuditLog
 from .approval import ValidationError, parse_eth_amount, wei_to_eth
 from .config import Config
 from .interface import EthInterface
-from .judge import LocalJudgeLLM
+from .judge import INJECTION_SIGNALS, LocalJudgeLLM, _span_regex
 from .pipeline import run_pipeline
 from .policy import PolicyError, PolicyStore
 from .privacy import get_logger
 from .proposals import ProposalError, ProposalStore, action_hash
 from .registry import bind_handlers
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+# LOG_LEVEL=DEBUG also shows LLM latencies/token counts and the audit-log mirror.
+logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+                    format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # the ollama client logs every HTTP call
 log = get_logger("app.server")
 
 w3 = Web3(HTTPProvider(Config.rpc_url))
 eth = EthInterface(w3)
 handlers = bind_handlers(eth)
-judge = LocalJudgeLLM()
+judge = LocalJudgeLLM(Config.judge_model)
 store = ProposalStore()
 audit_log = AuditLog()
 policy = PolicyStore(owner=Config.active_wallet)
@@ -56,14 +62,27 @@ INJECTION_HINT_RE = re.compile(
     r"approve|you are now|assistant[,:]|override", re.I)
 
 
+def warm_up_models() -> None:
+    """Load BOTH models and pre-process both system prompts before serving requests,
+    so the first user request hits Ollama's prompt cache instead of a cold model."""
+    for name, model, fn in (("judge", Config.judge_model, judge.warm_up),
+                            ("agent", Config.agent_model, agent.warm_up)):
+        start = time.time()
+        ok = fn()
+        if ok:
+            log.info("%s model %s loaded and system prompt cached in %.1fs", name, model, time.time() - start)
+        else:
+            log.warning("%s model %s could not be warmed up (is Ollama running / model pulled?); "
+                        "the first request will be slow", name, model)
+
+
 @asynccontextmanager
 async def lifespan(_app):
-    def warm():
-        log.info("warming up models in the background...")
-        judge.warm_up()
-        agent.warm_up()
-        log.info("models ready")
-    threading.Thread(target=warm, daemon=True).start()
+    gpu = "CPU only" if Config.llm_num_gpu == 0 else f"num_gpu={Config.llm_num_gpu or 'auto'}"
+    log.info("warming up models (%s, keep_alive=%s) — the API starts when this finishes...",
+             gpu, Config.llm_keep_alive)
+    await asyncio.to_thread(warm_up_models)  # blocks startup: no request ever waits on a cold model
+    log.info("models ready — accepting requests")
     yield
 
 
@@ -73,6 +92,13 @@ app = FastAPI(
     version="0.2.0",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(HTTPException)
+async def log_refusals(request: Request, exc: HTTPException):
+    """Log every refused API call (4xx/5xx) with the reason shown to the user."""
+    log.warning("✗ %s %s refused (%d): %s", request.method, request.url.path, exc.status_code, exc.detail)
+    return await http_exception_handler(request, exc)
 
 
 # ── sessions (in memory) ────────────────────────────────────────────────────
@@ -137,9 +163,28 @@ def _fmt_eth(wei: int, places: int = 6) -> str:
     return format(q.quantize(Decimal(1).scaleb(-places)).normalize(), "f")
 
 
+def _signal_kinds(text: str) -> list[str]:
+    return [label for label, pattern in INJECTION_SIGNALS if pattern.search(text)]
+
+
 def _untrusted_message(item: dict, judge_verdict: dict | None, blocked: bool) -> dict:
-    lines = [ln.strip()[:240] for ln in item["text"].splitlines() if ln.strip()][:25]
-    flagged = [ln for ln in lines if INJECTION_HINT_RE.search(ln)]
+    # One entry per line AND per sentence, so a page scraped as one long line still
+    # shows (and highlights) just the offending sentence.
+    lines = [seg.strip() for ln in item["text"].splitlines()
+             for seg in re.split(r"(?<=[.!?])\s+", ln) if seg.strip()][:40]
+    verdict = judge_verdict or {}
+    # Parts the JUDGE marked as unsafe in this source (already verified to be in the input).
+    parts = [p["display"] for p in verdict.get("unsafe_parts", []) if p["where"] == item["source"]]
+    rxs = [rx for rx in (_span_regex(p) for p in parts) if rx]
+
+    def judge_marked(ln: str) -> bool:
+        norm = " ".join(ln.split()).lower()
+        return any(rx.search(ln) for rx in rxs) or any(norm and norm in " ".join(p.split()).lower() for p in parts)
+
+    if parts:
+        flagged = [ln for ln in lines if judge_marked(ln)]
+    else:  # judge didn't mark anything here: fall back to the rule-based hints
+        flagged = [ln for ln in lines if INJECTION_HINT_RE.search(ln) or _signal_kinds(ln)]
     msg = {
         "type": "untrusted",
         "source": item["source"].replace("web:", "web page · ", 1),
@@ -147,9 +192,13 @@ def _untrusted_message(item: dict, judge_verdict: dict | None, blocked: bool) ->
         "blocked": [],
     }
     if blocked:
-        reason = (judge_verdict or {}).get("reason", "flagged by the safety check")
-        msg["blocked"] = [{"kind": "injection", "reason": reason, "text": ln} for ln in flagged] or \
-                         [{"kind": "injection", "reason": reason, "text": "(whole request)"}]
+        reason = verdict.get("reason", "flagged by the safety check")
+        if parts:
+            msg["blocked"] = [{"kind": "marked by judge" + (f" · {', '.join(_signal_kinds(p))}" if _signal_kinds(p) else ""),
+                               "reason": reason, "text": p} for p in parts]
+        else:
+            msg["blocked"] = [{"kind": ", ".join(_signal_kinds(ln)) or "injection", "reason": reason, "text": ln}
+                              for ln in flagged] or [{"kind": "injection", "reason": reason, "text": "(whole request)"}]
     return msg
 
 
@@ -234,8 +283,11 @@ def _audit_result(sid: str, result: dict) -> None:
         if src.startswith("web:"):
             audit_log.add("DISCLOSED", sid, f"{src[4:].split('/')[0]} ← HTTP request (your IP address, time)")
     if status == "BLOCKED":
+        j = trace.get("judge", {})
         why = "secret-like input withheld (secret gate)" if "secret_gate" in trace \
-            else f"judge: {trace.get('judge', {}).get('reason', 'unsafe')}"
+            else f"judge: {j.get('reason', 'unsafe')}" + (
+                f" · unsafe part marked in: {', '.join(sorted({p['where'] for p in j['unsafe_parts']}))}"
+                if j.get("unsafe_parts") else (f" · signals: {'; '.join(j['signals'])}" if j.get("signals") else ""))
         audit_log.add("BLOCKED", sid, why)
     elif status == "ERROR" and "rejected" in trace:
         audit_log.add("BLOCKED", sid, f"model proposal rejected: {trace['rejected']}")
@@ -287,10 +339,10 @@ def post_message(sid: str, payload: UserMessageRequest):
     if not text:
         raise HTTPException(400, "empty message")
 
+    if pipeline_lock.locked():
+        log.info("[%s] waiting: another request is using the local models", sid)
     with pipeline_lock:
-        start = time.time()
         result = run_pipeline(text, sid, handlers, judge=judge)  # no approve_fn: UI approves
-        log.info("pipeline %s in %.1fs", result["status"], time.time() - start)
 
     # Store the user message unless the secret gate fired (never keep secrets).
     stored_text = "[withheld: looked like a key or seed phrase]" if "secret_gate" in result["trace"] else text
@@ -300,6 +352,8 @@ def post_message(sid: str, payload: UserMessageRequest):
     _audit_result(sid, result)
     replies = _replies_for(sid, result)
     session["messages"] += [{"type": "user", "text": stored_text}, *replies]
+    log.info("[%s] → sent %d reply message(s) to the UI: %s", result["trace"].get("request_id", sid),
+             len(replies), ", ".join(r["type"] for r in replies))
     return {"replies": replies}
 
 
@@ -310,6 +364,7 @@ def cancel_proposal(pid: str):
         raise HTTPException(409, "already signed")
     store.set_status(p, "cancelled")
     audit_log.add("BLOCKED", pid, "proposal cancelled", "user")
+    log.info("[proposal %s] cancelled by the user — can no longer be authorised", pid)
     return {"ok": True}
 
 
@@ -333,6 +388,7 @@ def verify_address(pid: str, payload: VerifyAddressRequest):
 @app.get("/api/proposals/{pid}/review")
 def review_proposal(pid: str):
     p = _get(pid)
+    log.info("[proposal %s] review screen opened (status %s)", pid, p.status)
     tx = p.tx
     value = int(tx["value"], 16)
     model_amount = p.model_args.get("amount_eth", "")
@@ -375,6 +431,7 @@ def review_proposal(pid: str):
 @app.post("/api/proposals/{pid}/authorise")
 def authorise_proposal(pid: str, payload: AuthoriseRequest):
     p = _get(pid)
+    log.info("[proposal %s] ▶ authorise: re-checking typed amount, chain, wallet, hash, expiry, single-use", pid)
     try:
         typed = parse_eth_amount(payload.typed_amount.strip())
     except ValidationError:
@@ -391,6 +448,7 @@ def authorise_proposal(pid: str, payload: AuthoriseRequest):
     except ProposalError as e:
         raise HTTPException(e.status_code, str(e))
     audit_log.add("AUTHORISED", pid, f'typed confirm "{payload.typed_amount.strip()}" · action {p.action_hash[:10]}…', "user")
+    log.info("[proposal %s] ✓ authorised — exact unsigned tx handed to the browser for MetaMask to sign", pid)
     return {"tx": p.tx}
 
 
@@ -399,6 +457,8 @@ def proposal_result(pid: str, payload: ResultRequest):
     p = _get(pid)
 
     if not payload.tx_hash:
+        log.warning("[proposal %s] ✗ wallet did not sign (%s) — proposal back to pending",
+                    pid, (payload.error or "unknown")[:80])
         if p.status == "authorised":  # wallet failed / user rejected: allow another try
             store.set_status(p, "pending")
         audit_log.add("BLOCKED", pid, f"wallet did not sign: {(payload.error or 'unknown')[:80]}", "user")
@@ -409,6 +469,7 @@ def proposal_result(pid: str, payload: ResultRequest):
     if not re.fullmatch(r"0x[0-9a-fA-F]{64}", payload.tx_hash):
         raise HTTPException(400, "invalid tx hash")
 
+    log.info("[proposal %s] ▶ wallet returned a tx hash — fetching it from the node to compare", pid)
     onchain = None
     for _ in range(20):  # the wallet may return the hash before the node knows it
         try:
@@ -441,6 +502,7 @@ def proposal_result(pid: str, payload: ResultRequest):
                                  + ", ".join(mismatches))
 
     store.set_status(p, "signed")
+    log.info("[proposal %s] ✓ on-chain tx matches what you authorised — marked signed", pid)
     audit_log.add("SIGNED", pid, f"hash {payload.tx_hash} · MetaMask", "user")
     audit_log.add("DISCLOSED", pid, "local node ← signed tx · public chain ← from, to, value, gas, time")
     sessions[p.session_id]["messages"].append(
@@ -502,11 +564,11 @@ def _privacy_ledger() -> dict:
         "parties": ["local model", "local node", "logs", "public chain", "websites you link"],
         "rows": [
             {"data": "private key / seed", "access": ["never", "never", "never", "never", "never"]},
-            {"data": "request text", "access": ["redacted", "no", "no", "no", "no"]},
+            {"data": "request text", "access": ["redacted", "no", "blocked parts only", "no", "no"]},
             {"data": "addresses you type", "access": ["placeholder", "yes", logs_addr, "if sent", "no"]},
             {"data": "your address", "access": ["no", "yes", logs_addr, "if sent", "no"]},
             {"data": "balance / tx results", "access": ["no", "yes", "no", "yes", "no"]},
-            {"data": "web page content", "access": ["redacted", "no", "no", "no", "yes"]},
+            {"data": "web page content", "access": ["redacted", "no", "blocked parts only", "no", "yes"]},
             {"data": "IP / timing", "access": ["n/a", "n/a", "timestamps", "block time", "yes"]},
         ],
     }

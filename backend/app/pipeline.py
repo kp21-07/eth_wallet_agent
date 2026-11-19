@@ -16,15 +16,19 @@ Every component is injectable so the pipeline can be tested without Ollama or a 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import itertools
 import os
+import time
+from urllib.parse import urlsplit
 from typing import Any, Callable
 
 from . import agent
 from .approval import (
     ProposedTx, ValidationError, canonicalise_txs, is_clarification, parse_transactions, process_txs,
 )
+from .config import Config
 from .interface import EthInterface
-from .judge import LocalJudgeLLM, extract_urls, read_local_file
+from .judge import JudgeMarking, LocalJudgeLLM, extract_urls, injection_signals, mark_parts, read_local_file
 from .privacy import (
     PLACEHOLDER_RE, ExternalContent, FetchError, RedactionError, Redactor, find_secrets, get_logger,
     safe_fetch,
@@ -32,6 +36,46 @@ from .privacy import (
 from .registry import ArgType, Kind
 
 log = get_logger(__name__)
+_request_ids = itertools.count(1)
+
+
+class StepLog:
+    """Step-by-step progress log for one request, e.g.
+
+        [s1#3] ▶ judge      running llama3.2 …
+        [s1#3] ✓ judge      SAFE  (0.9s)
+
+    Privacy: only counts, function names, verdicts and statuses are logged — never
+    the request text, real addresses, page content or balances (see /api/privacy).
+    Lines also pass through privacy.RedactingFilter as a safety net.
+    """
+
+    def __init__(self, session_id: str):
+        self.rid = f"{session_id}#{next(_request_ids)}"
+        self.t0 = self._t = time.perf_counter()
+
+    def _emit(self, level, mark, step, msg, args, timed):
+        elapsed = time.perf_counter() - self._t
+        suffix = f"  ({elapsed:.1f}s)" if timed else ""
+        log.log(level, f"[%s] {mark} %-10s {msg}{suffix}", self.rid, step, *args)
+
+    def begin(self, step: str, msg: str = "", *args) -> None:
+        self._t = time.perf_counter()
+        self._emit(20, "▶", step, msg, args, timed=False)
+
+    def ok(self, step: str, msg: str = "", *args) -> None:
+        self._emit(20, "✓", step, msg, args, timed=True)
+
+    def fail(self, step: str, msg: str = "", *args) -> None:
+        self._emit(30, "✗", step, msg, args, timed=True)
+
+    def note(self, step: str, msg: str = "", *args, warn: bool = False) -> None:
+        """Extra detail about the current step (no timing)."""
+        self._emit(30 if warn else 20, "·", step, msg, args, timed=False)
+
+    def done(self, status: str) -> None:
+        log.info("[%s] ■ %-10s status=%s  total %.1fs", self.rid, "finished", status,
+                 time.perf_counter() - self.t0)
 
 ApproveFn = Callable[[dict, list[str]], bool]
 
@@ -87,7 +131,21 @@ def _recipient_source(tx: ProposedTx, redactor: Redactor) -> str | None:
     return None
 
 
-def run_pipeline(
+def run_pipeline(text: str, session_id: str, handlers: dict[int, Callable], **kwargs) -> dict[str, Any]:
+    """Runs one request through every layer, logging each step (see StepLog)."""
+    steps = StepLog(session_id)
+    steps.begin("request", "received: %d chars, %d attachment(s)", len(text), len(kwargs.get("attachments") or []))
+    try:
+        result = _run_pipeline(text, session_id, handlers, steps=steps, **kwargs)
+    except Exception as e:
+        steps.fail("request", "crashed: %s", type(e).__name__)
+        raise
+    result["trace"]["request_id"] = steps.rid
+    steps.done(result["status"])
+    return result
+
+
+def _run_pipeline(
     text: str,
     session_id: str,
     handlers: dict[int, Callable],
@@ -97,6 +155,7 @@ def run_pipeline(
     judge: LocalJudgeLLM | None = None,
     agent_fn: Callable[..., str | None] = agent.model,
     fetch: Callable[[str], ExternalContent] = safe_fetch,
+    steps: StepLog,
 ) -> dict[str, Any]:
     """Returns {"status": ..., ..., "trace": {...}}.
 
@@ -109,24 +168,34 @@ def run_pipeline(
     trace: dict[str, Any] = {}
 
     # 1. Secret gate — before anything is logged, fetched, or shown to a model.
+    steps.begin("secrets", "scanning for private keys / seed phrases")
     kinds = find_secrets(text) + [k for a in attachments or [] for k in find_secrets(a)]
     if kinds:
+        steps.fail("secrets", "BLOCKED: %s — nothing sent to any model", ", ".join(sorted(set(kinds))))
         trace["secret_gate"] = sorted(set(kinds))
         return _result("BLOCKED", trace, reason="Your message looks like it contains a private key or "
                        "seed phrase. It was not processed. Never share these with anyone, including this assistant.")
 
+    steps.ok("secrets", "none found")
+
     # 2. Untrusted external content.
     external: list[ExternalContent] = []
     fetch_errors: list[str] = []
-    for url in extract_urls(text):
+    urls = extract_urls(text)
+    for url in urls:
+        host = urlsplit(url).netloc or "?"
+        steps.begin("fetch", "fetching untrusted page from %s", host)
         try:
             content = fetch(url)
         except FetchError as e:
+            steps.fail("fetch", "%s: %s", host, e)
             fetch_errors.append(f"{url}: {e}")
             continue
         if find_secrets(content.text):
+            steps.fail("fetch", "%s: content withheld (contains secret-like data)", host)
             fetch_errors.append(f"{url}: content withheld (contains secret-like data)")
             continue
+        steps.ok("fetch", "%s: %d chars of text (marked untrusted)", host, len(content.text))
         external.append(content)
     for i, att in enumerate(attachments or []):
         try:
@@ -145,30 +214,78 @@ def run_pipeline(
     trace["external_sources"] = [c.source for c in external]
     if fetch_errors:
         trace["fetch_errors"] = fetch_errors
+    if not urls and not attachments:
+        steps.ok("external", "no URLs or attachments — request is not tainted")
+    elif attachments:
+        steps.ok("external", "%d attachment(s) added as untrusted content", len(attachments))
 
     # 3. Redaction — models only ever see placeholders.
+    steps.begin("redact", "replacing addresses / tx hashes with placeholders")
+    before = len(redactor.entries)
     red_text = redactor.redact(text, "user")
     red_external = [ExternalContent(c.source, redactor.redact(c.text, f"external:{c.source}"))
                     for c in external]
     trace["redacted_input"] = red_text
+    new = list(redactor.entries)[before:]
+    steps.ok("redact", "%s new placeholder(s)%s, %d known this session", len(new) or "no",
+             " " + ", ".join(new) if new else "", len(redactor.entries))
 
     # 4. Judge.
+    steps.begin("judge", "running %s on redacted request%s …", getattr(judge, "model", "judge"),
+                f" + {len(red_external)} untrusted block(s)" if red_external else "")
     decision, evaluated_text = judge.evaluate_intent(red_text, external=red_external)
-    trace["judge"] = {"decision": decision, "reason": f"intent marked as {decision}", "evaluated_text": evaluated_text}
+    signals = injection_signals(red_text, red_external)  # rule-based, instant, names the attack type
+    trace["judge"] = {"decision": decision, "reason": f"intent marked as {decision}",
+                      "signals": signals, "evaluated_text": evaluated_text}
     if decision != "SAFE":
-        return _result("BLOCKED", trace, external, reason=f"Request blocked by the safety check: intent marked as {decision}")
+        steps.fail("judge", "UNSAFE — request blocked, agent not called")
+        steps.begin("explain", "asking %s to mark the unsafe part of the input …", getattr(judge, "model", "judge"))
+        if hasattr(judge, "mark_unsafe"):
+            marking = judge.mark_unsafe(evaluated_text)
+        else:
+            marking = JudgeMarking("judge gave no reason", [])
+        sources = [("your message", red_text)] + [(c.source, c.text) for c in red_external]
+        marked, not_found = mark_parts(marking.parts, sources)
+        trace["judge"].update(reason=marking.reason, unverified_parts=not_found,
+                              unsafe_parts=[{**vars(m), "display": redactor.restore(m.text)} for m in marked])
+        steps.ok("explain", "judge says: %s", marking.reason)
+        for m in marked:
+            steps.note("unsafe", "in %s: %s", m.where, m.excerpt, warn=True)
+        for q in not_found:
+            steps.note("unsafe", "judge quoted text that is NOT in the input (paraphrased?), ignored: %s", q)
+        if not marked:
+            steps.note("unsafe", "judge did not mark a verifiable part%s",
+                       f"; rule-based scan found: {'; '.join(signals)}" if signals
+                       else " and the rule-based scan found nothing — blocked on the judge's judgement alone")
+
+        # User-facing message: show the unsafe part with real values restored (the UI is not a log).
+        shown = "; ".join(f"“{redactor.restore(m.text)}” (in {m.where})" for m in marked[:2])
+        user_reason = marking.reason + (f" — unsafe part: {shown}" if shown
+                                        else (f" (detected: {'; '.join(signals)})" if signals else ""))
+        return _result("BLOCKED", trace, external, reason=f"Request blocked by the safety check: {user_reason}")
+
+    steps.ok("judge", "SAFE")
+    if signals:
+        # Not blocked (the judge decides), but worth knowing for the failure analysis.
+        steps.note("judge", "judge said SAFE, but the rule-based scan flagged: %s", "; ".join(signals), warn=True)
 
     # 5. Agent.
+    steps.begin("agent", "running %s to build a JSON plan …", Config.agent_model)
     raw = agent_fn(red_text, session_id, red_external)
     trace["model_proposal"] = raw
     if raw is None:
+        steps.fail("agent", "no answer from Ollama")
         return _result("ERROR", trace, external, message="The local model is unavailable.")
 
     # 6-7. Parse, substitute, validate.
+    steps.ok("agent", "plan received (%d chars)", len(raw))
+
+    steps.begin("validate", "parsing plan, substituting placeholders, checking every argument")
     try:
         txs = parse_transactions(raw)
         txs = canonicalise_txs(txs, redactor.substitute)
     except (ValidationError, RedactionError) as e:
+        steps.fail("validate", "REJECTED model output: %s", e)
         agent.forget_last_turn(session_id)
         trace["rejected"] = str(e)
         return _result("ERROR", trace, external, message=f"The model's proposal was rejected: {e}")
@@ -176,15 +293,20 @@ def run_pipeline(
     tainted, warnings = _provenance_warnings(txs, redactor)
     tainted = tainted or bool(external)
     trace["tainted"] = tainted
+    steps.ok("validate", "%d step(s) OK: %s%s", len(txs), " → ".join(tx.fn_name for tx in txs),
+             "  [TAINTED: untrusted content involved]" if tainted else "")
 
     if is_clarification(txs):
+        steps.ok("clarify", "model asked the user a question — nothing executed")
         return _result("CLARIFY", trace, external, question=txs[0].args[0])
 
     # 8. Execute reads / build unsigned transactions.
+    steps.begin("execute", "running %d step(s) against the local node (reads run, sends are only PREPARED)",
+                len(txs))
     try:
         outputs = process_txs(txs, handlers)
     except Exception as e:  # RPC / node errors: report the type, not internals
-        log.error("execution failed: %s", type(e).__name__)
+        steps.fail("execute", "node/RPC error: %s", type(e).__name__)
         return _result("ERROR", trace, external, message=f"Execution failed ({type(e).__name__}).")
 
     results = [{"step": tx.step, "function": tx.fn_name, "result": out}
@@ -200,6 +322,8 @@ def run_pipeline(
         for tx, out in zip(txs, outputs) if tx.kind is Kind.PREPARE
     ]
 
+    steps.ok("execute", "%d read(s) done, %d unsigned transaction(s) built", len(results), len(prepared))
+
     if not prepared:
         return _result("COMPLETED", trace, external, outputs=results)
 
@@ -210,10 +334,14 @@ def run_pipeline(
 
     # 9. User approval. The backend never signs; approved txs go to the user's wallet.
     if approve_fn is None:
+        steps.ok("approval", "%d proposal(s) handed to the UI — waiting for the user (backend never signs)",
+                 len(proposals))
         return _result("AWAITING_APPROVAL", trace, external, outputs=results, prepared=unsigned,
                        proposals=proposals, warnings=warnings, tainted=tainted)
 
+    steps.begin("approval", "asking the user to approve %d transaction(s)", len(prepared))
     decisions = [approve_fn(tx, warnings) for tx in prepared]
+    steps.ok("approval", "user decisions: %s", decisions)
     trace["user_decisions"] = decisions
     if not all(decisions):
         return _result("REJECTED", trace, external, outputs=results)
