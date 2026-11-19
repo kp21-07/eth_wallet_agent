@@ -26,6 +26,15 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, waiting]);
 
+  // Grow the text box with its content (up to max-h, then it scrolls).
+  // Setting height to "auto" first lets it shrink again when text is deleted.
+  useEffect(() => {
+    const box = inputRef.current;
+    if (!box) return;
+    box.style.height = "auto";
+    box.style.height = box.scrollHeight + "px";
+  }, [input]);
+
   // Command menu: shown while the input is "/" + letters (no space yet).
   const menuOpen = input.startsWith("/") && !input.includes(" ");
   const menuItems = menuOpen ? COMMANDS.filter((c) => c.name.startsWith(input.toLowerCase())) : [];
@@ -113,9 +122,17 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     }
   }
 
-  // Keyboard inside the input: arrows / Tab / Enter / Escape drive the command menu.
+  // Keyboard inside the text box:
+  //   Enter = send, Shift+Enter = new line,
+  //   and when the command menu is open: arrows / Tab / Enter / Escape.
   function handleKeyDown(event) {
-    if (!menuOpen || menuItems.length === 0) return;
+    if (!menuOpen || menuItems.length === 0) {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        send(input);
+      }
+      return;
+    }
     const index = Math.min(menuIndex, menuItems.length - 1);
 
     if (event.key === "ArrowDown") {
@@ -213,11 +230,13 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
             event.preventDefault();
             send(input);
           }}
-          className="flex items-center gap-3 rounded border border-line bg-panel px-4 py-3"
+          className="flex items-start gap-3 rounded border border-line bg-panel px-4 py-3"
         >
           <span className="text-green">❯</span>
-          <input
+          {/* textarea (not input) so long text wraps onto new lines */}
+          <textarea
             ref={inputRef}
+            rows={1}
             value={input}
             onChange={(event) => {
               setInput(event.target.value);
@@ -227,7 +246,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
             placeholder="what do you want to do?"
             disabled={waiting}
             autoFocus
-            className="flex-1 bg-transparent outline-none placeholder:text-muted"
+            className="max-h-48 min-w-0 flex-1 resize-none bg-transparent outline-none wrap-anywhere placeholder:text-muted"
           />
           <button
             type="button"
@@ -235,7 +254,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
               setInput("/");
               inputRef.current?.focus();
             }}
-            className="text-xs text-muted hover:text-text"
+            className="shrink-0 text-xs text-muted hover:text-text"
           >
             / commands
           </button>

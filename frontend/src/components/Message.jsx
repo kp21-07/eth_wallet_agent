@@ -26,7 +26,7 @@ export default function Message({ message, onAnswer, onReview, onCancel }) {
       );
     case "info":
       // whitespace-pre-wrap keeps line breaks (used by /help)
-      return <div className="whitespace-pre-wrap">{message.text}</div>;
+      return <div className="whitespace-pre-wrap wrap-anywhere">{message.text}</div>;
     default:
       return <div className="text-muted">(unknown message type: {message.type})</div>;
   }
@@ -34,8 +34,10 @@ export default function Message({ message, onAnswer, onReview, onCancel }) {
 
 // you ❯ pay ravi 0.05 eth ...
 function UserMessage({ message }) {
+  // whitespace-pre-wrap keeps the user's line breaks (Shift+Enter),
+  // wrap-anywhere stops long addresses running off the screen.
   return (
-    <div>
+    <div className="whitespace-pre-wrap wrap-anywhere">
       <span className="text-green">you ❯ </span>
       {message.text}
     </div>

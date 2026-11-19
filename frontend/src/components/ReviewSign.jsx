@@ -104,21 +104,27 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
               <div className="grid grid-cols-1 border-b border-line sm:grid-cols-3">
                 <Column color="text-blue" title="MODEL PROPOSED">
                   <div>{review.proposed.amount} {review.proposed.asset}</div>
-                  <div>→ {review.proposed.to}</div>
+                  <div>→ {shortAddress(review.proposed.to)}</div>
                 </Column>
                 <Column color="text-amber" title="YOU AUTHORISED">
                   <div>
                     {review.authorised.amount} {review.authorised.asset}, {review.authorised.times}
                   </div>
-                  <div>→ {review.authorised.to}</div>
+                  <div>→ {shortAddress(review.authorised.to)}</div>
                 </Column>
                 <Column color="text-green" title="WILL BE SIGNED">
                   <div>
                     {review.will_sign.amount} {review.will_sign.asset} · fee ≤ {review.will_sign.max_fee}
                   </div>
-                  {/* Full address, so the user can compare it with MetaMask's popup */}
-                  <div className="break-all">→ {review.will_sign.to_address}</div>
+                  <div>→ {shortAddress(review.will_sign.to_address)}</div>
                 </Column>
+              </div>
+
+              {/* Full address on its own row, so it never squeezes the columns.
+                  The user compares this with the address in MetaMask's popup. */}
+              <div className="border-b border-line px-5 py-3">
+                <div className="text-xs tracking-widest text-muted">SENDING TO</div>
+                <div className="mt-1 break-all text-text select-all">{review.will_sign.to_address}</div>
               </div>
 
               {/* Provenance warning: untrusted content was involved */}
@@ -225,10 +231,17 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
   );
 }
 
+// "0x9b2E4c…c41D" -> "0x9b2E…c41D". Names like "ravi.eth" are left as they are.
+function shortAddress(text) {
+  if (!text || !text.startsWith("0x") || text.length < 20) return text;
+  return text.slice(0, 6) + "…" + text.slice(-4);
+}
+
 // One of the three comparison columns.
+// min-w-0 + wrap-anywhere: long text wraps inside the column instead of spilling out.
 function Column({ color, title, children }) {
   return (
-    <div className="flex flex-col gap-1.5 border-line px-5 py-4 sm:border-l sm:first:border-l-0">
+    <div className="flex min-w-0 flex-col gap-1.5 border-line px-5 py-4 wrap-anywhere sm:border-l sm:first:border-l-0">
       <div className={"text-xs tracking-widest " + color}>{title}</div>
       {children}
     </div>
