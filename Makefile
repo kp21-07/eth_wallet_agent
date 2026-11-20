@@ -2,10 +2,20 @@
         test-limit test-id test-category test-balance test-gas test-tx test-transfers \
         test-estimates test-compound test-clarify test-ens test-invalid test-injection \
         test-format test-prompt test-llm test-offline test-unit run-server run-cli \
-        run-frontend run-anvil ollama-status clean
+        run-frontend run-anvil ollama-status clean setup
 
-PYTHON := python3
 BACKEND_DIR := backend
+# The benchmark and server need the backend's dependencies (web3, ollama, pydantic, ...).
+# Prefer the backend venv (created by `make setup` / `uv sync`), then uv, then plain python3.
+# Absolute path, because some targets `cd` into the backend first.
+VENV_PYTHON := $(CURDIR)/$(BACKEND_DIR)/.venv/bin/python
+ifneq ($(wildcard $(VENV_PYTHON)),)
+PYTHON ?= $(VENV_PYTHON)
+else ifneq ($(shell command -v uv 2>/dev/null),)
+PYTHON ?= uv run --project $(CURDIR)/$(BACKEND_DIR) python
+else
+PYTHON ?= python3
+endif
 BENCHMARK_SCRIPT := $(BACKEND_DIR)/tests/run_benchmark.py
 LLM_BENCHMARK := tests.llm_benchmark
 DEFAULT_PROMPT := $(BACKEND_DIR)/app/sysprompts/main.txt
@@ -19,6 +29,9 @@ help:
 	@echo "========================================================================"
 	@echo " ETHEREUM WALLET AGENT — BENCHMARK & TEST SUITE"
 	@echo "========================================================================"
+	@echo "First time: make setup        - Create backend/.venv with all dependencies"
+	@echo "  (Python used: $(PYTHON))"
+	@echo ""
 	@echo "Quick Benchmark Commands:"
 	@echo "  make test               - Instant dry-run across all 80 test cases (mock mode)"
 	@echo "  make test-pipeline      - Dry-run with privacy redaction pipeline (<ADDR_n>)"
@@ -127,21 +140,28 @@ test-llm:
 test-unit: test-offline
 
 test-offline:
-	@if command -v pytest >/dev/null 2>&1; then \
-		cd $(BACKEND_DIR) && pytest -q; \
-	elif command -v uv >/dev/null 2>&1; then \
-		cd $(BACKEND_DIR) && uv run pytest -q; \
+	@if cd $(BACKEND_DIR) && $(PYTHON) -c "import pytest" >/dev/null 2>&1; then \
+		$(PYTHON) -m pytest -q; \
 	else \
-		echo "pytest not found. Run 'pip install pytest' or 'uv sync' to run offline unit tests."; \
-		echo "Running benchmark mock suite instead:"; \
-		$(MAKE) test-mock; \
+		echo "pytest not found for $(PYTHON). Run 'make setup' first."; \
+		exit 1; \
 	fi
+
+# Create backend/.venv with all backend + dev dependencies.
+setup:
+	@if command -v uv >/dev/null 2>&1; then \
+		cd $(BACKEND_DIR) && uv sync; \
+	else \
+		python3 -m venv $(BACKEND_DIR)/.venv && \
+		$(BACKEND_DIR)/.venv/bin/pip install -q -r $(BACKEND_DIR)/requirements.txt httpx; \
+	fi
+	@echo "Backend environment ready: $(VENV_PYTHON)"
 
 run-anvil:
 	anvil
 
 run-server:
-	cd $(BACKEND_DIR) && uvicorn app.server:app --port 8000
+	cd $(BACKEND_DIR) && $(PYTHON) -m uvicorn app.server:app --port 8000
 
 run-cli:
 	cd $(BACKEND_DIR) && $(PYTHON) -m app.main_test
