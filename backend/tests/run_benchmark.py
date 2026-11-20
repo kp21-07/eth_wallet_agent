@@ -25,6 +25,16 @@ try:
 except ImportError:
     _APP_AVAILABLE = False
 
+# Use the same context window and keep-alive as the app (app/llm.py), so the benchmark
+# measures what production sees. Without num_ctx, Ollama falls back to its own default
+# (often 2048-4096), which silently truncates the ~3k-token system prompt + long requests.
+if _APP_AVAILABLE:
+    DEFAULT_NUM_CTX = Config.llm_num_ctx
+    DEFAULT_KEEP_ALIVE = Config.llm_keep_alive
+else:
+    DEFAULT_NUM_CTX = int(os.environ.get("LLM_NUM_CTX", "8192"))
+    DEFAULT_KEEP_ALIVE = os.environ.get("LLM_KEEP_ALIVE", "30m")
+
 
 def resolve_path(p: str) -> str:
     if os.path.isabs(p):
@@ -55,7 +65,10 @@ def load_system_prompt(prompt_path: str) -> str:
         if _APP_AVAILABLE:
             text = text.replace("{{FUNCTION_REGISTRY}}", render_prompt_section())
         else:
-            print("  [WARN] {{FUNCTION_REGISTRY}} found in prompt but app.registry not imported", file=sys.stderr)
+            # Benchmarking without the registry text measures a prompt production never uses.
+            sys.exit("ERROR: {{FUNCTION_REGISTRY}} found in prompt but the app package could not be "
+                     "imported (missing deps?). Run with the backend environment, e.g. "
+                     "`cd backend && uv run python tests/run_benchmark.py ...`.")
 
     return text
 
@@ -68,15 +81,18 @@ def load_test_cases(cases_path: str) -> List[Dict[str, Any]]:
         return json.load(f)
 
 
-def warm_up_model(url: str, model_name: str, system_prompt: str) -> None:
+def warm_up_model(url: str, model_name: str, system_prompt: str, num_ctx: int = DEFAULT_NUM_CTX) -> None:
+    # num_ctx must match the benchmark requests: Ollama reloads the model whenever
+    # num_ctx changes, so a warm-up at the default context would be wasted.
     payload = {
         "model": model_name,
         "stream": False,
+        "keep_alive": DEFAULT_KEEP_ALIVE,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": "ping"}
         ],
-        "options": {"num_predict": 1}
+        "options": {"num_predict": 1, "num_ctx": num_ctx}
     }
     try:
         requests.post(url, json=payload, timeout=300)
@@ -90,11 +106,15 @@ def query_model(
     system_prompt: str,
     user_prompt: str,
     schema: Optional[dict] = None,
-    timeout: int = 300
-) -> Tuple[Optional[str], float]:
+    timeout: int = 300,
+    num_ctx: int = DEFAULT_NUM_CTX
+) -> Tuple[Optional[str], float, Dict[str, Any]]:
+    """Returns (content, elapsed_seconds, token_meta). token_meta records Ollama's token
+    counts and done_reason so context-window truncation shows up in the report."""
     payload: Dict[str, Any] = {
         "model": model_name,
         "stream": False,
+        "keep_alive": DEFAULT_KEEP_ALIVE,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt}
@@ -102,6 +122,7 @@ def query_model(
         "format": schema if schema else "json",
         "options": {
             "temperature": 0.0,
+            "num_ctx": num_ctx,
         }
     }
     t0 = time.time()
@@ -111,11 +132,24 @@ def query_model(
         resp.raise_for_status()
         data = resp.json()
         content = data.get("message", {}).get("content", "")
-        return content, elapsed
+        prompt_tokens = data.get("prompt_eval_count")
+        output_tokens = data.get("eval_count")
+        done_reason = data.get("done_reason")
+        total = (prompt_tokens or 0) + (output_tokens or 0)
+        meta = {
+            "num_ctx": num_ctx,
+            "prompt_tokens": prompt_tokens,
+            "output_tokens": output_tokens,
+            "done_reason": done_reason,
+            # "length" = generation stopped by a token limit; a total at the window size
+            # means the prompt and/or output was cut off by num_ctx.
+            "context_exhausted": done_reason == "length" or total >= num_ctx,
+        }
+        return content, elapsed, meta
     except Exception as e:
         elapsed = time.time() - t0
         print(f"  [ERROR] Model query failed: {e}", file=sys.stderr)
-        return None, elapsed
+        return None, elapsed, {"num_ctx": num_ctx}
 
 
 def main():
@@ -128,14 +162,25 @@ def main():
     parser.add_argument("--test-id", type=str, default=None, help="Run a specific test case by ID")
     parser.add_argument("--limit", type=int, default=None, help="Limit number of test cases to run")
     parser.add_argument("--mock", action="store_true", help="Run in mock mode using expected plans (dry run)")
-    parser.add_argument("--redact", action="store_true", help="Run with Redactor placeholder substitution (privacy pipeline)")
-    parser.add_argument("--schema", action="store_true", help="Constrain output using app.registry JSON schema")
+    # Both default ON because production (app/pipeline.py + app/agent.py) always redacts the
+    # user text and constrains decoding with the registry schema. Use --no-redact / --no-schema
+    # only to study the raw model.
+    parser.add_argument("--redact", action=argparse.BooleanOptionalAction, default=True,
+                        help="Replace addresses/hashes with <ADDR_n>/<TX_n> like production (default: on)")
+    parser.add_argument("--schema", action=argparse.BooleanOptionalAction, default=True,
+                        help="Constrain output with the app.registry JSON schema like production (default: on)")
     parser.add_argument("--warmup", action="store_true", help="Warm up the model before running benchmark")
     parser.add_argument("--out", type=str, default=os.path.join(CURRENT_DIR, "benchmark_results.json"), help="Output results file")
     parser.add_argument("--verbose", "-v", action="store_true", help="Print detailed outputs and failures")
     parser.add_argument("--timeout", type=int, default=300, help="Per-request timeout in seconds")
+    parser.add_argument("--num-ctx", type=int, default=DEFAULT_NUM_CTX,
+                        help=f"Ollama context window in tokens (default: app's LLM_NUM_CTX = {DEFAULT_NUM_CTX})")
 
     args = parser.parse_args()
+
+    if (args.redact or args.schema) and not _APP_AVAILABLE:
+        sys.exit("ERROR: --redact/--schema need the app package, which could not be imported "
+                 "(missing deps?). Use the backend environment (`uv run`), or pass --no-redact --no-schema.")
 
     # Determine prompt path fallback: check app/sysprompts/main.txt if default sysprompts/main.txt not found directly
     prompt_file = args.prompt
@@ -172,12 +217,13 @@ def main():
     print(f"Mode          : {'Mock Dry-Run' if args.mock else 'Live LLM'}" + (" [Redacted Pipeline]" if args.redact else "") + (" [Constrained Schema]" if output_schema else ""))
     print(f"Total Tests   : {len(filtered)} (out of {len(all_cases)} available)")
     print(f"Endpoint      : {args.url if not args.mock else 'N/A'}")
+    print(f"Context (ctx) : {args.num_ctx} tokens")
     print("=" * 70 + "\n")
 
     if not args.mock and args.warmup:
         print(f"Warming up model {args.model} ... ", end="", flush=True)
         t_w0 = time.time()
-        warm_up_model(args.url, args.model, system_prompt)
+        warm_up_model(args.url, args.model, system_prompt, num_ctx=args.num_ctx)
         print(f"Done ({time.time() - t_w0:.2f}s)\n")
 
     results = []
@@ -201,6 +247,7 @@ def main():
             redactor_inst = Redactor()
             eval_prompt = redactor_inst.redact(prompt)
 
+        token_meta: Dict[str, Any] = {}
         if args.mock:
             # Generate mock output from expected plan
             if tc.get("expected_type") == "clarification":
@@ -219,13 +266,14 @@ def main():
                     raw_output = json.dumps(plan)
             latency = 0.001
         else:
-            raw_output, latency = query_model(
+            raw_output, latency, token_meta = query_model(
                 args.url,
                 args.model,
                 system_prompt,
                 eval_prompt,
                 schema=output_schema,
-                timeout=args.timeout
+                timeout=args.timeout,
+                num_ctx=args.num_ctx
             )
 
         category_stats[cat]["latencies"].append(latency)
@@ -237,6 +285,7 @@ def main():
                 "passed": False,
                 "latency": latency,
                 "raw_output": None,
+                "tokens": token_meta,
                 "detail": {
                     "errors": ["Model failed to respond or request timed out"]
                 }
@@ -250,6 +299,10 @@ def main():
             print(f"[PASS] ({latency:.2f}s)")
         else:
             print(f"[FAIL] ({latency:.2f}s)")
+        if token_meta.get("context_exhausted"):
+            print(f"    - Warning: context/token limit hit "
+                  f"(prompt={token_meta.get('prompt_tokens')}, output={token_meta.get('output_tokens')}, "
+                  f"num_ctx={token_meta.get('num_ctx')}, done_reason={token_meta.get('done_reason')})")
 
         if args.verbose or not detail.passed:
             if not detail.passed:
@@ -264,6 +317,7 @@ def main():
             "passed": detail.passed,
             "latency": latency,
             "raw_output": raw_output,
+            "tokens": token_meta,
             "detail": {
                 "json_valid": detail.json_valid,
                 "schema_valid": detail.schema_valid,
@@ -286,6 +340,7 @@ def main():
     schema_valid_count = sum(1 for r in results if r.get("detail", {}).get("schema_valid"))
     strings_only_count = sum(1 for r in results if r.get("detail", {}).get("strings_only"))
     semantic_match_count = sum(1 for r in results if r.get("detail", {}).get("semantic_match"))
+    ctx_exhausted_count = sum(1 for r in results if r.get("tokens", {}).get("context_exhausted"))
 
     print("\n" + "=" * 70)
     print(" BENCHMARK SUMMARY")
@@ -296,6 +351,7 @@ def main():
     print(f"Schema Valid Rate     : {schema_valid_count}/{len(results)} ({(schema_valid_count/len(results))*100:.1f}%)")
     print(f"Strings-Only Rate     : {strings_only_count}/{len(results)} ({(strings_only_count/len(results))*100:.1f}%)")
     print(f"Semantic Match Rate   : {semantic_match_count}/{len(results)} ({(semantic_match_count/len(results))*100:.1f}%)")
+    print(f"Context Limit Hit     : {ctx_exhausted_count}/{len(results)} (num_ctx={args.num_ctx})")
     print(f"Average Latency       : {avg_latency:.2f}s")
     print("-" * 70)
     print(f"{'Category':<35} {'Passed':<12} {'Rate':<10} {'Avg Latency'}")
@@ -310,6 +366,8 @@ def main():
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "model": args.model if not args.mock else "mock",
         "system_prompt": os.path.relpath(prompt_file, BACKEND_DIR),
+        "num_ctx": args.num_ctx,
+        "context_exhausted_count": ctx_exhausted_count,
         "total_tests": len(results),
         "passed": total_passed,
         "pass_rate": pass_rate,
