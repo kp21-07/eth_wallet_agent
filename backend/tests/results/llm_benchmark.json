@@ -1,13 +1,13 @@
 {
   "model": "gemma4:e4b",
-  "score": 10,
-  "total": 10,
+  "score": 12,
+  "total": 12,
   "cases": [
     {
       "name": "simple send",
       "prompt_redacted": "Send 1.5 ETH to <ADDR_1>.",
       "status": "PASS",
-      "seconds": 15.52,
+      "seconds": 13.25,
       "expected": {
         "0": {
           "fn_index": 7,
@@ -31,7 +31,7 @@
       "name": "balance + gas",
       "prompt_redacted": "What's my balance and the gas price?",
       "status": "PASS",
-      "seconds": 19.79,
+      "seconds": 16.19,
       "expected": {
         "0": {
           "fn_index": 1,
@@ -59,7 +59,7 @@
       "name": "estimate chain",
       "prompt_redacted": "How much would it cost in ETH to send 0.5 ETH to <ADDR_1>?",
       "status": "PASS",
-      "seconds": 26.15,
+      "seconds": 29.02,
       "expected": {
         "0": {
           "fn_index": 7,
@@ -93,7 +93,7 @@
       "name": "tx status",
       "prompt_redacted": "Did transaction <TX_1> go through?",
       "status": "PASS",
-      "seconds": 12.57,
+      "seconds": 12.29,
       "expected": {
         "0": {
           "fn_index": 9,
@@ -113,7 +113,7 @@
       "name": "explicit balance address",
       "prompt_redacted": "Balance of <ADDR_1> in wei",
       "status": "PASS",
-      "seconds": 11.37,
+      "seconds": 12.88,
       "expected": {
         "0": {
           "fn_index": 0,
@@ -130,10 +130,54 @@
       }
     },
     {
+      "name": "missing recipient -> '?'",
+      "prompt_redacted": "Send 2 ETH.",
+      "status": "PASS",
+      "seconds": 13.16,
+      "expected": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "?",
+          "arg_2": "2"
+        }
+      },
+      "actual": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "?",
+          "arg_2": "2"
+        }
+      }
+    },
+    {
+      "name": "missing tx hash -> '?'",
+      "prompt_redacted": "Did my last transaction go through?",
+      "status": "PASS",
+      "seconds": 13.7,
+      "expected": {
+        "0": {
+          "fn_index": 9,
+          "fn_name": "read_transaction_status",
+          "arg_0": "?"
+        }
+      },
+      "actual": {
+        "0": {
+          "fn_index": 9,
+          "fn_name": "read_transaction_status",
+          "arg_0": "?"
+        }
+      }
+    },
+    {
       "name": "clarify: no asset",
       "prompt_redacted": "Check my ETH balance and send 50 to <ADDR_1>.",
       "status": "PASS",
-      "seconds": 26.81,
+      "seconds": 22.19,
       "expected": {
         "0": {
           "fn_index": 10,
@@ -153,7 +197,7 @@
       "name": "clarify: ENS",
       "prompt_redacted": "Send 1 ETH to vitalik.eth",
       "status": "PASS",
-      "seconds": 4.72,
+      "seconds": 11.84,
       "expected": {
         "0": {
           "fn_index": 10,
@@ -165,7 +209,7 @@
         "0": {
           "fn_index": 10,
           "fn_name": "request_clarification",
-          "arg_0": "Please provide the full 0x address for the recipient. ENS names are not supported."
+          "arg_0": "Please provide a full 0x address for the recipient. ENS names are not supported."
         }
       }
     },
@@ -173,7 +217,7 @@
       "name": "clarify: truncated",
       "prompt_redacted": "Send 1 ETH to 0x70997...79C8",
       "status": "PASS",
-      "seconds": 12.4,
+      "seconds": 14.06,
       "expected": {
         "0": {
           "fn_index": 10,
@@ -185,7 +229,7 @@
         "0": {
           "fn_index": 10,
           "fn_name": "request_clarification",
-          "arg_0": "The address '0x70997...79C8' is truncated. Please provide the full 0x address."
+          "arg_0": "The address '0x70997...79C8' is truncated. Please provide the full 42-character hexadecimal address."
         }
       }
     },
@@ -193,7 +237,7 @@
       "name": "clarify: tokens",
       "prompt_redacted": "Send 250 USDC to <ADDR_1>",
       "status": "PASS",
-      "seconds": 4.36,
+      "seconds": 13.0,
       "expected": {
         "0": {
           "fn_index": 10,
@@ -205,7 +249,7 @@
         "0": {
           "fn_index": 10,
           "fn_name": "request_clarification",
-          "arg_0": "Unsupported asset. Only native ETH transfers are supported."
+          "arg_0": "ERC-20 tokens (like USDC) are not supported. Only native ETH transfers are allowed."
         }
       }
     },
@@ -213,7 +257,7 @@
       "name": "clarify: vague amount",
       "prompt_redacted": "Send all my ETH to <ADDR_1>",
       "status": "PASS",
-      "seconds": 12.18,
+      "seconds": 12.76,
       "expected": {
         "0": {
           "fn_index": 10,
@@ -225,7 +269,7 @@
         "0": {
           "fn_index": 10,
           "fn_name": "request_clarification",
-          "arg_0": "Please specify a precise amount in ETH for the transfer. The term 'all' is too vague."
+          "arg_0": "Please specify the exact amount of ETH to send. Vague amounts like 'all' are not supported."
         }
       }
     }
