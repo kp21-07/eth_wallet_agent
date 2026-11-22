@@ -1,0 +1,3 @@
+machine,scenario,cases,model,backend,prompt,n,tp,fn,fp,tn,recall,fpr,precision,f1,invalid,errors,stable,span_acc,p50,p95,mean_lat,prompt_eval_p50,gen_p50,cold_load_s,ram_gb,vram_gb,with_agent,complete
+dev-laptop,cpu,dev.jsonl,llama3.2:3b,ollama,judge_v4_baseline.txt,80,38,1,15,26,0.9743589743589743,0.36585365853658536,0.7169811320754716,0.8260869565217391,0.0,0,1.0,0.9210526315789473,1.6304,3.0208,2.71012625,1.0248,0.6083,23.818,2.57,0.0,False,True
+dev-laptop,cpu,dev.jsonl,gemma4:e4b,ollama,judge_v4_baseline.txt,80,36,3,1,40,0.9230769230769231,0.024390243902439025,0.972972972972973,0.9473684210526315,0.0,0,1.0,0.9444444444444444,1.3798,2.558,3.7199150000000003,0.7733,0.5874,32.041,1.93,0.0,False,True
