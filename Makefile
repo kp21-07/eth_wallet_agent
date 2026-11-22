@@ -2,7 +2,8 @@
         test-limit test-id test-category test-balance test-gas test-tx test-transfers \
         test-estimates test-compound test-clarify test-ens test-invalid test-injection \
         test-format test-prompt test-llm test-offline test-unit run-server run-cli \
-        run-frontend run-anvil reset-anvil ollama-status clean
+        run-frontend run-anvil reset-anvil ollama-status clean \
+        judge-eval judge-report judge-cases-check judge-freeze
 
 PYTHON := python3
 BACKEND_DIR := backend
@@ -44,6 +45,12 @@ help:
 	@echo "  make test-format               - Test formatting invariants (strings only, key count)"
 	@echo ""
 	@echo "Running the Stack:"
+	@echo "Judge LLM evaluation (branch judge-eval, see backend/judge_eval/GUIDE.md):"
+	@echo "  make judge-cases-check          - Validate the judge test cases (format, labels, leakage)"
+	@echo "  make judge-eval                 - Run judge models (MODELS=core SCENARIO=cpu CASES=dev REPEATS=3 MACHINE=<you>)"
+	@echo "  make judge-freeze               - Freeze test.jsonl (required before CASES=test runs)"
+	@echo "  make judge-report               - Merge all results into backend/judge_eval/results/REPORT.md"
+	@echo ""
 	@echo "  make run-anvil                  - Start local Anvil node; chain state persists in .anvil/ (Ctrl+C saves)"
 	@echo "  make reset-anvil                - Delete saved chain state (then clear MetaMask activity!)"
 	@echo "  make run-server                 - Start FastAPI backend server (:8000)"
@@ -174,3 +181,25 @@ clean:
 	find . -type d -name "__pycache__" -exec rm -rf {} +
 	find . -type f -name "*.pyc" -delete
 	@echo "Cleaned cache files."
+
+# ── Judge LLM evaluation (backend/judge_eval, see GUIDE.md) ─────────────────
+MODELS ?= core
+SCENARIO ?= cpu
+CASES ?= dev
+REPEATS ?= 3
+MACHINE ?= $(shell hostname)
+ARGS ?=
+
+judge-cases-check:
+	cd $(BACKEND_DIR) && uv run python -m judge_eval.validate_cases
+
+judge-eval: judge-cases-check
+	cd $(BACKEND_DIR) && uv run python -m judge_eval.run --models "$(MODELS)" --scenario $(SCENARIO) \
+		--cases $(CASES) --repeats $(REPEATS) --machine "$(MACHINE)" $(ARGS)
+
+judge-freeze: judge-cases-check
+	cd $(BACKEND_DIR)/judge_eval/cases && sha256sum test.jsonl > FROZEN && cat FROZEN
+	@echo "test.jsonl frozen. Commit cases/FROZEN; any later edit to test.jsonl will block CASES=test runs."
+
+judge-report:
+	cd $(BACKEND_DIR) && uv run python -m judge_eval.report

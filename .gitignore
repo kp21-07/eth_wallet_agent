@@ -17,3 +17,6 @@ tags
 
 # Local anvil chain state (make run-anvil)
 .anvil/
+
+# judge-eval runner temp files
+backend/judge_eval/results/**/*.tmp
