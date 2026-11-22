@@ -1,34 +1,92 @@
 # MP2: Access Layer for AI and Ethereum Wallets
 
 ## Overview
-Build an access layer connecting an existing open-source LLM to an Ethereum wallet. The system will interpret natural-language requests, prepare transactions, enforce permissions, and execute only actions explicitly authorised by the user.
+An access layer between an existing open-source LLM and an Ethereum wallet. Users type natural-language requests; the system interprets them, prepares transactions, enforces checks, and executes **only** what the user explicitly authorises — signing always happens in the user's own wallet (MetaMask). Everything runs locally: models (Ollama), chain (Anvil), backend, frontend.
 
-## Proposed Workflow
+> Status (2026-11-22): end-to-end flow working (chat → judge → agent → validation → review & sign → MetaMask → on-chain verification). Remaining work is tracked in [TODO.md](TODO.md); a detailed per-file change log is in [backend/CHANGES.md](backend/CHANGES.md); run instructions in [backend/RUNNING.md](backend/RUNNING.md).
 
-1. **User input.** The user types a request, e.g. "send 0.1 ETH to 0xabab…".
+---
 
-2. **Judge LLM (local).** Flags likely prompt injection.
+## Architecture (as built)
 
-3. **Open-source LLM (local).** It sees only the redacted text and outputs one JSON proposal: `{"function_index": 1, "arguments": {"recipient": "<ADDR_1>", "amount": "0.1"}}`.
+```
+ Browser (React UI) ──────────────── /api ────────────────▶ FastAPI backend (localhost)
+   │  review & sign screen                                    │
+   │                                                          ▼
+   │                                     1. Secret gate ── keys / seed phrases → BLOCKED (never reach a model or log)
+   │                                     2. Untrusted content ── URLs fetched with SSRF guards → marked untrusted
+   │                                     3. Redaction ── 0x addresses / tx hashes → <ADDR_n> / <TX_n>
+   │                                     4. Judge LLM (llama3.2, local) ── UNSAFE → BLOCKED + marks the unsafe part ⟦…⟧
+   │                                     5. Agent LLM (gemma4:e4b, local) ── JSON plan, schema-constrained
+   │                                     6. Validation ── strict JSON, registry, typed args, placeholders back by type
+   │                                     7. Execution ── reads run; sends are only PREPARED (unsigned tx)
+   │                                     8. Proposal store ── single-use, expiring, bound to an action hash
+   │  authorise (typed amount) ─────────▶ re-checks hash / expiry / chain / account → returns the EXACT tx
+   ▼
+ MetaMask ── user confirms, signs with their key, broadcasts ──▶ Anvil (local chain)
+   │ tx hash
+   └──────────────── /result ────────────▶ backend fetches the tx, compares to what was authorised,
+                                            checks nonce, waits for the receipt → confirmed / failed
+```
 
-4. **Substitution.** Plain code fills the real values back in from the local mapping, only into fields of the matching type.
+**Guarantees enforced outside the models**
+- The backend holds **no keys and cannot sign**; only MetaMask signs, after its own confirmation.
+- The models never see real addresses — only placeholders. A raw address in model output is rejected (the model can't invent or be tricked into a recipient it was never given), and placeholders are substituted back only into arguments of the matching type.
+- Model output is parsed strictly against one **function registry** (`backend/app/registry.py`): exact keys, typed arguments, amounts as integer wei, EIP-55 checksums, `$OUT_n` only for transaction references.
+- What gets signed is exactly what the user reviewed: the UI only sends back a proposal id and the typed amount; the backend re-checks the stored tx's hash, expiry, single use, chain and account, and after signing verifies the broadcast tx field by field (sender, recipient, amount, data, chain).
+- Policy (limits) can only be changed by a message **signed by the user's wallet**, with a version number that prevents replay.
+- External content (web pages, files) is always untrusted: fenced as data for the models, provenance-tracked ("tainted"), and shown to the user.
 
-5. **Provenance flag.** If untrusted content (web page, document, tool output) was in the model's context, the request is marked `tainted`.
+**Request JSON produced by the agent** (one key per step; arguments are strings):
+```json
+{"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction",
+       "arg_0": "$ACTIVE_WALLET", "arg_1": "<ADDR_1>", "arg_2": "0.1"}}
+```
+Functions (registry): balances (ETH/wei), gas price (wei/gwei), gas & fee estimates, prepare ETH transfer, transaction details/status, request clarification.
 
-6. **Approval layer: validate.**
-   - Parse the JSON strictly and reject extra fields.
-   - Validate the arguments and convert them to canonical values.
-   - Check policy: allowed function, chain, per-transaction limit, daily limit, allow- and blocklists.
-   - Reads (balance, gas) run immediately and return the result.
-   - A send creates an expiring, single-use approval request bound to the exact action, sender and chain.
+---
 
-7. **Clarification loop.** If a field is missing or invalid, the user is asked for it. Their answer re-enters at step 1.
+## Progress against the problem statement
 
-8. **User approval.** The user sees the summary, the full recipient address, any provenance warning and the action hash, then approves or rejects. The system executes only the stored action. It checks the hash, the expiry, that the approval is unused, and that the wallet account and chain are unchanged. It re-checks policy and reserves the spend against the daily limit.
+| PS requirement | Status |
+|---|---|
+| Users keep control (local models/chain/wallet, no team service, no team-held keys) | ✅ fully local; backend cannot sign · ⏳ persistence of sessions/policy/audit (in memory today) |
+| Understands the request, asks when unclear | ✅ agent + clarification (10/10 sanity benchmark) · ⏳ structured clarification fields, conditional requests |
+| Respects permission (explain vs prepare vs sign; matches what was authorised; limits; ongoing permissions) | ✅ review & sign, typed amount, hash-bound single-use approvals, on-chain verification, receipt check · ⏳ **limits not enforced yet**, grants stubbed, no "explain" mode |
+| Protects private information | ✅ secret gate, placeholders, redacted logs, privacy ledger, audit log · ⏳ per-request disclosure report, fetch consent/proxy, RPC privacy, written on-chain analysis |
+| Handles malicious inputs | ✅ judge (marks unsafe span) + rule-based signals + structural defences · ⏳ untrusted-recipient gate, end-to-end security suite, judge model evaluation |
+| Deliverables: video, diagram, tests + results, docs, failure analysis | ⏳ see [TODO.md](TODO.md) §9 |
 
-9. **Wallet signing.** The wallet API passes the transaction to MetaMask. MetaMask shows its own confirmation, signs, and broadcasts to the network.
+---
 
-10. **Result.** MetaMask returns the transaction hash. The spend is recorded in the ledger and the audit log, and the Ethereum API checks the receipt using the hash.
+## Repository layout
+
+```
+backend/
+  app/
+    server.py      FastAPI API (contract: frontend/src/api.js); proposals, policy, privacy, audit endpoints
+    pipeline.py    request pipeline (secret gate → fetch → redact → judge → agent → validate → execute), step logs
+    judge.py       judge LLM (SAFE/UNSAFE, marks unsafe span), rule-based injection signals, URL/file helpers
+    agent.py       agent LLM → JSON plan (history in redacted turn pairs)
+    registry.py    function registry: single source of truth (prompt section, JSON schema, handlers)
+    approval.py    strict parsing, typed validation/canonicalisation, execution, CLI approval
+    interface.py   EthInterface (web3.py): reads + unsigned EIP-1559 tx building (no signing)
+    privacy.py     secret detection, placeholder Redactor, log redaction, safe_fetch
+    proposals.py   approval requests: single-use, expiring, action-hash-bound
+    policy.py      wallet-signed policy updates (enforcement TODO)
+    audit.py       audit log (privacy page)
+    llm.py         Ollama client (shared load options, warm-up)
+    config.py      all settings, env-overridable
+    sysprompts/main.txt   agent system prompt ({{FUNCTION_REGISTRY}} generated)
+  tests/           offline unit/integration tests (pytest), 80-case agent benchmark, LLM benchmark
+  demo/            invoice pages for the malicious-content demo
+  CHANGES.md       detailed change log · RUNNING.md  how to run & test
+frontend/          React + Vite UI (console, review & sign, permissions, privacy pages); src/api.js = API contract
+Makefile           run targets (anvil/server/frontend) + agent test suite
+```
+
+---
+
 ## Tasks Assigned
 
 | Member | Task |
@@ -87,14 +145,17 @@ Build an access layer connecting an existing open-source LLM to an Ethereum wall
 
 ## Tech Stack
 
-| Component | Proposed Technology |
+| Component | Technology (as used) |
 |---|---|
-| Frontend | React |
-| Backend | Python / FastAPI |
-| LLM | Ollama |
-| Blockchain | Anvil |
-| Wallet | MetaMask |
-| Blockchain Interaction | web3.py |
+| Frontend | React + Vite + Tailwind |
+| Backend | Python 3.12 / FastAPI / uv |
+| Agent LLM | `gemma4:e4b` via Ollama (local, CPU by default) |
+| Judge LLM | `llama3.2` (3B) via Ollama (local, CPU by default) |
+| Blockchain | Anvil (local, chain id 31337, state persisted in `.anvil/`) |
+| Wallet / signer | MetaMask (browser extension) — the only component that holds keys |
+| Blockchain interaction | web3.py (reads + unsigned tx building only) |
+
+Measured on the dev laptop (i5-1240P, 14 GB RAM, CPU only): both models loaded together ≈ 6 GB RAM; backend startup (model load + prompt caching) ≈ 90 s; per request after startup ≈ 1 s (blocked by judge) to 5–30 s (full plan).
 
 ## Non-negotiable System Design Principles
 
@@ -112,60 +173,66 @@ Build an access layer connecting an existing open-source LLM to an Ethereum wall
 ## Setup & Getting Started
 
 ### 1. Prerequisites
-- **Python 3.12+**
+- **Python 3.12+** and **[uv](https://docs.astral.sh/uv/)** (or plain `venv` + `pip`)
 - **Node.js (v18+) & npm**
-- **Foundry (Anvil)** for local Ethereum simulation: `curl -L https://foundry.paradigm.xyz | bash && foundryup`
-- **Ollama** for local open-source LLM inference: [https://ollama.com](https://ollama.com)
+- **Foundry (Anvil)**: `curl -L https://foundry.paradigm.xyz | bash && foundryup`
+- **Ollama**: [https://ollama.com](https://ollama.com)
+- **MetaMask** browser extension
 
----
-
-### 2. Local LLM Setup (Ollama)
-Start the Ollama service and pull the required models:
+### 2. Local LLMs (Ollama)
 ```bash
-# 1. Start Ollama (if not running as a system daemon)
-ollama serve
-
-# 2. Pull the tool-calling/dispatch model used by the agent
-ollama pull gemma4:e4b
-
-# 3. Pull the intent classifier model used by the judge LLM
-ollama pull llama3.2
-
-# 4. Verify running models
+ollama pull gemma4:e4b     # agent (JSON planner)
+ollama pull llama3.2       # judge (injection filter)
 ollama list
 ```
+Both run **CPU-only** by default (`LLM_NUM_GPU=0`; set `LLM_NUM_GPU=auto` to allow the GPU). The backend loads both models and caches their system prompts at startup, and keeps them loaded (`LLM_KEEP_ALIVE=-1`).
 
----
-
-### 3. Local Ethereum Blockchain (Anvil)
-In a dedicated terminal, launch the local Anvil testnet node:
+### 3. Local chain (Anvil)
 ```bash
-anvil --port 8545
+make run-anvil      # anvil --state .anvil/state.json — chain is saved on Ctrl+C and resumed next start
+make reset-anvil    # start over with a fresh chain (then clear MetaMask activity, see below)
 ```
-Anvil provides pre-funded test accounts and JSON-RPC access at `http://127.0.0.1:8545`.
+Always stop anvil with **Ctrl+C** so it saves its state.
 
----
-
-### 4. Backend Setup
-Set up the Python virtual environment and install backend dependencies:
+### 4. Backend
 ```bash
 cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+uv sync                                          # or: python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+uv run uvicorn app.server:app --port 8000        # waits ~90 s for "models ready — accepting requests"
 ```
+Useful settings (env vars): `AGENT_MODEL`, `JUDGE_MODEL`, `RPC_URL` (default `http://127.0.0.1:8545`), `ACTIVE_WALLET` (default anvil account #0), `LOG_LEVEL=DEBUG`, `FETCH_ALLOW_HOSTS=localhost:8090` (only for the local invoice demo). The terminal shows a step-by-step log per request (`[s1#3] ▶ judge … ✓ SAFE (0.9s)`).
 
----
-
-### 5. Frontend Setup
-Install frontend dependencies and launch the React + Vite development server:
+### 5. Frontend
 ```bash
 cd frontend
 npm install
-npm run dev
+npm run dev          # http://localhost:5173 — Vite forwards /api to the backend on :8000
 ```
-Open [http://localhost:5173](http://localhost:5173) in your browser.
-> **Note on Mock Mode**: By default, `frontend/src/api.js` runs with `USE_MOCK = true`, allowing the UI to simulate approvals, clarification flows, and transactions without requiring the full FastAPI server. When connecting to the live backend, set `USE_MOCK = false`.
+The UI talks to the real backend by default. For the offline mock (no backend needed): `VITE_USE_MOCK=true npm run dev`.
+
+### 6. MetaMask
+1. Add a network: RPC `http://127.0.0.1:8545`, chain id `31337`, symbol `ETH`.
+2. Import anvil's **account #0** private key (printed by anvil; it is a public test key) → `0xf39F…2266`, the backend's default `ACTIVE_WALLET`.
+3. Only after a **fresh** chain (`make reset-anvil` or a plain `anvil`): MetaMask → Settings → Advanced → **Clear activity tab data**, otherwise MetaMask reuses old nonces and transactions get stuck (the backend detects this and tells you).
+
+### 7. Try it
+`send 0.1 ETH to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8` → proposal → review & sign → type `0.1` → confirm in MetaMask → "✓ confirmed in block N". More scenarios (clarification, blocked injections, malicious invoice page, tampering) in [backend/RUNNING.md](backend/RUNNING.md).
+
+### 8. Tests
+```bash
+cd backend && uv run pytest -q          # offline suite (no Ollama / anvil needed)
+make test-live                           # 80-case agent benchmark against the local model (see below)
+```
+
+---
+
+## Known limitations (current)
+- Spending limits are stored and signature-protected but **not enforced** yet; grants are stubbed.
+- Sessions, proposals, policy and audit log are **in memory** (lost on backend restart).
+- A recipient taken from a web page only triggers a warning (no out-of-band check in the UI).
+- The judge (llama3.2) still misclassifies some legitimate requests (e.g. "send all my ETH to …"); model evaluation is in progress.
+- Conditional requests ("if my balance is above X, send Y") are not supported.
+- Fetching a linked web page reveals the user's IP to that site; a remote RPC provider would see queried addresses.
 
 ---
 
