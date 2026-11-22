@@ -25,9 +25,16 @@
 //         { "label": "Ravi K.",  "hint": "new" } ] }
 //     -> Clicking option N sends the text "N" (1-based) as a new message.
 //
-//     Without options = free-text question; the user types the answer:
-//     { "type": "clarify", "question": "what is Ravi K.'s address?", "options": [] }
+//     Without options = the UI shows an input box under the question:
+//     { "type": "clarify", "question": "what is the recipient's address?", "options": [],
+//       "field": "address" }      // OPTIONAL: "address" | "amount" | "hash" | "text"
 //     Use this when a field is missing, e.g. a new recipient's address.
+//     Today the backend sends only "question" (the model's request_clarification
+//     text). The UI then guesses the box from the wording (guessField in
+//     components/Message.jsx): "unit" -> text, "hash" -> hash,
+//     "address"/"recipient" -> address, "how much"/"amount" -> amount, else text.
+//     Sending "field" makes it exact.
+//     The answer is sent back as a normal message (POST .../messages).
 //
 //  3. Proposal (validated by the approval layer, NOT yet signed)
 //     { "type": "proposal",

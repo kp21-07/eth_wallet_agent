@@ -7,12 +7,12 @@ import { CheckIcon, XIcon, AlertIcon, ShieldIcon, EnterIcon } from "./Icons.jsx"
 // SECURITY NOTE: all text here is shown with normal {curly braces}, which
 // React always displays as plain text. Never use dangerouslySetInnerHTML —
 // untrusted web content could then inject HTML/scripts into this page.
-export default function Message({ message, onAnswer, onReview, onCancel }) {
+export default function Message({ message, isLatest, onAnswer, onReview, onCancel }) {
   switch (message.type) {
     case "user":
       return <UserMessage message={message} />;
     case "clarify":
-      return <ClarifyMessage message={message} onAnswer={onAnswer} />;
+      return <ClarifyMessage message={message} onAnswer={onAnswer} isLatest={isLatest} />;
     case "proposal":
       return <ProposalMessage message={message} onReview={onReview} onCancel={onCancel} />;
     case "untrusted":
@@ -46,8 +46,12 @@ function UserMessage({ message }) {
 
 // Two kinds of clarification:
 //  - with options:    ? which ravi?   [1] ravi.eth · paid before   [2] Ravi K. · new
-//  - without options: ? what is Ravi K.'s address?   (user types the answer below)
-function ClarifyMessage({ message, onAnswer }) {
+//  - without options: ? what is the recipient's address?   [ 0x… ] [send]
+//    -> an input box right under the question, shaped for the missing field.
+//
+// `isLatest` = this is the newest message. Only then is the box active;
+// once the conversation has moved on, old questions can't be answered.
+function ClarifyMessage({ message, onAnswer, isLatest }) {
   const [chosen, setChosen] = useState(null);
   const options = message.options || [];
 
@@ -61,7 +65,9 @@ function ClarifyMessage({ message, onAnswer }) {
     <div>
       <div className="text-amber">? {message.question}</div>
 
-      {options.length === 0 && <div className="mt-1 text-xs text-muted">type your answer below</div>}
+      {options.length === 0 && (
+        <AnswerBox field={guessField(message)} active={isLatest} onAnswer={onAnswer} />
+      )}
 
       {options.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-2">
@@ -87,6 +93,119 @@ function ClarifyMessage({ message, onAnswer }) {
         </div>
       )}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// What kind of answer is the question asking for?
+//
+// The backend's clarify output has ONE value: the model's question text
+// (request_clarification's arg "missing_or_conflicting_details_question",
+// see backend/app/registry.py). There is no separate "field" key, so we
+// read the question. If the backend ever adds message.field, it wins.
+//
+// The checks are in this order on purpose, based on the real questions in
+// backend/app/sysprompts/main.txt:
+//   "Please specify the asset unit for the amount '5'"   -> text  (wants "5 ETH",
+//                                                            so "unit" beats "amount")
+//   "...truncated. Please provide the full 66-character hexadecimal hash" -> hash
+//   "Please provide the recipient address for the ETH transfer"          -> address
+//   "Please restate the amount in ETH"                                   -> amount
+// ---------------------------------------------------------------------
+function guessField(message) {
+  if (message.field) return message.field;
+
+  const question = message.question.toLowerCase();
+  if (question.includes("unit")) return "text";
+  if (question.includes("hash")) return "hash";
+  if (question.includes("address") || question.includes("recipient")) return "address";
+  if (question.includes("how much") || question.includes("amount")) return "amount";
+  return "text";
+}
+
+// How each kind of answer box looks and what counts as a valid answer.
+// check(value) returns an error message, or null if the value is fine.
+const FIELDS = {
+  address: {
+    label: "recipient address",
+    placeholder: "0x… (42 characters) or name.eth",
+    check: (v) =>
+      /^0x[0-9a-fA-F]{40}$/.test(v) || /^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i.test(v)
+        ? null
+        : "should be 0x followed by 40 characters (0-9, a-f), or a name ending in .eth",
+  },
+  amount: {
+    label: "amount in ETH",
+    placeholder: "e.g. 0.05",
+    // "0.05" or "0.05 eth" are both fine
+    check: (v) =>
+      /^\d+(\.\d+)?(\s*eth)?$/i.test(v) && parseFloat(v) > 0 ? null : "should be a number above 0, e.g. 0.05",
+  },
+  hash: {
+    label: "transaction hash",
+    placeholder: "0x… (66 characters)",
+    check: (v) => (/^0x[0-9a-fA-F]{64}$/.test(v) ? null : "should be 0x followed by 64 characters (0-9, a-f)"),
+  },
+  text: {
+    label: "your answer",
+    placeholder: "type your answer",
+    check: () => null,
+  },
+};
+
+// The input box under a clarification question.
+function AnswerBox({ field, active, onAnswer }) {
+  const [value, setValue] = useState("");
+  const [sent, setSent] = useState(null); // the answer, once sent
+  const config = FIELDS[field] || FIELDS.text;
+
+  const trimmed = value.trim();
+  const problem = trimmed === "" ? null : config.check(trimmed);
+
+  function submit(event) {
+    event.preventDefault();
+    if (trimmed === "" || problem || sent) return;
+    setSent(trimmed);
+    onAnswer(trimmed); // sent like a normal message; the model has the context
+  }
+
+  // Already answered: just show what was sent.
+  if (sent) {
+    return (
+      <div className="mt-2 flex items-center gap-2 text-xs text-muted">
+        <CheckIcon className="text-green" /> answered: <span className="wrap-anywhere text-text">{sent}</span>
+      </div>
+    );
+  }
+
+  // The conversation moved on without an answer from this box.
+  if (!active) return null;
+
+  return (
+    <form onSubmit={submit} className="mt-2">
+      <div className="flex gap-2">
+        <label className="flex min-w-0 flex-1 flex-col rounded border border-line bg-panel px-3 py-1.5 focus-within:border-amber">
+          <span className="text-xs text-muted">{config.label}</span>
+          <input
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            placeholder={config.placeholder}
+            inputMode={field === "amount" ? "decimal" : "text"}
+            spellCheck={false}
+            autoFocus
+            className="min-w-0 bg-transparent outline-none placeholder:text-muted/50"
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={trimmed === "" || problem !== null}
+          className="shrink-0 rounded bg-amber px-4 font-semibold text-bg hover:brightness-110 disabled:opacity-40"
+        >
+          send
+        </button>
+      </div>
+      {problem && <div className="mt-1 text-xs text-red">{problem}</div>}
+    </form>
   );
 }
 

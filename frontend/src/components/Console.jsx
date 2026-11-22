@@ -194,6 +194,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
             <Message
               key={index}
               message={message}
+              isLatest={index === messages.length - 1 && !waiting}
               onAnswer={send}
               onReview={handleReview}
               onCancel={handleCancel}
