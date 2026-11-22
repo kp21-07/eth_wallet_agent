@@ -34,9 +34,8 @@ const sessions = [
 // Message history per session id.
 const history = { s1: [], s2: [], s3: [] };
 
-// Half-finished payment per session, while efw asks for the missing part.
-// e.g. { address: "0x9b2E…", amount: undefined } -> asks "how much ETH?"
-const drafts = {};
+// Open "fill in the missing values" questions: clarification id -> session id.
+const openClarifications = {};
 
 // Addresses the user has paid before (lower-case address -> name).
 const ADDRESS_BOOK = {
@@ -46,7 +45,7 @@ const ADDRESS_BOOK = {
 // Every proposal the mock has sent, by id.
 const proposals = {};
 
-// "pending" | "authorised" | "signed" | "cancelled", by proposal id
+// "pending" | "authorised" | "confirmed" | "cancelled", by proposal id
 const proposalState = {};
 
 // What the model originally wrote as the recipient (before the user
@@ -121,33 +120,19 @@ export function sendMessage(sessionId, text) {
   // Pull an address and an amount out of the text (the real LLM does this).
   const addressMatch = text.match(/0x[0-9a-fA-F]{40}/);
   const amountMatch = lower.match(/(\d+(?:\.\d+)?)\s*eth/) || lower.match(/^(\d+(?:\.\d+)?)$/);
-  const draft = drafts[sessionId];
-  const isPayment = draft || /\b(pay|send|transfer)\b/.test(lower);
+  const isPayment = /\b(pay|send|transfer)\b/.test(lower);
 
   if (lower.includes("invoice")) {
     replies = invoiceDemo();
   } else if (isPayment) {
-    // Combine what we already had (from earlier messages) with this message.
-    const address = (addressMatch && addressMatch[0]) || (draft && draft.address);
-    const amount = (amountMatch && amountMatch[1]) || (draft && draft.amount);
+    const address = addressMatch && addressMatch[0];
+    const amount = amountMatch && amountMatch[1];
 
     if (address && amount) {
-      delete drafts[sessionId];
-      const knownName = ADDRESS_BOOK[address.toLowerCase()];
-      replies = [
-        makeProposal({
-          amount: amount,
-          to: knownName || shortAddress(address),
-          toAddress: address,
-          modelTo: shortAddress(address),
-          isNew: !knownName,
-        }),
-      ];
+      replies = [paymentProposal(address, amount)];
     } else {
-      // Something is missing: remember what we have and ask for the rest.
-      drafts[sessionId] = { address: address, amount: amount };
-      const question = !address ? "what address should I send it to?" : "how much ETH should I send?";
-      replies = [{ type: "clarify", question: question, options: [] }];
+      // Something is missing: ask for it with form fields (same shape as the real backend).
+      replies = [askForMissing(sessionId, address, amount)];
     }
   } else {
     replies = [
@@ -162,6 +147,58 @@ export function sendMessage(sessionId, text) {
   if (!history[sessionId]) history[sessionId] = [];
   history[sessionId].push({ type: "user", text: text }, ...replies);
 
+  return later({ replies: replies });
+}
+
+function paymentProposal(address, amount) {
+  const knownName = ADDRESS_BOOK[address.toLowerCase()];
+  return makeProposal({
+    amount: amount,
+    to: knownName || shortAddress(address),
+    toAddress: address,
+    modelTo: shortAddress(address),
+    isNew: !knownName,
+  });
+}
+
+// A structured clarify: values we found are pre-filled, missing ones are null.
+function askForMissing(sessionId, address, amount) {
+  const id = "c" + nextId++;
+  openClarifications[id] = sessionId;
+  const missing = [!address && "recipient address", !amount && "amount"].filter(Boolean);
+  return {
+    type: "clarify",
+    id: id,
+    question: "To send ETH, I need the " + missing.join(" and ") + ".",
+    action: "prepare_eth_transaction",
+    status: "open",
+    options: [],
+    fields: [
+      { key: "0.arg_1", name: "target_address", label: "Recipient address", type: "address",
+        placeholder: "0x… (42 characters)", value: address || null, missing: !address, required: true },
+      { key: "0.arg_2", name: "amount_eth", label: "Amount (ETH)", type: "eth_amount",
+        placeholder: "0.1", value: amount || null, missing: !amount, required: true },
+    ],
+  };
+}
+
+// POST /api/clarifications/{id}/answer — the values go straight in, no model involved.
+export function answerClarification(clarificationId, values) {
+  const sessionId = openClarifications[clarificationId];
+  if (!sessionId) return Promise.reject(new Error("this question was already answered"));
+
+  const address = values["0.arg_1"];
+  const amount = values["0.arg_2"];
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
+    return Promise.reject(new Error("Recipient address: Invalid Ethereum address"));
+  }
+
+  delete openClarifications[clarificationId];
+  const question = history[sessionId].find((m) => m.id === clarificationId);
+  if (question) Object.assign(question, { status: "answered", values: values });
+
+  const replies = [paymentProposal(address, amount)];
+  history[sessionId].push(...replies);
   return later({ replies: replies });
 }
 
@@ -252,7 +289,7 @@ export async function authorise(proposalId, typedAmount) {
   // A real backend does many more checks (see api.js). These show the idea.
   if (!p) throw new Error("unknown proposal");
   if (state === "cancelled") throw new Error("this proposal was cancelled");
-  if (state === "signed") throw new Error("this approval was already used");
+  if (state === "confirmed") throw new Error("this approval was already used");
   if (Number(typedAmount) !== Number(p.amount)) throw new Error("typed amount does not match");
 
   proposalState[proposalId] = "authorised";
@@ -260,9 +297,18 @@ export async function authorise(proposalId, typedAmount) {
   return { tx: review.tx };
 }
 
+// Real backend looks the tx up on-chain first; the mock just says "confirmed".
 export function reportResult(proposalId, result) {
-  proposalState[proposalId] = result.tx_hash ? "signed" : "pending";
-  return later({ ok: true });
+  if (!result.tx_hash) {
+    proposalState[proposalId] = "pending"; // MetaMask failed: the user can try again
+    return later({ ok: true });
+  }
+  proposalState[proposalId] = "confirmed";
+  return later({
+    ok: true,
+    status: "confirmed",
+    message: "✓ confirmed in block 12 · fee 0.000042 ETH · tx " + shortAddress(result.tx_hash),
+  });
 }
 
 // ---------------- permissions & limits ----------------

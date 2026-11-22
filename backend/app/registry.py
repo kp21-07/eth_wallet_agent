@@ -84,6 +84,23 @@ REGISTRY: tuple[FunctionSpec, ...] = (
                  "this MUST be the ONLY function in the entire JSON output."),
 )
 
+# ── how the UI asks for a missing argument (structured clarification) ────────
+# Only these argument types can be filled in by the user in a form field.
+ARG_UI: dict[ArgType, dict] = {
+    ArgType.ADDRESS: {"type": "address", "placeholder": "0x… (42 characters)"},
+    ArgType.ETH_AMOUNT: {"type": "eth_amount", "placeholder": "0.1"},
+    ArgType.TX_HASH: {"type": "tx_hash", "placeholder": "0x… (66 characters)"},
+}
+ARG_LABELS: dict[str, str] = {
+    "target_address": "Recipient address", "source_address": "From address", "address": "Address",
+    "amount_eth": "Amount (ETH)", "tx_hash": "Transaction hash",
+}
+ACTION_LABELS: dict[str, str] = {
+    "read_balance_wei": "check a balance", "read_balance_eth": "check a balance",
+    "prepare_eth_transaction": "send ETH", "read_transaction_details": "look up a transaction",
+    "read_transaction_status": "check a transaction's status",
+}
+
 BY_INDEX: dict[int, FunctionSpec] = {s.index: s for s in REGISTRY}
 BY_NAME: dict[str, FunctionSpec] = {s.name: s for s in REGISTRY}
 

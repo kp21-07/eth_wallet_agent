@@ -102,3 +102,63 @@ class ProposalStore:
                 raise ProposalError("stored transaction was modified (hash mismatch)", 409)
             self.set_status(p, "authorised")
             return p
+
+
+# ── structured clarifications (a partial plan waiting for the user's form) ──
+
+CLARIFICATION_TTL = 15 * 60
+
+
+@dataclass
+class Clarification:
+    id: str
+    session_id: str
+    plan: list            # ProposedTx with "?" in the missing slots (placeholder form)
+    fields: list[dict]
+    tainted: bool
+    message: dict = field(default_factory=dict)  # the chat message (kept in sync)
+    status: str = "open"  # open -> answering -> answered | expired
+    created_at: float = field(default_factory=time.time)
+
+    @property
+    def expired(self) -> bool:
+        return time.time() > self.created_at + CLARIFICATION_TTL
+
+
+class ClarificationStore:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._items: dict[str, Clarification] = {}
+
+    def add(self, **kw: Any) -> Clarification:
+        c = Clarification(id="c" + secrets.token_hex(4), **kw)
+        with self._lock:
+            self._items[c.id] = c
+        return c
+
+    def _set(self, c: Clarification, status: str) -> None:
+        c.status = status
+        c.message["status"] = status
+
+    def take(self, cid: str, session_id: str | None = None) -> Clarification:
+        """Atomically claim an open clarification (single-use; no double submit)."""
+        with self._lock:
+            c = self._items.get(cid)
+            if c is None or (session_id and c.session_id != session_id):
+                raise ProposalError("unknown clarification", 404)
+            if c.status == "answered":
+                raise ProposalError("this question was already answered", 409)
+            if c.status == "answering":
+                raise ProposalError("this answer is already being processed", 409)
+            if c.expired or c.status == "expired":
+                self._set(c, "expired")
+                raise ProposalError("this question expired — please ask again", 410)
+            self._set(c, "answering")
+            return c
+
+    def reopen(self, c: Clarification) -> None:
+        """An invalid value: let the user correct it and submit again."""
+        self._set(c, "open")
+
+    def done(self, c: Clarification) -> None:
+        self._set(c, "answered")

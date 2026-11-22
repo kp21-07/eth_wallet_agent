@@ -25,16 +25,30 @@
 //         { "label": "Ravi K.",  "hint": "new" } ] }
 //     -> Clicking option N sends the text "N" (1-based) as a new message.
 //
-//     Without options = the UI shows an input box under the question:
-//     { "type": "clarify", "question": "what is the recipient's address?", "options": [],
-//       "field": "address" }      // OPTIONAL: "address" | "amount" | "hash" | "text"
-//     Use this when a field is missing, e.g. a new recipient's address.
-//     Today the backend sends only "question" (the model's request_clarification
-//     text). The UI then guesses the box from the wording (guessField in
-//     components/Message.jsx): "unit" -> text, "hash" -> hash,
-//     "address"/"recipient" -> address, "how much"/"amount" -> amount, else text.
-//     Sending "field" makes it exact.
-//     The answer is sent back as a normal message (POST .../messages).
+//     Without options = free-text question; the user types the answer:
+//     { "type": "clarify", "question": "what is Ravi K.'s address?", "options": [] }
+//     (used when something can't be fixed by filling a field: conflicting values,
+//      ENS names, unsupported assets…)
+//     The UI shows a text box; the answer goes back as a normal message (POST .../messages).
+//
+//     STRUCTURED (missing values) = one input per field, answered with
+//     answerClarification(), NOT as a new chat message (no LLM call needed):
+//     { "type": "clarify", "id": "c7f3a1b2",
+//       "question": "To send ETH, I need the recipient address.",
+//       "action": "prepare_eth_transaction", "status": "open",   // open | answered | expired
+//       "options": [],
+//       "fields": [
+//         { "key": "0.arg_1", "name": "target_address", "label": "Recipient address",
+//           "type": "address", "placeholder": "0x… (42 characters)",
+//           "value": null,            // null = MISSING -> empty input
+//           "missing": true, "required": true, "step": 0, "action": "prepare_eth_transaction" },
+//         { "key": "0.arg_2", "name": "amount_eth", "label": "Amount (ETH)",
+//           "type": "eth_amount", "placeholder": "0.1",
+//           "value": "1",             // already known -> show pre-filled, editable
+//           "missing": false, "required": true, "step": 0, "action": "prepare_eth_transaction" } ] }
+//     field.type: "address" (0x + 40 hex) | "eth_amount" (decimal, ≤ 18 decimals) | "tx_hash" (0x + 64 hex)
+//     field.key is unique per message ("<step>.<arg>"), even if two steps miss the same kind of value.
+//     After answering, the backend sets "status": "answered" and "values": {key: value} on the stored message.
 //
 //  3. Proposal (validated by the approval layer, NOT yet signed)
 //     { "type": "proposal",
@@ -159,6 +173,23 @@ export function cancelProposal(proposalId) {
   return request("POST", "/proposals/" + proposalId + "/cancel", {});
 }
 
+// ---------------------------------------------------------------------
+// POST /api/clarifications/{id}/answer
+// Request:  { "values": { "0.arg_1": "0x7099…79C8", "0.arg_2": "1" } }   // every field key -> typed value
+// Response: { "replies": [ <message>, ... ] }       // same as POST /messages (proposal / info / error)
+// Errors:   400 "Recipient address: Invalid Ethereum address"  -> show it, user can fix and resubmit
+//           409 already answered · 410 expired (ask again) · 404 unknown
+// The backend fills the stored plan and runs the same validation; the values never go to a model.
+// ---------------------------------------------------------------------
+export function answerClarification(clarificationId, values) {
+  if (USE_MOCK) {
+    // mockBackend.js has no structured clarification yet — add mock.answerClarification there to demo it.
+    if (mock.answerClarification) return mock.answerClarification(clarificationId, values);
+    return Promise.reject(new Error("answerClarification is not available in mock mode"));
+  }
+  return request("POST", "/clarifications/" + clarificationId + "/answer", { values: values });
+}
+
 // =====================================================================
 //  REVIEW & SIGN  (the screen that opens from "review & sign")
 // =====================================================================
@@ -219,7 +250,22 @@ export function authorise(proposalId, typedAmount) {
 // POST /api/proposals/{id}/result
 // Request:  { "tx_hash": "0x7c1e...", "error": null }      success
 //           { "tx_hash": null, "error": "user rejected" }  failure
-// Response: { "ok": true }
+// Response (success, mined):  { "ok": true, "status": "confirmed",
+//                               "message": "✓ confirmed in block 12 · fee 0.000042 ETH · tx 0x7c1e…a6d4",
+//                               "block": 12, "gas_used": 21000, "fee_eth": "0.000042" }
+// Response (sent, not mined within RECEIPT_TIMEOUT): { "ok": true, "status": "submitted", "message": "…" }
+// Response (failure report):   { "ok": true }
+// Errors (shown to the user):
+//   409 "the transaction was mined in block N but failed (reverted) …"     -> status "failed"
+//   409 "the signed transaction does NOT match what you authorised: amount" -> status "mismatch"
+//   409 "Your wallet is out of sync with this chain (it used nonce 2, the chain expects 0) …"
+//       -> MetaMask: Settings → Advanced → Clear activity tab data, then sign again
+//   404 "transaction not found on the node — is MetaMask connected to the same node …?"
+//
+// Proposal "status" values (also in GET /sessions/{id}/messages after a reload):
+//   pending · authorised · submitted · confirmed · failed · mismatch · stuck · cancelled
+//   A proposal is DONE (no "review & sign" button) when status is submitted or confirmed.
+// After a confirmed transfer the balance changed: re-read GET /api/wallet to refresh the top bar.
 //
 // BACKEND: on success, fetch the tx by hash and confirm to/value/data/chain
 // equal the approved tx (MetaMask lets the user edit things), then write

@@ -49,24 +49,27 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
   async function sign() {
     if (!canSign) return;
     setError(null);
-    let sentToWallet = false;
+    let inMetaMask = false; // true only while MetaMask is handling the tx
 
     try {
       setStep("checking");
       const { tx } = await authorise(proposalId, typed.trim());
 
       setStep("metamask");
-      sentToWallet = true;
+      inMetaMask = true;
       const txHash = await sendWithMetaMask(tx);
+      inMetaMask = false;
 
+      // The backend looks the tx up on-chain and answers { status, message }.
+      // If it doesn't match what was authorised, it errors (409) and we land in catch below.
       const result = await reportResult(proposalId, { tx_hash: txHash, error: null });
-      window.dispatchEvent(new Event("efw:wallet-changed")); // top bar re-reads the balance
       onSigned(proposalId, txHash, result);
     } catch (e) {
       setError(e.message);
       setStep("idle");
-      // Let the backend release the reserved spend if the wallet step failed.
-      if (sentToWallet) reportResult(proposalId, { tx_hash: null, error: e.message }).catch(() => {});
+      // MetaMask failed / was rejected: tell the backend so it releases the reserved spend.
+      // (If MetaMask DID send it, the backend already knows the tx and its error is shown above.)
+      if (inMetaMask) reportResult(proposalId, { tx_hash: null, error: e.message }).catch(() => {});
     }
   }
 

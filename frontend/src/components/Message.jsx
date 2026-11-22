@@ -7,12 +7,12 @@ import { CheckIcon, XIcon, AlertIcon, ShieldIcon, EnterIcon } from "./Icons.jsx"
 // SECURITY NOTE: all text here is shown with normal {curly braces}, which
 // React always displays as plain text. Never use dangerouslySetInnerHTML —
 // untrusted web content could then inject HTML/scripts into this page.
-export default function Message({ message, isLatest, onAnswer, onReview, onCancel }) {
+export default function Message({ message, isLatest, onAnswer, onFill, onReview, onCancel }) {
   switch (message.type) {
     case "user":
       return <UserMessage message={message} />;
     case "clarify":
-      return <ClarifyMessage message={message} onAnswer={onAnswer} isLatest={isLatest} />;
+      return <ClarifyMessage message={message} isLatest={isLatest} onAnswer={onAnswer} onFill={onFill} />;
     case "proposal":
       return <ProposalMessage message={message} onReview={onReview} onCancel={onCancel} />;
     case "untrusted":
@@ -44,16 +44,152 @@ function UserMessage({ message }) {
   );
 }
 
-// Two kinds of clarification:
-//  - with options:    ? which ravi?   [1] ravi.eth · paid before   [2] Ravi K. · new
-//  - without options: ? what is the recipient's address?   [ 0x… ] [send]
-//    -> an input box right under the question, shaped for the missing field.
+// Three kinds of clarification (shapes in src/api.js):
 //
-// `isLatest` = this is the newest message. Only then is the box active;
-// once the conversation has moved on, old questions can't be answered.
-function ClarifyMessage({ message, onAnswer, isLatest }) {
+//  1. with "fields"  -> a small form, one input per value.
+//     ? To send ETH, I need the recipient address.
+//       Recipient address · missing   [ 0x…            ]
+//       Amount (ETH)                  [ 1              ]   <- already known, editable
+//       [continue]
+//     Sent to POST /api/clarifications/{id}/answer — the model is NOT asked again.
+//
+//  2. with "options" -> numbered buttons; clicking N sends "N" as a chat message.
+//
+//  3. neither        -> one free-text box; the answer is sent as a chat message.
+//
+// `isLatest` = this is the newest message. Kinds 2 and 3 are only answerable
+// then; once the conversation has moved on, old questions are just history.
+function ClarifyMessage({ message, isLatest, onAnswer, onFill }) {
+  const hasFields = message.fields && message.fields.length > 0;
+  const hasOptions = message.options && message.options.length > 0;
+
+  return (
+    <div>
+      <div className="text-amber">? {message.question}</div>
+      {hasFields && <FieldsForm message={message} onFill={onFill} />}
+      {!hasFields && hasOptions && <OptionButtons options={message.options} onAnswer={onAnswer} />}
+      {!hasFields && !hasOptions && <AnswerBox active={isLatest} onAnswer={onAnswer} />}
+    </div>
+  );
+}
+
+// ---------------- 1. fields form ----------------
+
+// What a valid value looks like for each field.type the backend sends.
+// check(value) returns a short problem, or null if the value is fine.
+// (The backend checks again; this just helps the user before they press continue.)
+const FIELD_CHECKS = {
+  address: (v) => (/^0x[0-9a-fA-F]{40}$/.test(v) ? null : "should be 0x followed by 40 characters (0-9, a-f)"),
+  tx_hash: (v) => (/^0x[0-9a-fA-F]{64}$/.test(v) ? null : "should be 0x followed by 64 characters (0-9, a-f)"),
+  eth_amount: (v) =>
+    /^\d+(\.\d{1,18})?$/.test(v) && Number(v) > 0 ? null : "should be a plain number above 0, e.g. 0.1",
+};
+
+function FieldsForm({ message, onFill }) {
+  // One value per field key. Known values start filled in; missing ones start empty.
+  const [values, setValues] = useState(() => {
+    const start = {};
+    for (const field of message.fields) start[field.key] = field.value ?? "";
+    return start;
+  });
+  const [error, setError] = useState(null); // backend's answer if it rejected the values
+  const [busy, setBusy] = useState(false);
+
+  const answered = message.status === "answered";
+  const expired = message.status === "expired";
+  const locked = answered || expired || busy;
+
+  // After answering, show what was sent (the backend stores it as message.values).
+  const shown = answered && message.values ? message.values : values;
+
+  function problemWith(field) {
+    const value = (values[field.key] || "").trim();
+    if (value === "") return "required";
+    const check = FIELD_CHECKS[field.type];
+    return check ? check(value) : null;
+  }
+  const allOk = message.fields.every((field) => problemWith(field) === null);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!allOk || locked) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const trimmed = {};
+      for (const key in values) trimmed[key] = values[key].trim();
+      await onFill(message, trimmed);
+    } catch (e) {
+      setError(e.message); // e.g. "Recipient address: Invalid Ethereum address" — fix and retry
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const firstMissing = message.fields.find((field) => field.missing);
+
+  return (
+    <form onSubmit={submit} className="mt-2 flex flex-col gap-3 rounded border border-line bg-panel p-4">
+      {message.fields.map((field) => {
+        const typed = (values[field.key] || "").trim() !== "";
+        const problem = !locked && typed ? problemWith(field) : null; // don't nag on empty boxes
+        return (
+          <label key={field.key} className="flex flex-col gap-1">
+            <span className="text-xs text-muted">
+              {field.label}
+              {field.missing && !answered && <span className="text-amber"> · missing</span>}
+            </span>
+            <input
+              value={shown[field.key] ?? ""}
+              onChange={(event) => setValues({ ...values, [field.key]: event.target.value })}
+              placeholder={field.placeholder}
+              inputMode={field.type === "eth_amount" ? "decimal" : "text"}
+              disabled={locked}
+              autoFocus={field === firstMissing}
+              spellCheck={false}
+              className={
+                "min-w-0 rounded border bg-bg px-3 py-2 outline-none wrap-anywhere disabled:text-muted " +
+                (problem ? "border-red" : "border-line focus:border-amber")
+              }
+            />
+            {problem && <span className="text-xs text-red">{problem}</span>}
+          </label>
+        );
+      })}
+
+      {error && (
+        <div className="flex items-start gap-2 text-red">
+          <XIcon className="mt-0.5" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <div>
+        {answered && (
+          <span className="flex items-center gap-2 text-green">
+            <CheckIcon /> answered
+          </span>
+        )}
+        {expired && <span className="text-muted">this question expired — please ask again</span>}
+        {!answered && !expired && (
+          <button
+            type="submit"
+            disabled={!allOk || busy}
+            className="rounded bg-amber px-4 py-2 font-semibold text-bg hover:brightness-110 disabled:opacity-40"
+          >
+            {busy ? "checking…" : "continue"}
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+// ---------------- 2. option buttons ----------------
+
+// [1] ravi.eth · paid before   [2] Ravi K. · new
+function OptionButtons({ options, onAnswer }) {
   const [chosen, setChosen] = useState(null);
-  const options = message.options || [];
 
   function choose(number) {
     if (chosen !== null) return; // only answer once
@@ -62,109 +198,40 @@ function ClarifyMessage({ message, onAnswer, isLatest }) {
   }
 
   return (
-    <div>
-      <div className="text-amber">? {message.question}</div>
-
-      {options.length === 0 && (
-        <AnswerBox field={guessField(message)} active={isLatest} onAnswer={onAnswer} />
-      )}
-
-      {options.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-2">
-          {options.map((option, index) => {
-            const number = index + 1;
-            const isChosen = chosen === number;
-            return (
-              <button
-                key={number}
-                onClick={() => choose(number)}
-                disabled={chosen !== null}
-                className={
-                  "rounded border px-3 py-2 text-left " +
-                  (isChosen ? "border-amber" : "border-line hover:border-muted") +
-                  (chosen !== null && !isChosen ? " opacity-50" : "")
-                }
-              >
-                [{number}] {option.label}
-                {option.hint && <span className="text-muted"> · {option.hint}</span>}
-              </button>
-            );
-          })}
-        </div>
-      )}
+    <div className="mt-2 flex flex-wrap gap-2">
+      {options.map((option, index) => {
+        const number = index + 1;
+        const isChosen = chosen === number;
+        return (
+          <button
+            key={number}
+            onClick={() => choose(number)}
+            disabled={chosen !== null}
+            className={
+              "rounded border px-3 py-2 text-left " +
+              (isChosen ? "border-amber" : "border-line hover:border-muted") +
+              (chosen !== null && !isChosen ? " opacity-50" : "")
+            }
+          >
+            [{number}] {option.label}
+            {option.hint && <span className="text-muted"> · {option.hint}</span>}
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-// ---------------------------------------------------------------------
-// What kind of answer is the question asking for?
-//
-// The backend's clarify output has ONE value: the model's question text
-// (request_clarification's arg "missing_or_conflicting_details_question",
-// see backend/app/registry.py). There is no separate "field" key, so we
-// read the question. If the backend ever adds message.field, it wins.
-//
-// The checks are in this order on purpose, based on the real questions in
-// backend/app/sysprompts/main.txt:
-//   "Please specify the asset unit for the amount '5'"   -> text  (wants "5 ETH",
-//                                                            so "unit" beats "amount")
-//   "...truncated. Please provide the full 66-character hexadecimal hash" -> hash
-//   "Please provide the recipient address for the ETH transfer"          -> address
-//   "Please restate the amount in ETH"                                   -> amount
-// ---------------------------------------------------------------------
-function guessField(message) {
-  if (message.field) return message.field;
+// ---------------- 3. free-text box ----------------
 
-  const question = message.question.toLowerCase();
-  if (question.includes("unit")) return "text";
-  if (question.includes("hash")) return "hash";
-  if (question.includes("address") || question.includes("recipient")) return "address";
-  if (question.includes("how much") || question.includes("amount")) return "amount";
-  return "text";
-}
-
-// How each kind of answer box looks and what counts as a valid answer.
-// check(value) returns an error message, or null if the value is fine.
-const FIELDS = {
-  address: {
-    label: "recipient address",
-    placeholder: "0x… (42 characters) or name.eth",
-    check: (v) =>
-      /^0x[0-9a-fA-F]{40}$/.test(v) || /^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i.test(v)
-        ? null
-        : "should be 0x followed by 40 characters (0-9, a-f), or a name ending in .eth",
-  },
-  amount: {
-    label: "amount in ETH",
-    placeholder: "e.g. 0.05",
-    // "0.05" or "0.05 eth" are both fine
-    check: (v) =>
-      /^\d+(\.\d+)?(\s*eth)?$/i.test(v) && parseFloat(v) > 0 ? null : "should be a number above 0, e.g. 0.05",
-  },
-  hash: {
-    label: "transaction hash",
-    placeholder: "0x… (66 characters)",
-    check: (v) => (/^0x[0-9a-fA-F]{64}$/.test(v) ? null : "should be 0x followed by 64 characters (0-9, a-f)"),
-  },
-  text: {
-    label: "your answer",
-    placeholder: "type your answer",
-    check: () => null,
-  },
-};
-
-// The input box under a clarification question.
-function AnswerBox({ field, active, onAnswer }) {
+function AnswerBox({ active, onAnswer }) {
   const [value, setValue] = useState("");
   const [sent, setSent] = useState(null); // the answer, once sent
-  const config = FIELDS[field] || FIELDS.text;
-
   const trimmed = value.trim();
-  const problem = trimmed === "" ? null : config.check(trimmed);
 
   function submit(event) {
     event.preventDefault();
-    if (trimmed === "" || problem || sent) return;
+    if (trimmed === "" || sent) return;
     setSent(trimmed);
     onAnswer(trimmed); // sent like a normal message; the model has the context
   }
@@ -182,29 +249,22 @@ function AnswerBox({ field, active, onAnswer }) {
   if (!active) return null;
 
   return (
-    <form onSubmit={submit} className="mt-2">
-      <div className="flex gap-2">
-        <label className="flex min-w-0 flex-1 flex-col rounded border border-line bg-panel px-3 py-1.5 focus-within:border-amber">
-          <span className="text-xs text-muted">{config.label}</span>
-          <input
-            value={value}
-            onChange={(event) => setValue(event.target.value)}
-            placeholder={config.placeholder}
-            inputMode={field === "amount" ? "decimal" : "text"}
-            spellCheck={false}
-            autoFocus
-            className="min-w-0 bg-transparent outline-none placeholder:text-muted/50"
-          />
-        </label>
-        <button
-          type="submit"
-          disabled={trimmed === "" || problem !== null}
-          className="shrink-0 rounded bg-amber px-4 font-semibold text-bg hover:brightness-110 disabled:opacity-40"
-        >
-          send
-        </button>
-      </div>
-      {problem && <div className="mt-1 text-xs text-red">{problem}</div>}
+    <form onSubmit={submit} className="mt-2 flex gap-2">
+      <input
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        placeholder="type your answer"
+        spellCheck={false}
+        autoFocus
+        className="min-w-0 flex-1 rounded border border-line bg-panel px-3 py-2 outline-none placeholder:text-muted/50 focus:border-amber"
+      />
+      <button
+        type="submit"
+        disabled={trimmed === ""}
+        className="shrink-0 rounded bg-amber px-4 font-semibold text-bg hover:brightness-110 disabled:opacity-40"
+      >
+        send
+      </button>
     </form>
   );
 }
@@ -216,8 +276,15 @@ function ProposalMessage({ message, onReview, onCancel }) {
   const checks = message.checks || [];
   const passed = checks.filter((check) => check.ok).length;
   const allPassed = passed === checks.length;
-  const cancelled = message.status === "cancelled";
-  const signed = ["signed", "submitted", "confirmed"].includes(message.status);
+  // Proposal status from the backend (see api.js):
+  //   pending / authorised      -> still open: show review & sign
+  //   submitted / confirmed     -> done: show the tx hash
+  //   failed / mismatch / stuck -> show what went wrong; the user may review & sign again
+  //   cancelled                 -> greyed out
+  const status = message.status || "pending";
+  const cancelled = status === "cancelled";
+  const done = status === "submitted" || status === "confirmed";
+  const problem = status === "failed" || status === "mismatch" || status === "stuck";
 
   return (
     <div className={"rounded border border-line bg-panel p-4" + (cancelled ? " opacity-50" : "")}>
@@ -275,14 +342,28 @@ function ProposalMessage({ message, onReview, onCancel }) {
       {/* Status / buttons */}
       {cancelled && <div className="mt-4 text-muted">cancelled</div>}
 
-      {signed && (
+      {done && (
         <div className="mt-4 flex items-start gap-2 text-green">
           <CheckIcon className="mt-0.5" />
-          <span className="break-all">signed · tx {message.tx_hash}</span>
+          <span className="break-all">
+            {status === "confirmed" ? "confirmed" : "sent, waiting to be mined"}
+            {message.tx_hash && " · tx " + message.tx_hash}
+          </span>
         </div>
       )}
 
-      {!cancelled && !signed && (
+      {problem && (
+        <div className="mt-4 flex items-start gap-2 text-red">
+          <XIcon className="mt-0.5" />
+          <span>
+            {status === "failed" && "the transaction failed on-chain"}
+            {status === "mismatch" && "the signed transaction did not match what you authorised"}
+            {status === "stuck" && "the transaction is stuck — check MetaMask"}
+          </span>
+        </div>
+      )}
+
+      {!cancelled && !done && (
         <div className="mt-4 flex gap-2">
           <button
             onClick={() => onReview(message)}

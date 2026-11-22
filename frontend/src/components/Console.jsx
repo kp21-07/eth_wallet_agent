@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getMessages, sendMessage, cancelProposal, getWallet } from "../api.js";
+import { getMessages, sendMessage, cancelProposal, getWallet, answerClarification } from "../api.js";
 import { COMMANDS } from "../commands.js";
 import Message from "./Message.jsx";
 import ReviewSign from "./ReviewSign.jsx";
@@ -7,7 +7,7 @@ import ReviewSign from "./ReviewSign.jsx";
 // The main chat area for one session.
 // It keeps the list of messages, and an input box at the bottom.
 // Text starting with "/" is a command (see commands.js), handled here.
-export default function Console({ sessionId, sessionTitle, onNewSession, onNavigate }) {
+export default function Console({ sessionId, sessionTitle, onNewSession, onNavigate, onWalletChanged }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [waiting, setWaiting] = useState(false); // true while backend is thinking
@@ -91,11 +91,12 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
           break;
         }
         case "/cancel": {
-          const open = messages.filter((m) => m.type === "proposal" && !m.status);
+          // Open = not cancelled and not already sent.
+          const isOpen = (m) =>
+            m.type === "proposal" && !["cancelled", "submitted", "confirmed"].includes(m.status);
+          const open = messages.filter(isOpen);
           for (const proposal of open) await cancelProposal(proposal.id);
-          setMessages((old) =>
-            old.map((m) => (m.type === "proposal" && !m.status ? { ...m, status: "cancelled" } : m))
-          );
+          setMessages((old) => old.map((m) => (isOpen(m) ? { ...m, status: "cancelled" } : m)));
           show({
             type: "info",
             text: open.length === 0 ? "nothing to cancel" : "cancelled " + open.length + " proposal(s)",
@@ -166,16 +167,29 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     setReviewingId(proposal.id);
   }
 
-  // Called by the review screen after MetaMask returned a tx hash.
-  // `result` is the backend's answer from POST /result: { status: "confirmed" | "submitted", message, ... }
+  // Called by the review screen after MetaMask sent the tx and the backend checked it.
+  // `result` = backend's answer from POST /result:
+  //   { status: "confirmed" | "submitted", message: "✓ confirmed in block 12 · fee …" }
   function handleSigned(proposalId, txHash, result) {
     setReviewingId(null);
-    const status = (result && result.status) || "signed";
     setMessages((old) => [
       ...old.map((m) =>
-        m.type === "proposal" && m.id === proposalId ? { ...m, status: status, tx_hash: txHash } : m
+        m.type === "proposal" && m.id === proposalId ? { ...m, status: result.status, tx_hash: txHash } : m
       ),
-      ...(result && result.message ? [{ type: "info", text: result.message }] : []),
+      ...(result.message ? [{ type: "info", text: result.message }] : []),
+    ]);
+    onWalletChanged(); // the balance changed — App re-reads it for the top bar
+  }
+
+  // ---------------- clarification form ----------------
+  // The user filled in the missing values. The backend completes its stored plan
+  // (no model call) and replies like POST /messages, usually with a proposal.
+  // If the backend rejects a value, the error is thrown back to the form to show.
+  async function handleFill(message, values) {
+    const result = await answerClarification(message.id, values);
+    setMessages((old) => [
+      ...old.map((m) => (m === message ? { ...m, status: "answered", values: values } : m)),
+      ...result.replies,
     ]);
   }
 
@@ -196,6 +210,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
               message={message}
               isLatest={index === messages.length - 1 && !waiting}
               onAnswer={send}
+              onFill={handleFill}
               onReview={handleReview}
               onCancel={handleCancel}
             />

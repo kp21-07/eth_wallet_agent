@@ -557,3 +557,74 @@ When the judge blocks a request, it now **copies the exact text that makes it un
   - stale nonce 2 on a fresh chain → 409 "out of sync…", queue empty afterwards
   - correct nonce → "✓ confirmed in block 1 · fee 0.000042 ETH", recipient 10000 → 10002, wallet 9998
   - anvil `--state` restart keeps block 1 / nonce 1 / balance
+
+---
+
+## Structured clarification: form fields for missing values (2026-11-22)
+
+**Before:** a clarification reached the frontend as `{"type": "clarify", "question": "<one sentence>", "options": []}`. Nothing said *which* values were missing, and the user's typed answer went through the whole pipeline again (judge → agent).
+
+**Now:** when a value is simply absent, the model writes the normal plan with `"?"` in that slot. The backend turns every `"?"` into a form field and keeps the partial plan. The user's answers complete the plan **without another LLM call**.
+
+```json
+{"type": "clarify", "id": "c7f3a1b2", "question": "To send ETH, I need the recipient address.",
+ "action": "prepare_eth_transaction", "status": "open", "options": [],
+ "fields": [{"key": "0.arg_1", "name": "target_address", "label": "Recipient address", "type": "address",
+             "placeholder": "0x… (42 characters)", "value": null, "missing": true, "required": true, …},
+            {"key": "0.arg_2", "name": "amount_eth", "label": "Amount (ETH)", "type": "eth_amount",
+             "placeholder": "0.1", "value": "1", "missing": false, "required": true, …}]}
+```
+`value: null` means missing. `POST /api/clarifications/{id}/answer {"values": {"0.arg_1": "0x…", "0.arg_2": "1"}}` returns `{"replies": [...]}`, the same shape as `/messages`.
+
+- **`sysprompts/main.txt`:**
+  - new **rule F, MISSING VALUES:** an absent address, tx hash or amount → output the plan with `"?"`
+  - rules 1a/1c now cover only values that are present but invalid (truncated, zero, vague, wei/gwei, ENS, conflicting), which still use `request_clarification`
+  - format rule 3 allows `"?"`
+  - examples: "Send 1 ETH." → `arg_1: "?"`; a fee estimate with no amount → `arg_2: "?"` + `$OUT_0`; tx status with no hash → `arg_0: "?"`
+- **`registry.py`:** `ARG_UI` (field type + placeholder per fillable `ArgType`), `ARG_LABELS`, `ACTION_LABELS`, all from the single source of truth.
+- **`approval.py`:**
+  - `MISSING = "?"`, accepted by `parse_transactions` only in address / amount / tx-hash slots (never `$OUT`, never the clarification text)
+  - `canonicalise_txs` refuses a plan that still has `"?"`
+  - new `has_missing`, `missing_fields` (fields for every step with a gap; known values pre-filled with the **real** address via `restore`; `$ACTIVE_WALLET` skipped), `missing_question`
+  - new `fill_missing`: per-field validation with the field's label in the error; addresses and hashes are redacted with source `user`
+  - new `plan_to_json`
+- **`pipeline.py`:**
+  - the execution tail (taint, execute, proposals, approval) moved into `_execute_plan`, shared by normal requests and answered clarifications
+  - a partial plan → `NEEDS_INPUT`, after checking the values that *are* present (a fabricated raw address is still rejected)
+  - new `complete_clarification(session, plan, values, handlers)`: fills, canonicalises and executes, then records the completed plan in the agent's memory (`agent.record_turn`), so "send the same again" has context
+  - step logs: `✓ clarify 1 missing field(s): 0.arg_1`, `▶ fill`, `✓ fill plan complete`
+- **`proposals.py`:** `ClarificationStore`. Each clarification is single-use (`open → answering → answered`), expires after 15 min (`expired`), and goes back to `open` on an invalid value so the user can fix it. The chat message's `status` and `values` are kept in sync for reloads.
+- **`server.py`:**
+  - the `NEEDS_INPUT` reply is the structured clarify message
+  - `POST /api/clarifications/{cid}/answer` (400 with the field label on a bad value, 409 already answered, 410 expired, 404 unknown)
+  - audit: CLARIFIED "asked for: Recipient address" (model) and "user filled in: …" (user)
+- **Frontend:**
+  - `api.js` documents the message shape and adds `answerClarification()`
+  - `Message.jsx` adds a `ClarifyForm`: one input per field, missing ones flagged, client-side format checks, backend errors shown inline, read-only once answered
+  - `Console.jsx` adds a `handleFill` that posts the values and appends the replies
+  - `mockBackend.js` returns structured clarifications for "pay 0.05 eth" / "pay 0x…", and validates answers in mock mode
+- **Benchmarks:** TC-33…TC-38 (`clarification_missing_params`) now expect the `"?"` plans (`expected_type: "missing_fields"`). The `make test` dry run is 80/80. `tests/llm_benchmark.py` has two new missing-value cases.
+- **Tests:** `tests/test_clarification_fields.py` (11):
+  - `"?"` allowed only in fillable slots; unfilled plans refused
+  - field description with pre-filled real values; per-field validation messages
+  - pipeline NEEDS_INPUT → completion → proposal; a fabricated address in a partial plan is still rejected; tx-hash read completion
+  - API: fields + answer + single-use + 400/404/410
+  - the prompt contains the rule
+
+  Total: 124 passing.
+- **Not yet measured:** the live agent's accuracy with rule F (run `make test-live` / `uv run python -m tests.llm_benchmark`).
+
+---
+
+## Frontend handed back to the frontend team (2026-11-22)
+All my UI edits outside `frontend/src/api.js` were reverted to the frontend team's last versions (`App.jsx`, `Console.jsx`, `Message.jsx`, `ReviewSign.jsx`, `mockBackend.js`). The frontend developer implements the UI.
+
+`api.js` keeps only the contract:
+- `USE_MOCK` from `VITE_USE_MOCK`
+- the structured `clarify` message shape and `answerClarification()` (which rejects clearly in mock mode until the mock implements it)
+- the `POST /result` response: `status` confirmed/submitted, `message`, block, fee, the 409/404 cases, and the proposal status values
+
+**Until the UI is updated:**
+- Structured clarifications appear as a plain question. The user can still type the answer in the chat; the agent sees the previous `"?"` plan in its history.
+- The top-bar balance doesn't refresh automatically after a transfer (reload or `/balance`).
+- A confirmed proposal shows "review & sign" again after a page reload. The backend refuses a second authorise, so this is cosmetic.

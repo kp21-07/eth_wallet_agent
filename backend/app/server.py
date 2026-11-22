@@ -32,10 +32,10 @@ from .approval import ValidationError, parse_eth_amount, wei_to_eth
 from .config import Config
 from .interface import EthInterface
 from .judge import INJECTION_SIGNALS, LocalJudgeLLM, _span_regex
-from .pipeline import run_pipeline
+from .pipeline import complete_clarification, run_pipeline
 from .policy import PolicyError, PolicyStore
-from .privacy import get_logger
-from .proposals import ProposalError, ProposalStore, action_hash
+from .privacy import RedactionError, get_logger
+from .proposals import ClarificationStore, ProposalError, ProposalStore, action_hash
 from .registry import bind_handlers
 
 # LOG_LEVEL=DEBUG also shows LLM latencies/token counts and the audit-log mirror.
@@ -49,6 +49,7 @@ eth = EthInterface(w3)
 handlers = bind_handlers(eth)
 judge = LocalJudgeLLM(Config.judge_model)
 store = ProposalStore()
+clarifications = ClarificationStore()
 audit_log = AuditLog()
 policy = PolicyStore(owner=Config.active_wallet)
 pipeline_lock = threading.Lock()  # one local LLM: run requests one at a time
@@ -142,6 +143,10 @@ class PolicyRequest(BaseModel):
 
 class PrivacySettingsRequest(BaseModel):
     redact_logs: bool
+
+
+class ClarificationAnswer(BaseModel):
+    values: dict[str, str]  # field key ("0.arg_1") -> what the user typed
 
 
 class ResultRequest(BaseModel):
@@ -268,6 +273,14 @@ def _replies_for(sid: str, result: dict) -> list[dict]:
         replies.append({"type": "error", "text": result["message"]})
     elif status == "CLARIFY":
         replies.append({"type": "clarify", "question": result["question"], "options": []})
+    elif status == "NEEDS_INPUT":
+        # Structured clarification: one form field per value; `value: null` = missing.
+        message = {"type": "clarify", "question": result["question"], "options": [],
+                   "action": result["plan"][0].fn_name, "fields": result["fields"], "status": "open"}
+        c = clarifications.add(session_id=sid, plan=result["plan"], fields=result["fields"],
+                               tainted=result.get("tainted", False), message=message)
+        message["id"] = c.id
+        replies.append(message)
     else:
         replies += [_read_reply(o) for o in result.get("outputs", [])]
         tainted_source = ", ".join(i["source"] for i in result.get("external", [])) or None
@@ -291,6 +304,9 @@ def _audit_result(sid: str, result: dict) -> None:
         audit_log.add("BLOCKED", sid, why)
     elif status == "ERROR" and "rejected" in trace:
         audit_log.add("BLOCKED", sid, f"model proposal rejected: {trace['rejected']}")
+    elif status == "NEEDS_INPUT":
+        asked = [f["label"] for f in result["fields"] if f["missing"]]
+        audit_log.add("CLARIFIED", sid, "asked for: " + ", ".join(asked), "model")
     elif status == "CLARIFY":
         audit_log.add("CLARIFIED", sid, f"asked: {result['question']}", "model")
     elif status == "COMPLETED":
@@ -653,3 +669,36 @@ def save_privacy_settings(payload: PrivacySettingsRequest):
 @app.get("/api/audit-log")
 def get_audit_log():
     return audit_log.entries()
+
+
+# ── structured clarification answers ────────────────────────────────────────
+
+@app.post("/api/clarifications/{cid}/answer")
+def answer_clarification(cid: str, payload: ClarificationAnswer):
+    """The user filled in the missing fields. The stored partial plan is completed and run
+    WITHOUT another LLM call; the typed values go straight into the strict validators."""
+    try:
+        c = clarifications.take(cid)
+    except ProposalError as e:
+        raise HTTPException(e.status_code, str(e))
+    session = _session(c.session_id)
+    log.info("[clarification %s] ▶ user answered %d field(s)", cid, len(payload.values))
+    with pipeline_lock:  # shares the session's placeholder mapping and agent memory
+        try:
+            result = complete_clarification(c.session_id, c.plan, payload.values, handlers, tainted=c.tainted)
+        except (ValidationError, RedactionError) as e:
+            clarifications.reopen(c)  # let the user correct the value
+            raise HTTPException(400, str(e))
+        except Exception:
+            clarifications.reopen(c)
+            raise
+    clarifications.done(c)
+    c.message["values"] = dict(payload.values)  # so a reloaded chat shows what was entered
+    labels = [f["label"] for f in c.fields if f["key"] in payload.values]
+    audit_log.add("CLARIFIED", c.id, "user filled in: " + ", ".join(labels), "user")
+    _audit_result(c.session_id, result)
+    replies = _replies_for(c.session_id, result)
+    session["messages"] += replies
+    log.info("[clarification %s] → sent %d reply message(s): %s", cid, len(replies),
+             ", ".join(r["type"] for r in replies))
+    return {"replies": replies}
