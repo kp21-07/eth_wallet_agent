@@ -24,6 +24,7 @@ from typing import Any, Callable
 
 from . import agent
 from .approval import (
+    ACTIVE_WALLET, MISSING, fill_missing, has_missing, missing_fields, missing_question, plan_to_json,
     ProposedTx, ValidationError, canonicalise_txs, is_clarification, parse_transactions, process_txs,
 )
 from .config import Config
@@ -283,6 +284,8 @@ def _run_pipeline(
     steps.begin("validate", "parsing plan, substituting placeholders, checking every argument")
     try:
         txs = parse_transactions(raw)
+        if has_missing(txs):
+            return _needs_input(txs, redactor, external, steps, trace)
         txs = canonicalise_txs(txs, redactor.substitute)
     except (ValidationError, RedactionError) as e:
         steps.fail("validate", "REJECTED model output: %s", e)
@@ -290,8 +293,17 @@ def _run_pipeline(
         trace["rejected"] = str(e)
         return _result("ERROR", trace, external, message=f"The model's proposal was rejected: {e}")
 
+    return _execute_plan(txs, redactor=redactor, external=external, handlers=handlers,
+                         approve_fn=approve_fn, steps=steps, trace=trace)
+
+
+def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[ExternalContent],
+                  handlers: dict[int, Callable], approve_fn: ApproveFn | None, steps: StepLog,
+                  trace: dict[str, Any], extra_taint: bool = False) -> dict[str, Any]:
+    """Validated (canonical) plan → clarification, reads, unsigned transactions, approval.
+    Shared by normal requests and by answered structured clarifications."""
     tainted, warnings = _provenance_warnings(txs, redactor)
-    tainted = tainted or bool(external)
+    tainted = tainted or bool(external) or extra_taint
     trace["tainted"] = tainted
     steps.ok("validate", "%d step(s) OK: %s%s", len(txs), " → ".join(tx.fn_name for tx in txs),
              "  [TAINTED: untrusted content involved]" if tainted else "")
@@ -347,3 +359,53 @@ def _run_pipeline(
         return _result("REJECTED", trace, external, outputs=results)
     return _result("APPROVED", trace, external, outputs=results, unsigned_transactions=unsigned,
                    warnings=warnings, tainted=tainted)
+
+
+# ── structured clarification ────────────────────────────────────────────────
+
+def _needs_input(txs: list[ProposedTx], redactor: Redactor, external: list[ExternalContent],
+                 steps: StepLog, trace: dict[str, Any]) -> dict[str, Any]:
+    """The model wrote a plan with "?" for values the user didn't give. Check the values that ARE
+    there (a fabricated address is still rejected), then ask the user for the rest in form fields."""
+    for tx in txs:
+        for raw, (_, arg_type) in zip(tx.fn_args, tx.spec.args):
+            if raw not in (MISSING, ACTIVE_WALLET) and arg_type in (ArgType.ADDRESS, ArgType.TX_HASH):
+                redactor.substitute(raw, arg_type)  # raises RedactionError for invented/misplaced values
+    fields = missing_fields(txs, redactor.restore)
+    tainted, _ = _provenance_warnings(txs, redactor)
+    trace["tainted"] = tainted or bool(external)
+    steps.ok("validate", "partial plan OK: %s", " → ".join(tx.fn_name for tx in txs))
+    steps.ok("clarify", "%d missing field(s): %s — asking the user (no LLM call needed for the answer)",
+             sum(f["missing"] for f in fields), ", ".join(f["key"] for f in fields if f["missing"]))
+    return _result("NEEDS_INPUT", trace, external, plan=txs, fields=fields, question=missing_question(fields),
+                   tainted=trace["tainted"])
+
+
+def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict[str, str],
+                           handlers: dict[int, Callable], *, tainted: bool = False,
+                           approve_fn: ApproveFn | None = None) -> dict[str, Any]:
+    """Fill the stored partial plan with the user's form values and run it — no LLM call.
+
+    Raises ValidationError / RedactionError (with the field's label) if a value is invalid;
+    the caller keeps the clarification open so the user can correct it.
+    """
+    session = get_session(session_id)
+    redactor = session.redactor
+    steps = StepLog(session_id)
+    trace: dict[str, Any] = {"answered_clarification": True}
+    steps.begin("fill", "user filled in %d field(s): %s", len(values), ", ".join(sorted(values)))
+    try:
+        filled = fill_missing(plan, values, lambda v: redactor.redact(v, "user"))
+        txs = canonicalise_txs(filled, redactor.substitute)
+    except (ValidationError, RedactionError) as e:
+        steps.fail("fill", "%s", e)
+        raise
+    steps.ok("fill", "plan complete: %s", " → ".join(tx.fn_name for tx in txs))
+    # Keep the model's memory consistent: it asked with "?", now record the completed plan.
+    agent.record_turn(session_id, "[user filled in the missing values: " + ", ".join(sorted(values)) + "]",
+                      plan_to_json(filled))
+    result = _execute_plan(txs, redactor=redactor, external=[], handlers=handlers, approve_fn=approve_fn,
+                           steps=steps, trace=trace, extra_taint=tainted)
+    result["trace"]["request_id"] = steps.rid
+    steps.done(result["status"])
+    return result

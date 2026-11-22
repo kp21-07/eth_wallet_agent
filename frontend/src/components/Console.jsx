@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getMessages, sendMessage, cancelProposal, getWallet } from "../api.js";
+import { getMessages, sendMessage, cancelProposal, getWallet, answerClarification } from "../api.js";
 import { COMMANDS } from "../commands.js";
 import Message from "./Message.jsx";
 import ReviewSign from "./ReviewSign.jsx";
@@ -153,6 +153,18 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   }
 
   // ---------------- proposals ----------------
+  // Structured clarification answered: the backend completes the stored plan (no LLM call)
+  // and returns the next messages (usually a proposal). Errors are thrown back to the form.
+  async function handleFill(message, values) {
+    const result = await answerClarification(message.id, values);
+    setMessages((old) => [
+      ...old.map((m) =>
+        m.type === "clarify" && m.id === message.id ? { ...m, status: "answered", values: values } : m
+      ),
+      ...result.replies,
+    ]);
+  }
+
   async function handleCancel(proposalId) {
     await cancelProposal(proposalId);
     // Mark that proposal as cancelled so its buttons disappear.
@@ -195,6 +207,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
               key={index}
               message={message}
               onAnswer={send}
+              onFill={handleFill}
               onReview={handleReview}
               onCancel={handleCancel}
             />

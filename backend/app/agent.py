@@ -88,6 +88,12 @@ def _remember(session_key: str, query: str, external: list[ExternalContent] | No
         turns.pop(0)  # whole user/assistant pairs, never half a turn
 
 
+def record_turn(session_key: str, user_msg: str, assistant_msg: str) -> None:
+    """Add a turn that didn't come from a model call (e.g. the user filled in a clarification
+    form), so later requests like "send the same again" have the full context. Redacted text only."""
+    _remember(session_key, user_msg, None, assistant_msg)
+
+
 def model(query: str, session_key: str, external: list[ExternalContent] | None = None) -> str | None:
     """Return the model's raw JSON plan (string), or None if Ollama failed.
 

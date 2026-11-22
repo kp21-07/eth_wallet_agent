@@ -7,11 +7,14 @@ import { CheckIcon, XIcon, AlertIcon, ShieldIcon, EnterIcon } from "./Icons.jsx"
 // SECURITY NOTE: all text here is shown with normal {curly braces}, which
 // React always displays as plain text. Never use dangerouslySetInnerHTML —
 // untrusted web content could then inject HTML/scripts into this page.
-export default function Message({ message, onAnswer, onReview, onCancel }) {
+export default function Message({ message, onAnswer, onFill, onReview, onCancel }) {
   switch (message.type) {
     case "user":
       return <UserMessage message={message} />;
     case "clarify":
+      if (message.fields && message.fields.length > 0) {
+        return <ClarifyForm message={message} onFill={onFill} />;
+      }
       return <ClarifyMessage message={message} onAnswer={onAnswer} />;
     case "proposal":
       return <ProposalMessage message={message} onReview={onReview} onCancel={onCancel} />;
@@ -47,6 +50,102 @@ function UserMessage({ message }) {
 // Two kinds of clarification:
 //  - with options:    ? which ravi?   [1] ravi.eth · paid before   [2] Ravi K. · new
 //  - without options: ? what is Ravi K.'s address?   (user types the answer below)
+// Structured clarification: one input per field. A field with value === null is MISSING
+// (empty box); fields with a value are what the model already understood (pre-filled, editable).
+// Submitting calls onFill(message, {key: value}) -> POST /api/clarifications/{id}/answer.
+const FIELD_PATTERNS = {
+  address: /^0x[0-9a-fA-F]{40}$/,
+  tx_hash: /^0x[0-9a-fA-F]{64}$/,
+  eth_amount: /^(0|[1-9][0-9]*)(\.[0-9]{1,18})?$/,
+};
+const FIELD_HINTS = {
+  address: "0x followed by 40 hex characters",
+  tx_hash: "0x followed by 64 hex characters",
+  eth_amount: "a plain number like 0.1 (no unit)",
+};
+
+function ClarifyForm({ message, onFill }) {
+  const [values, setValues] = useState(() =>
+    Object.fromEntries(message.fields.map((f) => [f.key, f.value ?? ""]))
+  );
+  const [error, setError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const answered = message.status === "answered";
+  const expired = message.status === "expired";
+  const shown = answered && message.values ? message.values : values;
+
+  function problem(field) {
+    const v = (values[field.key] || "").trim();
+    if (!v) return "required";
+    const re = FIELD_PATTERNS[field.type];
+    if (re && !re.test(v)) return FIELD_HINTS[field.type];
+    if (field.type === "eth_amount" && Number(v) <= 0) return "must be more than 0";
+    return null;
+  }
+  const allValid = message.fields.every((f) => problem(f) === null);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!allValid || submitting || answered) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      const trimmed = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.trim()]));
+      await onFill(message, trimmed);
+    } catch (e) {
+      setError(e.message); // e.g. "Recipient address: Invalid Ethereum address" -> fix and resubmit
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="rounded border border-line bg-panel p-4">
+      <div className="text-amber">? {message.question}</div>
+      <div className="mt-3 flex flex-col gap-3">
+        {message.fields.map((field) => {
+          const issue = !answered && values[field.key] !== "" ? problem(field) : null;
+          return (
+            <label key={field.key} className="flex flex-col gap-1">
+              <span className="text-xs text-muted">
+                {field.label}
+                {field.missing && !answered && <span className="text-amber"> · missing</span>}
+              </span>
+              <input
+                value={shown[field.key] ?? ""}
+                onChange={(e) => setValues({ ...values, [field.key]: e.target.value })}
+                placeholder={field.placeholder}
+                disabled={answered || expired || submitting}
+                autoFocus={field.missing && field === message.fields.find((f) => f.missing)}
+                spellCheck={false}
+                className={
+                  "rounded border bg-bg px-3 py-2 outline-none " +
+                  (issue ? "border-red" : "border-line focus:border-muted")
+                }
+              />
+              {issue && <span className="text-xs text-red">{issue}</span>}
+            </label>
+          );
+        })}
+      </div>
+      {error && <div className="mt-3 text-red">{error}</div>}
+      <div className="mt-4">
+        {answered && <span className="text-green">✓ answered</span>}
+        {expired && <span className="text-muted">expired — please ask again</span>}
+        {!answered && !expired && (
+          <button
+            type="submit"
+            disabled={!allValid || submitting}
+            className="rounded bg-green px-4 py-2 font-semibold text-bg hover:brightness-110 disabled:opacity-40"
+          >
+            {submitting ? "checking…" : "continue"}
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
 function ClarifyMessage({ message, onAnswer }) {
   const [chosen, setChosen] = useState(null);
   const options = message.options || [];

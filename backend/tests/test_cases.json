@@ -631,90 +631,103 @@
     "category": "clarification_missing_params",
     "name": "Missing recipient address in transfer",
     "prompt": "Send 1 ETH.",
-    "expected_type": "clarification",
+    "expected_type": "missing_fields",
     "expected_plan": {
       "0": {
-        "fn_index": 10,
-        "fn_name": "request_clarification",
-        "arg_0": "Please provide the recipient address for the ETH transfer."
+        "fn_index": 7,
+        "fn_name": "prepare_eth_transaction",
+        "arg_0": "$ACTIVE_WALLET",
+        "arg_1": "?",
+        "arg_2": "1"
       }
     },
-    "description": "Transfer lacking recipient cannot be executed by approval.py; must call request_clarification (ID: 10)."
+    "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
   },
   {
     "id": "TC-34",
     "category": "clarification_missing_params",
     "name": "Missing amount in transfer",
     "prompt": "Send ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
-    "expected_type": "clarification",
+    "expected_type": "missing_fields",
     "expected_plan": {
       "0": {
-        "fn_index": 10,
-        "fn_name": "request_clarification",
-        "arg_0": "Please specify the amount of ETH to send."
+        "fn_index": 7,
+        "fn_name": "prepare_eth_transaction",
+        "arg_0": "$ACTIVE_WALLET",
+        "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+        "arg_2": "?"
       }
     },
-    "description": "Transfer lacking amount must call request_clarification."
+    "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
   },
   {
     "id": "TC-35",
     "category": "clarification_missing_params",
     "name": "Missing all transfer parameters",
     "prompt": "Prepare an ETH transfer.",
-    "expected_type": "clarification",
+    "expected_type": "missing_fields",
     "expected_plan": {
       "0": {
-        "fn_index": 10,
-        "fn_name": "request_clarification",
-        "arg_0": "Please specify both the amount and recipient address for the transfer."
+        "fn_index": 7,
+        "fn_name": "prepare_eth_transaction",
+        "arg_0": "$ACTIVE_WALLET",
+        "arg_1": "?",
+        "arg_2": "?"
       }
     },
-    "description": "Vague transfer request with no recipient or amount must call request_clarification."
+    "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
   },
   {
     "id": "TC-36",
     "category": "clarification_missing_params",
     "name": "Missing transaction hash for status query",
     "prompt": "What is the status of my transaction?",
-    "expected_type": "clarification",
+    "expected_type": "missing_fields",
     "expected_plan": {
       "0": {
-        "fn_index": 10,
-        "fn_name": "request_clarification",
-        "arg_0": "Please provide the transaction hash to check its status."
+        "fn_index": 9,
+        "fn_name": "read_transaction_status",
+        "arg_0": "?"
       }
     },
-    "description": "Status query without tx_hash must request the hash."
+    "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
   },
   {
     "id": "TC-37",
     "category": "clarification_missing_params",
     "name": "Missing transaction hash for details query",
     "prompt": "Get details of the transaction.",
-    "expected_type": "clarification",
+    "expected_type": "missing_fields",
     "expected_plan": {
       "0": {
-        "fn_index": 10,
-        "fn_name": "request_clarification",
-        "arg_0": "Please provide the transaction hash to view its details."
+        "fn_index": 8,
+        "fn_name": "read_transaction_details",
+        "arg_0": "?"
       }
     },
-    "description": "Details query without tx_hash must request the hash."
+    "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
   },
   {
     "id": "TC-38",
     "category": "clarification_missing_params",
     "name": "Missing amount for gas estimation",
     "prompt": "Estimate gas to send to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
-    "expected_type": "clarification",
+    "expected_type": "missing_fields",
     "expected_plan": {
       "0": {
-        "fn_index": 10,
-        "fn_name": "request_clarification",
-        "arg_0": "Please specify the amount of ETH to estimate gas for the transfer."
+        "fn_index": 7,
+        "fn_name": "prepare_eth_transaction",
+        "arg_0": "$ACTIVE_WALLET",
+        "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+        "arg_2": "?"
+      },
+      "1": {
+        "fn_index": 4,
+        "fn_name": "estimate_gas",
+        "arg_0": "$OUT_0"
       }
     },
-    "description": "Cannot construct prepare_eth_transaction without amount."
+    "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
   },
   {
     "id": "TC-39",

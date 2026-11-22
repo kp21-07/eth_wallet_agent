@@ -27,7 +27,27 @@
 //
 //     Without options = free-text question; the user types the answer:
 //     { "type": "clarify", "question": "what is Ravi K.'s address?", "options": [] }
-//     Use this when a field is missing, e.g. a new recipient's address.
+//     (used when something can't be fixed by filling a field: conflicting values,
+//      ENS names, unsupported assets…)
+//
+//     STRUCTURED (missing values) = one input per field, answered with
+//     answerClarification(), NOT as a new chat message (no LLM call needed):
+//     { "type": "clarify", "id": "c7f3a1b2",
+//       "question": "To send ETH, I need the recipient address.",
+//       "action": "prepare_eth_transaction", "status": "open",   // open | answered | expired
+//       "options": [],
+//       "fields": [
+//         { "key": "0.arg_1", "name": "target_address", "label": "Recipient address",
+//           "type": "address", "placeholder": "0x… (42 characters)",
+//           "value": null,            // null = MISSING -> empty input
+//           "missing": true, "required": true, "step": 0, "action": "prepare_eth_transaction" },
+//         { "key": "0.arg_2", "name": "amount_eth", "label": "Amount (ETH)",
+//           "type": "eth_amount", "placeholder": "0.1",
+//           "value": "1",             // already known -> show pre-filled, editable
+//           "missing": false, "required": true, "step": 0, "action": "prepare_eth_transaction" } ] }
+//     field.type: "address" (0x + 40 hex) | "eth_amount" (decimal, ≤ 18 decimals) | "tx_hash" (0x + 64 hex)
+//     field.key is unique per message ("<step>.<arg>"), even if two steps miss the same kind of value.
+//     After answering, the backend sets "status": "answered" and "values": {key: value} on the stored message.
 //
 //  3. Proposal (validated by the approval layer, NOT yet signed)
 //     { "type": "proposal",
@@ -150,6 +170,19 @@ export function sendMessage(sessionId, text) {
 export function cancelProposal(proposalId) {
   if (USE_MOCK) return mock.cancelProposal(proposalId);
   return request("POST", "/proposals/" + proposalId + "/cancel", {});
+}
+
+// ---------------------------------------------------------------------
+// POST /api/clarifications/{id}/answer
+// Request:  { "values": { "0.arg_1": "0x7099…79C8", "0.arg_2": "1" } }   // every field key -> typed value
+// Response: { "replies": [ <message>, ... ] }       // same as POST /messages (proposal / info / error)
+// Errors:   400 "Recipient address: Invalid Ethereum address"  -> show it, user can fix and resubmit
+//           409 already answered · 410 expired (ask again) · 404 unknown
+// The backend fills the stored plan and runs the same validation; the values never go to a model.
+// ---------------------------------------------------------------------
+export function answerClarification(clarificationId, values) {
+  if (USE_MOCK) return mock.answerClarification(clarificationId, values);
+  return request("POST", "/clarifications/" + clarificationId + "/answer", { values: values });
 }
 
 // =====================================================================

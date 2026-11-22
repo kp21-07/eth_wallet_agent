@@ -20,7 +20,7 @@ from typing import Any, Callable
 from web3 import Web3
 
 from .config import Config
-from .registry import BY_INDEX, ArgType, FunctionSpec, Kind
+from .registry import ACTION_LABELS, ARG_LABELS, ARG_UI, BY_INDEX, ArgType, FunctionSpec, Kind
 
 
 class ValidationError(ValueError):
@@ -32,6 +32,7 @@ class ValidationError(ValueError):
 # ╚═══════════════════════════════════════════════════════════════╝
 
 ACTIVE_WALLET = "$ACTIVE_WALLET"
+MISSING = "?"  # the model marks a value the user didn't give; the UI asks for it in a form field
 OUT_RE = re.compile(r"\$OUT_(0|[1-9][0-9]*)")
 
 
@@ -114,6 +115,13 @@ def parse_transactions(json_string: str, max_steps: int | None = None) -> list[P
             if not value.strip():
                 raise ValidationError(f"{key} at step {step} is empty")
 
+            if value == MISSING:
+                if arg_type not in ARG_UI:
+                    raise ValidationError(f"{key} at step {step}: '?' is only allowed for addresses, amounts "
+                                          "and transaction hashes")
+                args.append(value)
+                continue
+
             if arg_type is ArgType.TX_REF:
                 m = OUT_RE.fullmatch(value)
                 if not m:
@@ -139,6 +147,93 @@ def parse_transactions(json_string: str, max_steps: int | None = None) -> list[P
 
 def is_clarification(txs: list[ProposedTx]) -> bool:
     return len(txs) == 1 and txs[0].kind is Kind.CLARIFY
+
+
+# ── structured clarification: missing values filled in by the user ──────────
+
+def plan_to_json(txs: list[ProposedTx]) -> str:
+    """The plan back in the model's own JSON format (raw / placeholder values, never real ones)."""
+    out = {}
+    for tx in txs:
+        step = {"fn_index": tx.fn_idx, "fn_name": tx.fn_name}
+        step.update(zip(tx.spec.arg_keys, tx.fn_args))
+        out[str(tx.step)] = step
+    return json.dumps(out, separators=(",", ":"))
+
+
+def has_missing(txs: list[ProposedTx]) -> bool:
+    return any(MISSING in tx.fn_args for tx in txs)
+
+
+def missing_fields(txs: list[ProposedTx], restore: Callable[[str], str]) -> list[dict]:
+    """Form fields for every step that has a missing value. Values the model already found are
+    included pre-filled (real addresses via `restore`), so the user sees the whole action.
+    `key` = "<step>.<arg>" (unique even when two steps miss the same kind of value)."""
+    fields = []
+    for tx in txs:
+        if MISSING not in tx.fn_args:
+            continue
+        for key, raw, (name, arg_type) in zip(tx.spec.arg_keys, tx.fn_args, tx.spec.args):
+            if arg_type not in ARG_UI or raw == ACTIVE_WALLET:
+                continue  # "from: your wallet" needs no input
+            fields.append({
+                "key": f"{tx.step}.{key}", "step": tx.step, "action": tx.fn_name, "name": name,
+                "label": ARG_LABELS.get(name, name), **ARG_UI[arg_type], "required": True,
+                "value": None if raw == MISSING else restore(raw),
+                "missing": raw == MISSING,
+            })
+    return fields
+
+
+def missing_question(fields: list[dict]) -> str:
+    missing = [f["label"].lower() for f in fields if f["missing"]]
+    actions = sorted({ACTION_LABELS.get(f["action"], f["action"].replace("_", " ")) for f in fields})
+    what = " and ".join(missing) if len(missing) <= 2 else ", ".join(missing[:-1]) + " and " + missing[-1]
+    return f"To {' and '.join(actions)}, I need the {what}."
+
+
+def fill_missing(txs: list[ProposedTx], values: dict[str, str], redact: Callable[[str], str]) -> list[ProposedTx]:
+    """Put the user's form values into the stored plan.
+
+    Every value is checked here by type (clear per-field errors) and again later by
+    canonicalise_txs. Addresses / hashes are redacted (`redact`, source "user") so the
+    plan keeps its placeholder form — the values never go to a model.
+    """
+    fields = {f["key"]: f for f in missing_fields(txs, restore=lambda r: r)}
+    unknown = set(values) - set(fields)
+    if unknown:
+        raise ValidationError(f"unknown field(s): {', '.join(sorted(unknown))}")
+    out = []
+    for tx in txs:
+        args = list(tx.fn_args)
+        for i, (key, (name, arg_type)) in enumerate(zip(tx.spec.arg_keys, tx.spec.args)):
+            fkey = f"{tx.step}.{key}"
+            if fkey not in fields:
+                continue
+            label = fields[fkey]["label"]
+            value = values.get(fkey)
+            if value is None:
+                if args[i] == MISSING:
+                    raise ValidationError(f"{label} is required")
+                continue  # pre-filled value kept as the model wrote it
+            value = str(value).strip()
+            if not value or value == MISSING:
+                raise ValidationError(f"{label} is required")
+            try:
+                match arg_type:
+                    case ArgType.ADDRESS:
+                        parse_address(value)
+                        args[i] = redact(value)
+                    case ArgType.TX_HASH:
+                        parse_tx_hash(value)
+                        args[i] = redact(value)
+                    case ArgType.ETH_AMOUNT:
+                        parse_eth_amount(value)
+                        args[i] = value
+            except ValidationError as e:
+                raise ValidationError(f"{label}: {e}") from None
+        out.append(replace(tx, fn_args=args))
+    return out
 
 
 # ── argument parsers (return canonical values) ──────────────────────────────
@@ -194,6 +289,8 @@ def canonicalise_txs(txs: list[ProposedTx], substitute: Substitute | None = None
     for tx in txs:
         canonical = []
         for raw, (name, arg_type) in zip(tx.fn_args, tx.spec.args):
+            if raw == MISSING:
+                raise ValidationError(f"{ARG_LABELS.get(name, name)} is still missing")
             match arg_type:
                 case ArgType.TX_REF:
                     canonical.append(raw)  # resolved at execution time

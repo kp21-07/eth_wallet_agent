@@ -77,6 +77,29 @@ export function getMessages(sessionId) {
   return later(history[sessionId] || []);
 }
 
+// Open structured clarifications (mock), by id.
+const mockClarifications = {};
+
+export async function answerClarification(clarificationId, values) {
+  const c = mockClarifications[clarificationId];
+  if (!c) throw new Error("this question was already answered");
+  const address = (values["0.arg_1"] || "").trim();
+  const amount = (values["0.arg_2"] || "").trim();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) throw new Error("Recipient address: Invalid Ethereum address");
+  if (!/^(0|[1-9][0-9]*)(\.[0-9]{1,18})?$/.test(amount) || Number(amount) <= 0)
+    throw new Error("Amount (ETH): Invalid ETH amount");
+  delete mockClarifications[clarificationId];
+  delete drafts[c.sessionId];
+  const knownName = ADDRESS_BOOK[address.toLowerCase()];
+  const replies = [
+    makeProposal({ amount: amount, to: knownName || shortAddress(address), toAddress: address,
+                   modelTo: "(you filled it in)", isNew: !knownName }),
+  ];
+  if (!history[c.sessionId]) history[c.sessionId] = [];
+  history[c.sessionId].push(...replies);
+  return later({ replies: replies });
+}
+
 export function cancelProposal(proposalId) {
   proposalState[proposalId] = "cancelled";
   return later({ ok: true });
@@ -144,10 +167,26 @@ export function sendMessage(sessionId, text) {
         }),
       ];
     } else {
-      // Something is missing: remember what we have and ask for the rest.
-      drafts[sessionId] = { address: address, amount: amount };
-      const question = !address ? "what address should I send it to?" : "how much ETH should I send?";
-      replies = [{ type: "clarify", question: question, options: [] }];
+      // Something is missing: ask for it in form fields (like the real backend's structured clarify).
+      const id = "c" + nextId++;
+      mockClarifications[id] = { sessionId: sessionId };
+      const missing = [!address && "recipient address", !amount && "amount (ETH)"].filter(Boolean);
+      replies = [
+        {
+          type: "clarify",
+          id: id,
+          question: "To send ETH, I need the " + missing.join(" and ") + ".",
+          action: "prepare_eth_transaction",
+          status: "open",
+          options: [],
+          fields: [
+            { key: "0.arg_1", name: "target_address", label: "Recipient address", type: "address",
+              placeholder: "0x… (42 characters)", value: address || null, missing: !address, required: true },
+            { key: "0.arg_2", name: "amount_eth", label: "Amount (ETH)", type: "eth_amount",
+              placeholder: "0.1", value: amount || null, missing: !amount, required: true },
+          ],
+        },
+      ];
     }
   } else {
     replies = [
