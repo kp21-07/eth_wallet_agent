@@ -181,7 +181,11 @@ export function cancelProposal(proposalId) {
 // The backend fills the stored plan and runs the same validation; the values never go to a model.
 // ---------------------------------------------------------------------
 export function answerClarification(clarificationId, values) {
-  if (USE_MOCK) return mock.answerClarification(clarificationId, values);
+  if (USE_MOCK) {
+    // mockBackend.js has no structured clarification yet — add mock.answerClarification there to demo it.
+    if (mock.answerClarification) return mock.answerClarification(clarificationId, values);
+    return Promise.reject(new Error("answerClarification is not available in mock mode"));
+  }
   return request("POST", "/clarifications/" + clarificationId + "/answer", { values: values });
 }
 
@@ -245,7 +249,22 @@ export function authorise(proposalId, typedAmount) {
 // POST /api/proposals/{id}/result
 // Request:  { "tx_hash": "0x7c1e...", "error": null }      success
 //           { "tx_hash": null, "error": "user rejected" }  failure
-// Response: { "ok": true }
+// Response (success, mined):  { "ok": true, "status": "confirmed",
+//                               "message": "✓ confirmed in block 12 · fee 0.000042 ETH · tx 0x7c1e…a6d4",
+//                               "block": 12, "gas_used": 21000, "fee_eth": "0.000042" }
+// Response (sent, not mined within RECEIPT_TIMEOUT): { "ok": true, "status": "submitted", "message": "…" }
+// Response (failure report):   { "ok": true }
+// Errors (shown to the user):
+//   409 "the transaction was mined in block N but failed (reverted) …"     -> status "failed"
+//   409 "the signed transaction does NOT match what you authorised: amount" -> status "mismatch"
+//   409 "Your wallet is out of sync with this chain (it used nonce 2, the chain expects 0) …"
+//       -> MetaMask: Settings → Advanced → Clear activity tab data, then sign again
+//   404 "transaction not found on the node — is MetaMask connected to the same node …?"
+//
+// Proposal "status" values (also in GET /sessions/{id}/messages after a reload):
+//   pending · authorised · submitted · confirmed · failed · mismatch · stuck · cancelled
+//   A proposal is DONE (no "review & sign" button) when status is submitted or confirmed.
+// After a confirmed transfer the balance changed: re-read GET /api/wallet to refresh the top bar.
 //
 // BACKEND: on success, fetch the tx by hash and confirm to/value/data/chain
 // equal the approved tx (MetaMask lets the user edit things), then write

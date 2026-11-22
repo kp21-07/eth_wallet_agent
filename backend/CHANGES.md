@@ -613,3 +613,18 @@ When the judge blocks a request, it now **copies the exact text that makes it un
 
   Total: 124 passing.
 - **Not yet measured:** the live agent's accuracy with rule F (run `make test-live` / `uv run python -m tests.llm_benchmark`).
+
+---
+
+## Frontend handed back to the frontend team (2026-11-22)
+All my UI edits outside `frontend/src/api.js` were reverted to the frontend team's last versions (`App.jsx`, `Console.jsx`, `Message.jsx`, `ReviewSign.jsx`, `mockBackend.js`). The frontend developer implements the UI.
+
+`api.js` keeps only the contract:
+- `USE_MOCK` from `VITE_USE_MOCK`
+- the structured `clarify` message shape and `answerClarification()` (which rejects clearly in mock mode until the mock implements it)
+- the `POST /result` response: `status` confirmed/submitted, `message`, block, fee, the 409/404 cases, and the proposal status values
+
+**Until the UI is updated:**
+- Structured clarifications appear as a plain question. The user can still type the answer in the chat; the agent sees the previous `"?"` plan in its history.
+- The top-bar balance doesn't refresh automatically after a transfer (reload or `/balance`).
+- A confirmed proposal shows "review & sign" again after a page reload. The backend refuses a second authorise, so this is cosmetic.

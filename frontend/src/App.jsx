@@ -23,14 +23,10 @@ export default function App() {
   // Load wallet info and the session list once, when the page opens.
   useEffect(() => {
     getWallet().then(setWallet);
-    // Re-read the balance after a transaction completes (ReviewSign fires this event).
-    const refresh = () => getWallet().then(setWallet).catch(() => {});
-    window.addEventListener("efw:wallet-changed", refresh);
     getSessions().then((list) => {
       setSessions(list);
       if (list.length > 0) setActiveId(list[0].id);
     });
-    return () => window.removeEventListener("efw:wallet-changed", refresh);
   }, []);
 
   async function handleNewSession() {
