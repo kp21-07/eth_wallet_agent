@@ -11,7 +11,7 @@ Lifecycle:  pending -> authorised -> submitted -> confirmed | failed
                |  +----------+  (wallet error / user rejected in MetaMask)
                +-> cancelled / expired
 Each authorisation is single-use; a signed proposal can never be authorised again.
-(Spending limits / policies are not implemented yet.)
+Spending limits are enforced in begin_authorise through the `guard` callback (see server.py).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 PROPOSAL_TTL = 15 * 60  # seconds a proposal stays valid
 
@@ -54,6 +54,9 @@ class Proposal:
     status: str = "pending"
     created_at: float = field(default_factory=time.time)
     tx_hash: str | None = None
+    # Set when authorised, cleared when back to pending. While set, the value counts toward
+    # the daily limit (see ProposalStore._spent_since).
+    authorised_at: float | None = None
 
     @property
     def expired(self) -> bool:
@@ -81,9 +84,33 @@ class ProposalStore:
     def set_status(self, p: Proposal, status: str) -> None:
         p.status = status
         p.message["status"] = status
+        # Back to pending (wallet rejected, nonce-gap tx dropped): nothing was sent, so it no
+        # longer counts toward the daily limit. It counts again if re-authorised.
+        if status == "pending":
+            p.authorised_at = None
 
-    def begin_authorise(self, pid: str) -> Proposal:
-        """Atomically move pending -> authorised (single-use)."""
+    # Wei committed since `since`, for the daily limit. Every proposal authorised in the window
+    # counts (submitted, confirmed, stuck, mismatch, and cancelled after authorising, since the
+    # wallet may still have sent it) except "failed": a reverted tx moves no ETH. Authorised but
+    # not yet signed counts too, or two payments approved back to back could each pass alone
+    # and together exceed the limit. Caller holds self._lock; spent_since() is the locked form.
+    def _spent_since(self, since: float, exclude: str | None = None) -> int:
+        return sum(int(p.tx["value"], 16) for p in self._items.values()
+                   if p.id != exclude and p.authorised_at is not None and p.authorised_at >= since
+                   and p.status != "failed")
+
+    def spent_since(self, since: float, exclude: str | None = None) -> int:
+        with self._lock:
+            return self._spent_since(since, exclude)
+
+    def begin_authorise(self, pid: str, guard: Callable[[Proposal, int], None] | None = None,
+                        window: float = 24 * 3600) -> Proposal:
+        """Atomically move pending -> authorised (single-use).
+
+        `guard(p, spent_wei)` runs inside the lock, just before the status change, and
+        raises ProposalError to refuse. The limit check and the status change must be one
+        atomic step, otherwise two parallel requests could both pass the daily limit.
+        """
         with self._lock:
             p = self.get(pid)
             if p.status == "cancelled":
@@ -100,7 +127,10 @@ class ProposalStore:
                 raise ProposalError("this proposal expired — ask again", 410)
             if action_hash(p.tx) != p.action_hash:
                 raise ProposalError("stored transaction was modified (hash mismatch)", 409)
+            if guard is not None:  # spending limits (server.py)
+                guard(p, self._spent_since(time.time() - window, exclude=p.id))
             self.set_status(p, "authorised")
+            p.authorised_at = time.time()  # from now on it counts toward the daily limit
             return p
 
 

@@ -1,5 +1,6 @@
 """API contract (frontend/src/api.js) + approval mechanics, with a fake pipeline and chain."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -34,6 +35,11 @@ def client(monkeypatch):
     monkeypatch.setattr(server, "_chain_id", lambda: 31337)
     from app.audit import AuditLog
     monkeypatch.setattr(server, "audit_log", AuditLog())
+    # Fresh proposal store and default policy per test, so spending never carries over.
+    from app.policy import PolicyStore
+    from app.proposals import ProposalStore
+    monkeypatch.setattr(server, "store", ProposalStore())
+    monkeypatch.setattr(server, "policy", PolicyStore(owner=FROM))
     server.sessions.clear()
     server._new_session()
     return TestClient(server.app)
@@ -197,6 +203,88 @@ def test_policy_update_requires_owner_signature_and_next_version(policy_client):
     assert c.post("/api/policy", json=signed(OWNER, 3, {**LIMITS, "daily_max_eth": "0.1"})).status_code == 400
     assert c.post("/api/policy", json=signed(OWNER, 3, {**LIMITS, "extra": 1})).status_code == 400
     assert [e["event"] for e in c.get("/api/audit-log").json()].count("POLICY") == 1
+
+
+# ── spending limits + policy file ──────────────────────────────────────────
+
+def awaiting_eth(wei, amount_text):
+    res = awaiting()
+    res["proposals"][0]["tx"] = unsigned_tx(wei)
+    res["proposals"][0]["model_args"]["amount_eth"] = amount_text
+    return res
+
+
+def set_limits(**changes):
+    server.policy.limits = {**server.policy.limits, **changes}
+
+
+def authorise_status(client, pid, typed="0.1"):
+    return client.post(f"/api/proposals/{pid}/authorise", json={"typed_amount": typed}).status_code
+
+
+def test_over_per_tx_limit_is_refused_at_authorise(client, monkeypatch):
+    prop = propose(client, monkeypatch, awaiting_eth(2 * 10**17, "0.2"))[-1]   # default per-tx max is 0.10
+    assert [c["ok"] for c in prop["checks"]].count(False) == 1                   # red row on the chat card
+    assert not client.get(f"/api/proposals/{prop['id']}/review").json()["all_match"]
+    r = client.post(f"/api/proposals/{prop['id']}/authorise", json={"typed_amount": "0.2"})
+    assert r.status_code == 403 and "spending limits" in r.json()["detail"]
+    assert server.store.get(prop["id"]).status == "pending"
+    assert "BLOCKED" in [e["event"] for e in client.get("/api/audit-log").json()]
+
+
+def test_daily_limit_adds_up_and_frees_on_wallet_reject(client, monkeypatch):
+    pids = [propose(client, monkeypatch, awaiting())[-1]["id"] for _ in range(3)]   # 0.1 each, daily 0.25
+    assert authorise_status(client, pids[0]) == 200 and authorise_status(client, pids[1]) == 200
+    assert authorise_status(client, pids[2]) == 403                              # 0.3 > 0.25
+    client.post(f"/api/proposals/{pids[1]}/result", json={"tx_hash": None, "error": "user rejected"})
+    assert authorise_status(client, pids[2]) == 200                              # rejected one no longer counts
+
+
+def test_daily_limit_reverted_tx_frees_but_cancel_after_confirm_does_not(client, monkeypatch):
+    set_limits(daily_max_eth="0.10")                                             # room for exactly one 0.1
+    first = _authorised(client, monkeypatch)
+    chain_returns(monkeypatch, receipt_status=0)
+    client.post(f"/api/proposals/{first}/result", json={"tx_hash": TXH})         # reverted: no ETH moved
+    second = _authorised(client, monkeypatch)                                    # so this one fits
+    chain_returns(monkeypatch)
+    assert client.post(f"/api/proposals/{second}/result", json={"tx_hash": TXH}).json()["status"] == "confirmed"
+    client.post(f"/api/proposals/{second}/cancel", json={})                      # ETH already moved
+    third = propose(client, monkeypatch, awaiting())[-1]["id"]
+    assert authorise_status(client, third) == 403                                # still counted
+
+
+def test_typed_amount_only_required_above_threshold(client, monkeypatch):
+    set_limits(typed_confirm_above_eth="0.10")
+    pid = propose(client, monkeypatch, awaiting())[-1]["id"]                      # 0.1 is NOT above 0.10
+    assert client.get(f"/api/proposals/{pid}/review").json()["require_typed_amount"] is False
+    assert authorise_status(client, pid, "0.3") == 400                            # optional, but must match
+    assert authorise_status(client, pid, "") == 200
+
+
+def test_only_address_book_fails_closed(client, monkeypatch):
+    set_limits(only_address_book=True)
+    pid = propose(client, monkeypatch, awaiting())[-1]["id"]
+    assert authorise_status(client, pid) == 403
+
+
+def test_policy_is_saved_and_signature_rechecked_on_load(tmp_path):
+    from app.policy import DEFAULT_LIMITS, PolicyStore
+    path = str(tmp_path / "efw" / "policy.json")
+    store = PolicyStore(owner=OWNER.address, path=path)
+    s = signed(OWNER, 2)
+    assert store.update(s["message"], s["signature"]) == 2
+
+    reloaded = PolicyStore(owner=OWNER.address, path=path)
+    assert (reloaded.version, reloaded.limits, reloaded.load_error) == (2, LIMITS, None)
+
+    saved = json.loads(open(path).read())
+    saved["message"] = saved["message"].replace("0.50", "9.00")                   # hand-edited file
+    open(path, "w").write(json.dumps(saved))
+    tampered = PolicyStore(owner=OWNER.address, path=path)
+    assert tampered.limits == DEFAULT_LIMITS and tampered.version == 1 and "rejected" in tampered.load_error
+
+    missing = PolicyStore(owner=OWNER.address, path=str(tmp_path / "efw" / "none.json"))
+    assert missing.load_error is None and missing.limits == DEFAULT_LIMITS        # first run: defaults, no error
 
 
 def test_grants_are_stubbed(client):

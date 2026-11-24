@@ -51,6 +51,8 @@ class _Config:
     active_wallet: str = _env("ACTIVE_WALLET", "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
     # How long /result waits for the signed tx to be mined (anvil mines instantly).
     receipt_timeout: float = float(_env("RECEIPT_TIMEOUT", "60"))
+    # Wallet-signed spending policy (permissions page). POLICY_FILE="" keeps it in memory only.
+    policy_file: str = os.path.expanduser(_env("POLICY_FILE", "~/.efw/policy.json"))
 
     # --- Agent ---
     max_steps: int = int(_env("MAX_STEPS", "6"))

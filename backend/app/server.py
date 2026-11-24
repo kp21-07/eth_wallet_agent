@@ -51,7 +51,20 @@ judge = LocalJudgeLLM(Config.judge_model)
 store = ProposalStore()
 clarifications = ClarificationStore()
 audit_log = AuditLog()
-policy = PolicyStore(owner=Config.active_wallet)
+# The signed policy is loaded from Config.policy_file. A tampered or foreign-signed file is
+# refused: the defaults apply and the refusal is recorded in the audit log.
+policy = PolicyStore(owner=Config.active_wallet, path=Config.policy_file or None)
+if policy.load_error:
+    log.warning("%s", policy.load_error)
+    audit_log.add("BLOCKED", "policy", policy.load_error)
+SPEND_WINDOW = 24 * 3600  # "max per day" is a rolling 24-hour window, not a calendar day
+
+
+def _spent_today(exclude: str | None = None) -> int:
+    """Wei already committed (authorised, sent or stuck) within the spending window."""
+    return store.spent_since(time.time() - SPEND_WINDOW, exclude)
+
+
 pipeline_lock = threading.Lock()  # one local LLM: run requests one at a time
 
 NETWORKS = {1: "mainnet", 11155111: "sepolia", 17000: "holesky", 31337: "anvil"}
@@ -232,6 +245,9 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
          else "recipient taken from untrusted content — double-check it (warning)", "ok": True},
         {"name": f"chain matches node ({NETWORKS.get(tx['chainId'], tx['chainId'])})", "ok": chain_ok},
     ]
+    # Spending limits as check rows, so a payment that will be refused is visible on the card.
+    # Display only: authorise_proposal checks again and is the actual gate.
+    checks += policy.check(value, _spent_today())
     warning = ("recipient address came from " + source[len("external:"):] +
                " — confirm it with the recipient through another channel") if from_external else None
 
@@ -254,7 +270,7 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
     args = item["model_args"]
     audit_log.add("PROPOSED", p.id, f"transfer {args.get('amount_eth')} ETH → {args.get('target_address')}", "model")
     audit_log.add("VALIDATED", p.id, f"{sum(c['ok'] for c in checks)}/{len(checks)} checks · recipient from "
-                  f"{source} · policy v{policy.version} (limits not enforced yet)")
+                  f"{source} · policy v{policy.version}")
     return message
 
 
@@ -422,6 +438,10 @@ def review_proposal(pid: str):
         mismatches.append(f"proposal is {p.status}")
     if p.expired:
         mismatches.append("proposal expired")
+    # The policy or the daily total may have changed since the proposal was made: list any
+    # limit failure here so the user sees why signing will be refused.
+    mismatches += ["spending limit: " + c["name"] for c in policy.check(value, _spent_today(exclude=pid))
+                   if not c["ok"]]
 
     tainted_source = p.message.get("tainted_source")
     return {
@@ -434,7 +454,8 @@ def review_proposal(pid: str):
                       "to_address": tx["to"]},
         "all_match": not mismatches,
         "mismatches": mismatches,
-        "require_typed_amount": True,
+        # only above the policy's typed_confirm_above_eth ("type the amount to confirm above")
+        "require_typed_amount": policy.requires_typed_confirm(value),
         "tainted": p.tainted,
         "tainted_source": tainted_source,
         "public": ["your address", "recipient address", "amount", "gas/fee", "time"],
@@ -447,23 +468,39 @@ def review_proposal(pid: str):
 @app.post("/api/proposals/{pid}/authorise")
 def authorise_proposal(pid: str, payload: AuthoriseRequest):
     p = _get(pid)
-    log.info("[proposal %s] ▶ authorise: re-checking typed amount, chain, wallet, hash, expiry, single-use", pid)
-    try:
-        typed = parse_eth_amount(payload.typed_amount.strip())
-    except ValidationError:
-        raise HTTPException(400, "typed amount is not a valid ETH amount")
-    if typed != int(p.tx["value"], 16):
-        raise HTTPException(400, "typed amount does not match")
+    log.info("[proposal %s] ▶ authorise: re-checking typed amount, limits, chain, wallet, hash, expiry, "
+             "single-use", pid)
+    value = int(p.tx["value"], 16)
+    typed_text = payload.typed_amount.strip()
+    # The typed amount is required only above typed_confirm_above_eth; if the user typed one
+    # anyway, it must still match.
+    if policy.requires_typed_confirm(value) or typed_text:
+        try:
+            typed = parse_eth_amount(typed_text)
+        except ValidationError:
+            raise HTTPException(400, "typed amount is not a valid ETH amount")
+        if typed != value:
+            raise HTTPException(400, "typed amount does not match")
     if _chain_id() != p.tx["chainId"]:
         raise HTTPException(409, "the node is on a different chain than this proposal")
     if p.tx["from"].lower() != Config.active_wallet.lower():
         raise HTTPException(409, "active wallet changed since this proposal was made")
 
+    # Spending-limit gate. Runs inside the store lock (begin_authorise) so the daily total can't
+    # be raced. 403: the user's own signed policy forbids this payment.
+    def within_limits(prop, spent_wei):
+        failed = [c["name"] for c in policy.check(int(prop.tx["value"], 16), spent_wei) if not c["ok"]]
+        if failed:
+            raise ProposalError("blocked by your spending limits: " + "; ".join(failed), 403)
+
     try:
-        p = store.begin_authorise(pid)
+        p = store.begin_authorise(pid, guard=within_limits, window=SPEND_WINDOW)
     except ProposalError as e:
+        if e.status_code == 403:  # limit refusals go to the audit log
+            audit_log.add("BLOCKED", pid, str(e))
         raise HTTPException(e.status_code, str(e))
-    audit_log.add("AUTHORISED", pid, f'typed confirm "{payload.typed_amount.strip()}" · action {p.action_hash[:10]}…', "user")
+    confirm = f'typed confirm "{typed_text}"' if typed_text else "no typed confirm needed (below threshold)"
+    audit_log.add("AUTHORISED", pid, f"{confirm} · action {p.action_hash[:10]}…", "user")
     log.info("[proposal %s] ✓ authorised — exact unsigned tx handed to the browser for MetaMask to sign", pid)
     return {"tx": p.tx}
 
@@ -597,7 +634,8 @@ def _get(pid: str):
 
 
 # ── permissions & limits ────────────────────────────────────────────────────
-# Policy updates are verified (wallet signature + version). Enforcement and grants are STUBS.
+# Policy updates are verified (wallet signature + version).
+# Limits are enforced at authorise time and persisted to Config.policy_file. Grants are STUBS.
 
 @app.get("/api/policy")
 def get_policy():
@@ -607,7 +645,7 @@ def get_policy():
 @app.post("/api/policy")
 def save_policy(payload: PolicyRequest):
     try:
-        version = policy.update(payload.message, payload.signature)
+        version = policy.update(payload.message, payload.signature)  # also writes the policy file
     except PolicyError as e:
         audit_log.add("BLOCKED", "policy", f"policy update refused: {e}")
         raise HTTPException(e.status_code, str(e))
