@@ -4,7 +4,8 @@
         test-format test-prompt test-llm test-offline test-unit run-server run-cli \
         run-frontend run-anvil reset-anvil ollama-status clean
 
-PYTHON ?= backend/.venv/bin/python
+# Absolute path: some targets `cd` into the backend first.
+PYTHON ?= $(CURDIR)/backend/.venv/bin/python
 BACKEND_DIR := backend
 BENCHMARK_SCRIPT := $(BACKEND_DIR)/tests/run_benchmark.py
 LLM_BENCHMARK := tests.llm_benchmark
@@ -156,7 +157,7 @@ reset-anvil:
 	@echo "(otherwise MetaMask keeps using old nonces and transactions get stuck)."
 
 run-server:
-	cd $(BACKEND_DIR) && uv run uvicorn app.server:app --port 8000
+	cd $(BACKEND_DIR) && $(PYTHON) -m uvicorn app.server:app --port 8000
 
 run-cli:
 	cd $(BACKEND_DIR) && $(PYTHON) -m app.main_test
