@@ -4,7 +4,7 @@
         test-format test-prompt test-llm test-offline test-unit run-server run-cli \
         run-frontend run-anvil reset-anvil ollama-status clean
 
-PYTHON := python3
+PYTHON ?= backend/.venv/bin/python
 BACKEND_DIR := backend
 BENCHMARK_SCRIPT := $(BACKEND_DIR)/tests/run_benchmark.py
 LLM_BENCHMARK := tests.llm_benchmark
