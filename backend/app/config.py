@@ -28,9 +28,10 @@ class _Config:
     # --- Local LLMs (Ollama) ---
     ollama_url: str = _env("OLLAMA_URL", "http://localhost:11434")
     agent_model: str = _env("AGENT_MODEL", "gemma4:e4b")
-    # Separate small judge. CPU-only, both models stay loaded together (~6 GB RAM measured),
-    # and llama3.2 judges in ~1 s once its prompt is cached vs ~12.5 s for gemma4:e4b.
-    judge_model: str = _env("JUDGE_MODEL", "llama3.2")
+    # The judge reuses the agent model: one model in RAM instead of two. Measured on the judge
+    # test cases (CPU): gemma4:e4b blocked 0/59 legitimate requests vs 47/79 for llama3.2, and
+    # caught 58/61 attacks. The judge calls it with think=False (~0.9 s per check, warm).
+    judge_model: str = _env("JUDGE_MODEL", "gemma4:e4b")
     llm_timeout: float = float(_env("LLM_TIMEOUT", "300"))  # CPU/iGPU machines are slow on a cold prompt
     # The agent system prompt alone is ~3k tokens; Ollama may default to 4096 on small GPUs,
     # which would silently truncate it once history / external content is added.
