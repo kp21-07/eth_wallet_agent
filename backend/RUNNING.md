@@ -8,7 +8,14 @@ Four processes, each in its own terminal. Nothing here holds a private key; Meta
 make run-anvil        # fresh chain instead: make reset-anvil (then clear MetaMask activity!)
 
 # 2. Ollama (usually already running as a service; check with: curl localhost:11434)
-ollama pull gemma4:e4b      # once (agent + judge; optional separate judge: ollama pull llama3.2, JUDGE_MODEL=llama3.2)
+ollama pull gemma4:e4b      # once: the same model is the agent AND the judge (one model in RAM)
+# Give Ollama 2 slots so the agent's and the judge's system prompts both stay cached.
+# Without it each request re-reads both prompts: judge ~6 s instead of ~0.6 s, agent ~2x slower.
+#   Windows: setx OLLAMA_NUM_PARALLEL 2   then quit Ollama from the tray and start it again
+#   macOS:   launchctl setenv OLLAMA_NUM_PARALLEL 2   then restart the Ollama app
+#   Linux:   add Environment="OLLAMA_NUM_PARALLEL=2" to the ollama systemd service, restart it
+# (llama3.2 as a separate judge still works via JUDGE_MODEL=llama3.2, but it blocks many
+#  legitimate casual requests such as "send 1 eth".)
 
 # 3. Backend API — waits ~90 s on startup while BOTH models load (CPU only) and cache their
 #    system prompts; it accepts requests after the "models ready" log line, and every request is then fast
