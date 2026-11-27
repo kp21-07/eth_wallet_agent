@@ -667,3 +667,11 @@ Live check (anvil + gemma4:e4b): proposal → authorise → restart → chat, st
 ### Known gaps
 - No "delete chat" yet; the file is not encrypted at rest (README limitations).
 - The audit log is not hash-chained.
+
+## One form for the whole plan (2026-11-27)
+- The clarification form now shows **every step** of the plan: missing values empty, known ones pre-filled and editable. With more than one step (e.g. two transfers, or a transfer plus a gas estimate), the UI shows **one block per step** inside the same form, with one `continue`.
+- The clarify message has a new `steps` list (`step`, `action`, `title`, `uses`), and a field can have a `note`. Both are extra keys (documented in `api.js`).
+- Question wording counts repeats: "I need 2 recipient addresses" (was "the recipient address and recipient address").
+- A value the model pre-filled that is invalid (e.g. `vitalik.eth` as the recipient) becomes an empty field with a note. A fabricated raw address is still rejected outright.
+- **Only the newest form can be answered:** a new chat message closes older open forms (`expired`, 410 on answer); the UI greys them out as "closed — a newer message replaced this question".
+- Tests: 5 new in `test_clarification_fields.py` (151 passing). Live check with gemma4:e4b: "send 1 ETH and 2 ETH" → one form, two blocks, "I need 2 recipient addresses"; "send 0.5 ETH and estimate the gas for it" → two blocks, the second "Estimate gas (for step 1)".

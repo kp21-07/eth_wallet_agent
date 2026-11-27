@@ -15,7 +15,7 @@ Every component is injectable, so the pipeline is tested without Ollama or a nod
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import itertools
 import os
 import time
@@ -24,8 +24,9 @@ from typing import Any, Callable
 
 from . import agent
 from .approval import (
-    ACTIVE_WALLET, MISSING, fill_missing, has_missing, missing_fields, missing_question, plan_to_json,
-    ProposedTx, ValidationError, canonicalise_txs, is_clarification, parse_transactions, process_txs,
+    ACTIVE_WALLET, MISSING, fill_missing, has_missing, missing_fields, missing_question, plan_steps,
+    plan_to_json, ProposedTx, ValidationError, canonicalise_txs, is_clarification, parse_address,
+    parse_eth_amount, parse_transactions, parse_tx_hash, process_txs,
 )
 from .config import Config
 from .interface import EthInterface
@@ -38,6 +39,9 @@ from .registry import ArgType, Kind
 
 log = get_logger(__name__)
 _request_ids = itertools.count(1)
+
+# Checks for values the model pre-filled in a partial plan (shown in the form).
+PARSERS = {ArgType.ADDRESS: parse_address, ArgType.TX_HASH: parse_tx_hash, ArgType.ETH_AMOUNT: parse_eth_amount}
 
 
 # ╔═══════════════════════════════════════════════════════════════╗
@@ -381,20 +385,32 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
 
 def _needs_input(txs: list[ProposedTx], redactor: Redactor, external: list[ExternalContent],
                  steps: StepLog, trace: dict[str, Any]) -> dict[str, Any]:
-    """The plan has "?" for values the user didn't give. Check the values that are there
-    (a fabricated address is still rejected), then ask for the rest in form fields."""
+    """The plan has "?" for values the user didn't give. Check the values that are there, then
+    ask for the rest in one form showing every step. A fabricated address is still rejected;
+    an invalid value (e.g. an ENS name) becomes an empty field with a note."""
+    notes: dict[str, str] = {}
+    checked = []
     for tx in txs:
-        for raw, (_, arg_type) in zip(tx.fn_args, tx.spec.args):
-            if raw not in (MISSING, ACTIVE_WALLET) and arg_type in (ArgType.ADDRESS, ArgType.TX_HASH):
-                redactor.substitute(raw, arg_type)  # raises on invented / misplaced values
-    fields = missing_fields(txs, redactor.restore)
+        args = list(tx.fn_args)
+        for i, (key, raw, (_, arg_type)) in enumerate(zip(tx.spec.arg_keys, args, tx.spec.args)):
+            if raw in (MISSING, ACTIVE_WALLET) or arg_type not in PARSERS:
+                continue
+            value = redactor.substitute(raw, arg_type)  # raises on invented / misplaced values
+            try:
+                PARSERS[arg_type](value)
+            except ValidationError as e:
+                args[i] = MISSING
+                notes[f"{tx.step}.{key}"] = f"“{redactor.restore(raw)[:60]}” can't be used: {e}"
+        checked.append(replace(tx, fn_args=args))
+    txs = checked
+    fields = missing_fields(txs, redactor.restore, notes)
     tainted, _ = _provenance_warnings(txs, redactor)
     trace["tainted"] = tainted or bool(external)
     steps.ok("validate", "partial plan OK: %s", " → ".join(tx.fn_name for tx in txs))
     steps.ok("clarify", "%d missing field(s): %s — asking the user (no LLM call needed for the answer)",
              sum(f["missing"] for f in fields), ", ".join(f["key"] for f in fields if f["missing"]))
-    return _result("NEEDS_INPUT", trace, external, plan=txs, fields=fields, question=missing_question(fields),
-                   tainted=trace["tainted"])
+    return _result("NEEDS_INPUT", trace, external, plan=txs, fields=fields, steps=plan_steps(txs),
+                   question=missing_question(fields), tainted=trace["tainted"])
 
 
 def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict[str, str],

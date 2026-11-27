@@ -7,12 +7,20 @@ import { CheckIcon, XIcon, AlertIcon, ShieldIcon, EnterIcon } from "./Icons.jsx"
 // SECURITY NOTE: all text here is shown with normal {curly braces}, which
 // React always displays as plain text. Never use dangerouslySetInnerHTML —
 // untrusted web content could then inject HTML/scripts into this page.
-export default function Message({ message, isLatest, onAnswer, onFill, onReview, onCancel }) {
+export default function Message({ message, isLatest, superseded, onAnswer, onFill, onReview, onCancel }) {
   switch (message.type) {
     case "user":
       return <UserMessage message={message} />;
     case "clarify":
-      return <ClarifyMessage message={message} isLatest={isLatest} onAnswer={onAnswer} onFill={onFill} />;
+      return (
+        <ClarifyMessage
+          message={message}
+          isLatest={isLatest}
+          superseded={superseded}
+          onAnswer={onAnswer}
+          onFill={onFill}
+        />
+      );
     case "proposal":
       return <ProposalMessage message={message} onReview={onReview} onCancel={onCancel} />;
     case "untrusted":
@@ -51,7 +59,9 @@ function UserMessage({ message }) {
 //       Recipient address · missing   [ 0x…            ]
 //       Amount (ETH)                  [ 1              ]   <- already known, editable
 //       [continue]
-//     Sent to POST /api/clarifications/{id}/answer — the model is NOT asked again.
+//     With several steps (e.g. two transfers) each step gets its own block, all in one form
+//     with one [continue]. Sent to POST /api/clarifications/{id}/answer — the model is NOT
+//     asked again. Only the newest form can be answered: older ones show as closed.
 //
 //  2. with "options" -> numbered buttons; clicking N sends "N" as a chat message.
 //
@@ -59,14 +69,16 @@ function UserMessage({ message }) {
 //
 // `isLatest` = this is the newest message. Kinds 2 and 3 are only answerable
 // then; once the conversation has moved on, old questions are just history.
-function ClarifyMessage({ message, isLatest, onAnswer, onFill }) {
+// `superseded` = the user sent a newer message, so this form can no longer be answered
+// (the backend closes it too).
+function ClarifyMessage({ message, isLatest, superseded, onAnswer, onFill }) {
   const hasFields = message.fields && message.fields.length > 0;
   const hasOptions = message.options && message.options.length > 0;
 
   return (
     <div>
       <div className="text-amber">? {message.question}</div>
-      {hasFields && <FieldsForm message={message} onFill={onFill} />}
+      {hasFields && <FieldsForm message={message} superseded={superseded} onFill={onFill} />}
       {!hasFields && hasOptions && <OptionButtons options={message.options} onAnswer={onAnswer} />}
       {!hasFields && !hasOptions && <AnswerBox active={isLatest} onAnswer={onAnswer} />}
     </div>
@@ -85,7 +97,7 @@ const FIELD_CHECKS = {
     /^\d+(\.\d{1,18})?$/.test(v) && Number(v) > 0 ? null : "should be a plain number above 0, e.g. 0.1",
 };
 
-function FieldsForm({ message, onFill }) {
+function FieldsForm({ message, superseded, onFill }) {
   // One value per field key. Known values start filled in; missing ones start empty.
   const [values, setValues] = useState(() => {
     const start = {};
@@ -97,7 +109,8 @@ function FieldsForm({ message, onFill }) {
 
   const answered = message.status === "answered";
   const expired = message.status === "expired";
-  const locked = answered || expired || busy;
+  const closed = superseded && !answered && !expired;
+  const locked = answered || expired || closed || busy;
 
   // After answering, show what was sent (the backend stores it as message.values).
   const shown = answered && message.values ? message.values : values;
@@ -128,34 +141,58 @@ function FieldsForm({ message, onFill }) {
 
   const firstMissing = message.fields.find((field) => field.missing);
 
+  function renderField(field) {
+    const typed = (values[field.key] || "").trim() !== "";
+    const problem = !locked && typed ? problemWith(field) : null; // don't nag on empty boxes
+    return (
+      <label key={field.key} className="flex flex-col gap-1">
+        <span className="text-xs text-muted">
+          {field.label}
+          {field.missing && !answered && <span className="text-amber"> · missing</span>}
+        </span>
+        <input
+          value={shown[field.key] ?? ""}
+          onChange={(event) => setValues({ ...values, [field.key]: event.target.value })}
+          placeholder={field.placeholder}
+          inputMode={field.type === "eth_amount" ? "decimal" : "text"}
+          disabled={locked}
+          autoFocus={!locked && field === firstMissing}
+          spellCheck={false}
+          className={
+            "min-w-0 rounded border bg-bg px-3 py-2 outline-none wrap-anywhere disabled:text-muted " +
+            (problem ? "border-red" : "border-line focus:border-amber")
+          }
+        />
+        {field.note && !answered && <span className="text-xs text-amber wrap-anywhere">{field.note}</span>}
+        {problem && <span className="text-xs text-red">{problem}</span>}
+      </label>
+    );
+  }
+
+  // More than one step (e.g. two transfers): one block per step, all in this one form.
+  const steps = message.steps && message.steps.length > 1 ? message.steps : null;
+
   return (
     <form onSubmit={submit} className="mt-2 flex flex-col gap-3 rounded border border-line bg-panel p-4">
-      {message.fields.map((field) => {
-        const typed = (values[field.key] || "").trim() !== "";
-        const problem = !locked && typed ? problemWith(field) : null; // don't nag on empty boxes
-        return (
-          <label key={field.key} className="flex flex-col gap-1">
-            <span className="text-xs text-muted">
-              {field.label}
-              {field.missing && !answered && <span className="text-amber"> · missing</span>}
-            </span>
-            <input
-              value={shown[field.key] ?? ""}
-              onChange={(event) => setValues({ ...values, [field.key]: event.target.value })}
-              placeholder={field.placeholder}
-              inputMode={field.type === "eth_amount" ? "decimal" : "text"}
-              disabled={locked}
-              autoFocus={field === firstMissing}
-              spellCheck={false}
-              className={
-                "min-w-0 rounded border bg-bg px-3 py-2 outline-none wrap-anywhere disabled:text-muted " +
-                (problem ? "border-red" : "border-line focus:border-amber")
-              }
-            />
-            {problem && <span className="text-xs text-red">{problem}</span>}
-          </label>
-        );
-      })}
+      {steps
+        ? steps.map((step) => {
+            const stepFields = message.fields.filter((field) => field.step === step.step);
+            const uses = step.uses && step.uses.length ? " (for step " + step.uses.map((n) => n + 1).join(", ") + ")" : "";
+            return (
+              <fieldset key={step.step} className="flex flex-col gap-3 rounded border border-line p-3">
+                <legend className="px-1 text-xs tracking-widest text-blue">
+                  {step.step + 1} · {step.title}
+                  {uses}
+                </legend>
+                {stepFields.length > 0 ? (
+                  stepFields.map(renderField)
+                ) : (
+                  <span className="text-xs text-muted">nothing to fill in</span>
+                )}
+              </fieldset>
+            );
+          })
+        : message.fields.map(renderField)}
 
       {error && (
         <div className="flex items-start gap-2 text-red">
@@ -171,7 +208,8 @@ function FieldsForm({ message, onFill }) {
           </span>
         )}
         {expired && <span className="text-muted">this question expired — please ask again</span>}
-        {!answered && !expired && (
+        {closed && <span className="text-muted">closed — a newer message replaced this question</span>}
+        {!answered && !expired && !closed && (
           <button
             type="submit"
             disabled={!allOk || busy}

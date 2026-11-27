@@ -48,6 +48,12 @@
 //           "missing": false, "required": true, "step": 0, "action": "prepare_eth_transaction" } ] }
 //     field.type: "address" (0x + 40 hex) | "eth_amount" (decimal, ≤ 18 decimals) | "tx_hash" (0x + 64 hex)
 //     field.key is unique per message ("<step>.<arg>"), even if two steps miss the same kind of value.
+//     Every step of the plan is included (known values pre-filled), so the user sees the whole plan.
+//     field.note (optional): why a value the model gave was cleared, e.g. "“vitalik.eth” can't be used: …"
+//     "steps": [ { "step": 0, "action": "prepare_eth_transaction", "title": "Send ETH", "uses": [] },
+//                { "step": 1, "action": "estimate_gas", "title": "Estimate gas", "uses": [0] } ]
+//       -> one block per step when there is more than one; "uses" = earlier steps it refers to.
+//     Only the newest form can be answered: a new user message closes older ones ("status": "expired").
 //     After answering, the backend sets "status": "answered" and "values": {key: value} on the stored message.
 //
 //  3. Proposal (validated by the approval layer, NOT yet signed)

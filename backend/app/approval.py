@@ -165,30 +165,65 @@ def has_missing(txs: list[ProposedTx]) -> bool:
     return any(MISSING in tx.fn_args for tx in txs)
 
 
-def missing_fields(txs: list[ProposedTx], restore: Callable[[str], str]) -> list[dict]:
-    """Form fields for every step with a missing value, plus the values the model already found
-    (pre-filled, real addresses via `restore`). `key` = "<step>.<arg>"."""
+def missing_fields(txs: list[ProposedTx], restore: Callable[[str], str],
+                   notes: dict[str, str] | None = None) -> list[dict]:
+    """Form fields for every step of the plan: missing values empty, known ones pre-filled
+    (real addresses via `restore`) so the user sees the whole plan. `key` = "<step>.<arg>".
+    `notes` (key -> text) explains a value that was replaced because it was invalid."""
     fields = []
     for tx in txs:
-        if MISSING not in tx.fn_args:
-            continue
         for key, raw, (name, arg_type) in zip(tx.spec.arg_keys, tx.fn_args, tx.spec.args):
             if arg_type not in ARG_UI or raw == ACTIVE_WALLET:
                 continue  # "from: your wallet" needs no input
-            fields.append({
-                "key": f"{tx.step}.{key}", "step": tx.step, "action": tx.fn_name, "name": name,
+            fkey = f"{tx.step}.{key}"
+            field = {
+                "key": fkey, "step": tx.step, "action": tx.fn_name, "name": name,
                 "label": ARG_LABELS.get(name, name), **ARG_UI[arg_type], "required": True,
                 "value": None if raw == MISSING else restore(raw),
                 "missing": raw == MISSING,
-            })
+            }
+            if notes and fkey in notes:
+                field["note"] = notes[fkey]
+            fields.append(field)
     return fields
 
 
+def action_label(fn_name: str) -> str:
+    return ACTION_LABELS.get(fn_name, fn_name.replace("_", " "))
+
+
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def plan_steps(txs: list[ProposedTx]) -> list[dict]:
+    """One entry per step, so the form can show one block per transaction or lookup.
+    `uses` = earlier steps this one refers to ($OUT_n), e.g. a gas estimate for step 0."""
+    return [{"step": tx.step, "action": tx.fn_name, "title": _sentence(action_label(tx.fn_name)),
+             "uses": [int(m.group(1)) for raw in tx.fn_args for m in [OUT_RE.fullmatch(raw)] if m]}
+            for tx in txs]
+
+
+def _counted(label: str, n: int) -> str:
+    """"Recipient address", 2 -> "2 recipient addresses"; "Amount (ETH)", 1 -> "the amount (ETH)"."""
+    name, _, unit = label.partition(" (")
+    name = name[:1].lower() + name[1:]
+    if n > 1:
+        name = f"{n} {name}{'es' if name.endswith(('s', 'sh')) else 's'}"
+    else:
+        name = "the " + name
+    return name + (f" ({unit}" if unit else "")
+
+
 def missing_question(fields: list[dict]) -> str:
-    missing = [f["label"].lower() for f in fields if f["missing"]]
-    actions = sorted({ACTION_LABELS.get(f["action"], f["action"].replace("_", " ")) for f in fields})
-    what = " and ".join(missing) if len(missing) <= 2 else ", ".join(missing[:-1]) + " and " + missing[-1]
-    return f"To {' and '.join(actions)}, I need the {what}."
+    counts: dict[str, int] = {}
+    for f in fields:
+        if f["missing"]:
+            counts[f["label"]] = counts.get(f["label"], 0) + 1
+    parts = [_counted(label, n) for label, n in counts.items()]
+    actions = sorted({action_label(f["action"]) for f in fields if f["missing"]})
+    what = " and ".join(parts) if len(parts) <= 2 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    return f"To {' and '.join(actions)}, I need {what}."
 
 
 def fill_missing(txs: list[ProposedTx], values: dict[str, str], redact: Callable[[str], str]) -> list[ProposedTx]:

@@ -102,10 +102,15 @@ ARG_LABELS: dict[str, str] = {
     "target_address": "Recipient address", "source_address": "From address", "address": "Address",
     "amount_eth": "Amount (ETH)", "tx_hash": "Transaction hash",
 }
+# Every function, so each step of a plan gets a readable title in the form.
 ACTION_LABELS: dict[str, str] = {
     "read_balance_wei": "check a balance", "read_balance_eth": "check a balance",
+    "read_gas_price_wei": "check the gas price", "read_gas_price_gwei": "check the gas price",
+    "estimate_gas": "estimate gas", "estimate_transaction_fee_wei": "estimate the fee",
+    "estimate_transaction_fee_eth": "estimate the fee",
     "prepare_eth_transaction": "send ETH", "read_transaction_details": "look up a transaction",
     "read_transaction_status": "check a transaction's status",
+    "request_clarification": "ask a question",
 }
 
 BY_INDEX: dict[int, FunctionSpec] = {s.index: s for s in REGISTRY}

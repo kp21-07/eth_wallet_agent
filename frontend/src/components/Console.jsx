@@ -193,6 +193,13 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     ]);
   }
 
+  // Index of the newest message the user sent to the backend (slash commands stay local).
+  // Forms above it are closed: the backend only accepts an answer to the newest one.
+  const lastSentIndex = messages.reduce(
+    (last, m, i) => (m.type === "user" && !m.text.startsWith("/") ? i : last),
+    -1,
+  );
+
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       {/* Message list */}
@@ -209,6 +216,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
               key={index}
               message={message}
               isLatest={index === messages.length - 1 && !waiting}
+              superseded={index < lastSentIndex}
               onAnswer={send}
               onFill={handleFill}
               onReview={handleReview}

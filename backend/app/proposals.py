@@ -240,6 +240,14 @@ class ClarificationStore:
             self._set(c, "answering")
             return c
 
+    def expire_open(self, session_id: str) -> list[Clarification]:
+        """Close every open form in a session (the user moved on). Returns the closed ones."""
+        with self._lock:  # same lock as take(): a form being submitted right now is left alone
+            closing = [c for c in self._items.values() if c.session_id == session_id and c.status == "open"]
+            for c in closing:
+                self._set(c, "expired")
+        return closing
+
     def reopen(self, c: Clarification) -> None:
         """An invalid value: let the user correct it and submit again."""
         self._set(c, "open")

@@ -182,3 +182,60 @@ def test_api_unknown_or_expired_clarification(client, monkeypatch):
 def test_prompt_teaches_question_mark_rule():
     from app.agent import SYSTEM_PROMPT
     assert "MISSING VALUES" in SYSTEM_PROMPT and '"arg_1":"?"' in SYSTEM_PROMPT
+
+
+# ── one form for the whole plan: every step shown, one block each ──────────
+
+def test_form_shows_every_step_with_known_values_and_counts_the_question():
+    est = {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_0"}
+    res = ask("send 1 ETH and 2 ETH, and estimate gas", {"0": send(amount="1"), "1": send(amount="2"), "2": est})
+    assert res["status"] == "NEEDS_INPUT"
+    assert res["question"] == "To send ETH, I need 2 recipient addresses."
+    assert [(f["key"], f["value"], f["missing"]) for f in res["fields"]] == [
+        ("0.arg_1", None, True), ("0.arg_2", "1", False), ("1.arg_1", None, True), ("1.arg_2", "2", False)]
+    assert res["steps"] == [
+        {"step": 0, "action": "prepare_eth_transaction", "title": "Send ETH", "uses": []},
+        {"step": 1, "action": "prepare_eth_transaction", "title": "Send ETH", "uses": []},
+        {"step": 2, "action": "estimate_gas", "title": "Estimate gas", "uses": [0]}]
+    handlers = {**HANDLERS, 4: lambda tx: 21000}
+    done = pipeline.complete_clarification("s", res["plan"], {"0.arg_1": ADDR, "1.arg_1": ADDR2}, handlers)
+    assert done["status"] == "AWAITING_APPROVAL" and len(done["proposals"]) == 2
+
+
+def test_step_without_missing_values_is_shown_prefilled_and_editable():
+    res = ask(f"balance of {ADDR2}, then send to {ADDR}",
+              {"0": {"fn_index": 1, "fn_name": "read_balance_eth", "arg_0": "<ADDR_1>"},
+               "1": send(to="<ADDR_2>", amount="?")})
+    assert [(f["key"], f["value"], f["missing"]) for f in res["fields"]] == [
+        ("0.arg_0", ADDR2, False), ("1.arg_1", ADDR, False), ("1.arg_2", None, True)]
+    assert res["question"] == "To send ETH, I need the amount (ETH)."
+    # the user may also correct a known value
+    handlers = {**HANDLERS, 1: lambda address: "1.0"}
+    done = pipeline.complete_clarification("s", res["plan"], {"1.arg_2": "0.5", "0.arg_0": ADDR}, handlers)
+    assert done["status"] == "AWAITING_APPROVAL"
+
+
+def test_invalid_prefilled_value_becomes_an_empty_field_with_a_note():
+    res = ask("send to vitalik.eth", {"0": send(to="vitalik.eth", amount="?")})
+    to = res["fields"][0]
+    assert to["missing"] and to["value"] is None and "vitalik.eth" in to["note"]
+    assert res["question"] == "To send ETH, I need the recipient address and the amount (ETH)."
+    with pytest.raises(ValidationError, match="Recipient address is required"):
+        pipeline.complete_clarification("s", res["plan"], {"0.arg_2": "1"}, HANDLERS)
+
+
+def test_fabricated_raw_address_in_partial_plan_is_still_rejected():
+    res = ask("send 1 ETH", {"0": send(to=ADDR2, amount="?")})              # the model never saw ADDR2
+    assert res["status"] == "ERROR"
+
+
+def test_new_message_closes_the_older_open_form(client):
+    [old] = client.post("/api/sessions/s1/messages", json={"text": "Send 1 ETH."}).json()["replies"]
+    [new] = client.post("/api/sessions/s1/messages", json={"text": "Send 2 ETH."}).json()["replies"]
+    assert old["id"] != new["id"] and new["steps"][0]["title"] == "Send ETH"
+    r = client.post(f"/api/clarifications/{old['id']}/answer", json={"values": {"0.arg_1": ADDR}})
+    assert r.status_code == 410
+    cards = [m for m in client.get("/api/sessions/s1/messages").json() if m["type"] == "clarify"]
+    assert [c["status"] for c in cards] == ["expired", "open"]
+    ok = client.post(f"/api/clarifications/{new['id']}/answer", json={"values": {"0.arg_1": ADDR}})
+    assert ok.status_code == 200

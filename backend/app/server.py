@@ -386,7 +386,8 @@ def _replies_for(sid: str, result: dict) -> list[dict]:
     elif status == "NEEDS_INPUT":
         # Structured clarification: one form field per value; `value: null` = missing.
         message = {"type": "clarify", "question": result["question"], "options": [],
-                   "action": result["plan"][0].fn_name, "fields": result["fields"], "status": "open"}
+                   "action": result["plan"][0].fn_name, "fields": result["fields"],
+                   "steps": result["steps"], "status": "open"}
         c = clarifications.add(session_id=sid, plan=result["plan"], fields=result["fields"],
                                tainted=result.get("tainted", False), message=message)
         message["id"] = c.id
@@ -469,6 +470,9 @@ def post_message(sid: str, payload: UserMessageRequest):
 
     # Store the message before the slow pipeline runs, so it survives a session switch or a
     # restart. The secret check runs first: a key or seed phrase is never kept.
+    # Only the newest form can be answered: a new message closes the older open ones.
+    for c in clarifications.expire_open(sid):
+        log.info("[clarification %s] closed: the user sent a new message", c.id)
     withheld = bool(find_secrets(text))
     user_message = {"type": "user", "text": "[withheld: looked like a key or seed phrase]" if withheld else text}
     session["messages"].append(user_message)

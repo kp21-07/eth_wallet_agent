@@ -3,7 +3,7 @@
 ## Overview
 An access layer between an existing open-source LLM and an Ethereum wallet. Users type natural-language requests; the system interprets them, prepares transactions, enforces checks, and executes **only** what the user explicitly authorises — signing always happens in the user's own wallet (MetaMask). Everything runs locally: models (Ollama), chain (Anvil), backend, frontend.
 
-> Status (2026-11-22): end-to-end flow working (chat → judge → agent → validation → review & sign → MetaMask → on-chain verification). Remaining work is tracked in [TODO.md](TODO.md); a detailed per-file change log is in [backend/CHANGES.md](backend/CHANGES.md); run instructions in [backend/RUNNING.md](backend/RUNNING.md).
+> Status (2026-11-27): end-to-end flow working (chat → judge → agent → validation → review & sign → MetaMask → on-chain verification), spending limits enforced, local persistence, clarification forms. Remaining work is tracked in [TODO.md](TODO.md); a detailed per-file change log is in [backend/CHANGES.md](backend/CHANGES.md); run instructions in [backend/RUNNING.md](backend/RUNNING.md).
 
 ---
 
@@ -16,12 +16,12 @@ An access layer between an existing open-source LLM and an Ethereum wallet. User
    │                                     1. Secret gate ── keys / seed phrases → BLOCKED (never reach a model or log)
    │                                     2. Untrusted content ── URLs fetched with SSRF guards → marked untrusted
    │                                     3. Redaction ── 0x addresses / tx hashes → <ADDR_n> / <TX_n>
-   │                                     4. Judge LLM (llama3.2, local) ── UNSAFE → BLOCKED + marks the unsafe part ⟦…⟧
+   │                                     4. Judge LLM (gemma4:e4b, local) ── UNSAFE → BLOCKED + marks the unsafe part ⟦…⟧
    │                                     5. Agent LLM (gemma4:e4b, local) ── JSON plan, schema-constrained
    │                                     6. Validation ── strict JSON, registry, typed args, placeholders back by type
    │                                     7. Execution ── reads run; sends are only PREPARED (unsigned tx)
-   │                                     8. Proposal store ── single-use, expiring, bound to an action hash
-   │  authorise (typed amount) ─────────▶ re-checks hash / expiry / chain / account → returns the EXACT tx
+   │                                     8. Proposal store ── single-use, expiring, bound to an action hash; limits checked
+   │  authorise (typed amount) ─────────▶ re-checks hash / expiry / chain / account / limits → returns the EXACT tx
    ▼
  MetaMask ── user confirms, signs with their key, broadcasts ──▶ Anvil (local chain)
    │ tx hash
@@ -34,7 +34,7 @@ An access layer between an existing open-source LLM and an Ethereum wallet. User
 - The models never see real addresses — only placeholders. A raw address in model output is rejected (the model can't invent or be tricked into a recipient it was never given), and placeholders are substituted back only into arguments of the matching type.
 - Model output is parsed strictly against one **function registry** (`backend/app/registry.py`): exact keys, typed arguments, amounts as integer wei, EIP-55 checksums, `$OUT_n` only for transaction references.
 - What gets signed is exactly what the user reviewed: the UI only sends back a proposal id and the typed amount; the backend re-checks the stored tx's hash, expiry, single use, chain and account, and after signing verifies the broadcast tx field by field (sender, recipient, amount, data, chain).
-- Policy (limits) can only be changed by a message **signed by the user's wallet**, with a version number that prevents replay.
+- Spending limits (per transaction, rolling 24 h total, typed confirmation above a threshold) are enforced at authorise time. They can only be changed by a message **signed by the user's wallet**, with a version number that prevents replay, and the spend history survives restarts.
 - External content (web pages, files) is always untrusted: fenced as data for the models, provenance-tracked ("tainted"), and shown to the user.
 
 **Request JSON produced by the agent** (one key per step; arguments are strings):
@@ -51,11 +51,12 @@ Functions (registry): balances (ETH/wei), gas price (wei/gwei), gas & fee estima
 | PS requirement | Status |
 |---|---|
 | Users keep control (local models/chain/wallet, no team service, no team-held keys) | ✅ fully local; backend cannot sign; chats, proposals, policy and audit log persist locally (`~/.efw/`) |
-| Understands the request, asks when unclear | ✅ agent + clarification (10/10 sanity benchmark) · ⏳ structured clarification fields, conditional requests |
-| Respects permission (explain vs prepare vs sign; matches what was authorised; limits; ongoing permissions) | ✅ review & sign, typed amount, hash-bound single-use approvals, on-chain verification, receipt check · ⏳ **limits not enforced yet**, grants stubbed, no "explain" mode |
-| Protects private information | ✅ secret gate, placeholders, redacted logs, privacy ledger, audit log · ⏳ per-request disclosure report, fetch consent/proxy, RPC privacy, written on-chain analysis |
-| Handles malicious inputs | ✅ judge (marks unsafe span) + rule-based signals + structural defences · ⏳ untrusted-recipient gate, end-to-end security suite, judge model evaluation |
+| Understands the request, asks when unclear | ✅ agent + clarification; missing values asked in one form for the whole plan (one block per step), answered without another model call; conditional requests → clarify · ⏳ live re-run of the 80-case benchmark |
+| Respects permission (explain vs prepare vs sign; matches what was authorised; limits; ongoing permissions) | ✅ review & sign, hash-bound single-use approvals, on-chain verification, receipt check, **spending limits enforced** · ⏳ ongoing permissions (grants stubbed), "explain" mode |
+| Protects private information | ✅ secret gate, placeholders, redacted logs, privacy ledger, audit log, local-only storage (mode 0600) · ⏳ who-sees-what from the real settings, per-request disclosures, written on-chain analysis |
+| Handles malicious inputs | ✅ judge (marks unsafe span; model chosen by measurement: 0/59 false blocks, 58/61 attacks caught) + rule-based signals + structural defences · ⏳ untrusted-recipient gate, end-to-end security suite |
 | Deliverables: video, diagram, tests + results, docs, failure analysis | ⏳ see [TODO.md](TODO.md) §9 |
+| Easy to run (one command) | ⏳ planned: the backend serves the built UI and `make app` starts everything ([TODO.md](TODO.md) §7) |
 
 ---
 
@@ -72,14 +73,14 @@ backend/
     approval.py    strict parsing, typed validation/canonicalisation, execution, CLI approval
     interface.py   EthInterface (web3.py): reads + unsigned EIP-1559 tx building (no signing)
     privacy.py     secret detection, placeholder Redactor, log redaction, safe_fetch
-    proposals.py   approval requests: single-use, expiring, action-hash-bound
+    proposals.py   approval requests (single-use, expiring, action-hash-bound) and clarification forms
     policy.py      wallet-signed policy (limits enforced at authorise; saved to ~/.efw/policy.json)
     audit.py       audit log (privacy page)
     db.py          local SQLite store (~/.efw/efw.db): sessions, proposals, clarifications, audit log
     llm.py         Ollama client (shared load options, warm-up)
     config.py      all settings, env-overridable
     sysprompts/main.txt   agent system prompt ({{FUNCTION_REGISTRY}} generated)
-  tests/           offline unit/integration tests (pytest), 80-case agent benchmark, LLM benchmark
+  tests/           offline unit/integration tests (pytest, 151), 80-case agent benchmark, LLM benchmark
   demo/            invoice pages for the malicious-content demo
   CHANGES.md       detailed change log · RUNNING.md  how to run & test
 frontend/          React + Vite UI (console, review & sign, permissions, privacy pages); src/api.js = API contract
@@ -96,7 +97,7 @@ Makefile           run targets (anvil/server/frontend) + agent test suite
 | P | Approval Layer, UI/UX |
 | S | LLM as Judge, Adversarial input and prompt-injection testing |
 | D | Open-Source LLM Integration, Agent and tool-calling implementation |
-| V | System Prompts | Transaction schemas, clarification and structured outputs |
+| V | System prompts, transaction schemas, clarification and structured outputs |
 | K | Signing & Ethereum Interface, Wallet integration and transaction execution |
 
 ## Dependencies to keep in mind
@@ -118,7 +119,7 @@ Makefile           run targets (anvil/server/frontend) + agent test suite
 | R | UI/UX design, frontend structure, user interaction flows | Basic frontend |
 | P | Approval Layer design, permission rules, approval/rejection mechanism | Initial Approval Layer |
 | S | LLM as a Judge, sanitisation, malicious input detection | Input Filtering Module |
-| D | AI moedl setup and integration, model inference and API interface | Working LLM interface |
+| D | AI model setup and integration, model inference and API interface | Working LLM interface |
 | V | System prompts, transaction JSON schema, clarification handling | Finalised prompts and output schema |
 | K | Wallet integration, Ethereum testnet setup, transaction construction and signing | Basic wallet integration |
 
@@ -134,6 +135,8 @@ Makefile           run targets (anvil/server/frontend) + agent test suite
 | K | Integrate wallet with Approval Layer, implement signing and transaction submission | End-to-end Ethereum execution |
 
 ### Phase 3 (Nov 26 - Dec 03)
+
+> Current day-by-day plan to the Dec 4 submission: [TODO.md → Schedule](TODO.md#schedule).
 
 | Member | Tasks | Expected Deliverable |
 |---|---|---|
@@ -151,8 +154,9 @@ Makefile           run targets (anvil/server/frontend) + agent test suite
 | Frontend | React + Vite + Tailwind |
 | Backend | Python 3.12 / FastAPI / uv |
 | Agent LLM | `gemma4:e4b` via Ollama (local, CPU by default) |
-| Judge LLM | `llama3.2` (3B) via Ollama (local, CPU by default) |
+| Judge LLM | `gemma4:e4b`, the same loaded model (chosen over `llama3.2` by measurement; `JUDGE_MODEL` to change) |
 | Blockchain | Anvil (local, chain id 31337, state persisted in `.anvil/`) |
+| Local storage | SQLite file `~/.efw/efw.db` (chats, proposals, audit log) + signed `~/.efw/policy.json` |
 | Wallet / signer | MetaMask (browser extension) — the only component that holds keys |
 | Blockchain interaction | web3.py (reads + unsigned tx building only) |
 
@@ -182,11 +186,10 @@ Measured on the dev laptop (i5-1240P, 14 GB RAM, CPU only, Ollama 0.40.16): judg
 
 ### 2. Local LLMs (Ollama)
 ```bash
-ollama pull gemma4:e4b     # agent (JSON planner)
-ollama pull llama3.2       # judge (injection filter)
+ollama pull gemma4:e4b     # agent AND judge (one model in RAM)
 ollama list
 ```
-Both run **CPU-only** by default (`LLM_NUM_GPU=0`; set `LLM_NUM_GPU=auto` to allow the GPU). The backend loads both models and caches their system prompts at startup, and keeps them loaded (`LLM_KEEP_ALIVE=-1`).
+It runs **CPU-only** by default (`LLM_NUM_GPU=0`; set `LLM_NUM_GPU=auto` to allow the GPU). The backend loads the model and caches both system prompts at startup, and keeps them loaded (`LLM_KEEP_ALIVE=-1`).
 
 ### 3. Local chain (Anvil)
 ```bash
@@ -221,18 +224,19 @@ The UI talks to the real backend by default. For the offline mock (no backend ne
 
 ### 8. Tests
 ```bash
-cd backend && uv run pytest -q          # offline suite (no Ollama / anvil needed)
+cd backend && uv run pytest -q          # 151 offline tests (no Ollama / anvil needed)
 make test-live                           # 80-case agent benchmark against the local model (see below)
 ```
 
 ---
 
 ## Known limitations (current)
-- Spending limits are stored and signature-protected but **not enforced** yet; grants are stubbed.
+- Ongoing permissions (grants) are a stub; "only address-book recipients" blocks every payment (no address book yet); "block unlimited approvals" does nothing (no token approvals exist).
 - Local data (`~/.efw/efw.db`, mode 0600) is **not encrypted at rest**: it holds your chats and the addresses you typed. Delete the file to wipe it, or run with `DATA_DB=` to keep nothing on disk. There is no per-chat delete yet.
 - A recipient taken from a web page only triggers a warning (no out-of-band check in the UI).
-- The judge (llama3.2) still misclassifies some legitimate requests (e.g. "send all my ETH to …"); model evaluation is in progress.
-- Conditional requests ("if my balance is above X, send Y") are not supported.
+- The judge missed 3/61 attacks on the held-out set (fake chat turns, system-style injection in content, an attack inside a condition); later layers (placeholders, validation, user approval) are the backstop.
+- Conditional or scheduled requests ("if my balance is above X, send Y") are not supported; the agent asks instead.
+- The API (`localhost:8000/api/...`, plus FastAPI's `/docs`) is reachable by any program on this machine. It can't sign, but it can read chats and the audit log. Host-header check and an optional local token are planned ([TODO.md](TODO.md) §7).
 - Fetching a linked web page reveals the user's IP to that site; a remote RPC provider would see queried addresses.
 
 ---
@@ -251,7 +255,7 @@ Run `make help` or `make` to display all available targets.
 |---|---|
 | `make test` | Fast dry-run verifying all 80 test plans against `approval.py`'s parser without requiring Ollama. |
 | `make test-mock` | Alias for `make test`. |
-| `make test-sample` | Run representative test cases through `backend/agent.py` against the active local model. |
+| `make test-sample` | Run the first 8 test cases against the local model (verbose). |
 | `make test-live` | Run the full 80-case benchmark suite against the local Ollama model (`gemma4:e4b`). |
 | `make test-limit LIMIT=5` | Run the first `LIMIT` test cases against the live model with verbose output. |
 
@@ -287,7 +291,7 @@ make test-category CATEGORY=estimates_and_chaining
 
 Benchmark an alternative or experimental system prompt against the test suite:
 ```bash
-make test-prompt PROMPT=backend/sysprompts/my_improved_prompt.txt
+make test-prompt PROMPT=backend/app/sysprompts/my_improved_prompt.txt
 ```
 
 ### Environment Helpers & Clean Up
