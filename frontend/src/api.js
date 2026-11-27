@@ -223,6 +223,9 @@ export function answerClarification(clarificationId, values) {
 //   "all_match": true,                 // backend compares the three columns
 //   "mismatches": [],                  // e.g. ["amount differs from what you authorised"]
 //   "require_typed_amount": true,      // policy: typed confirm above X ETH
+//   "require_recipient_check": false,  // true when the recipient came from a web page / file:
+//   "recipient_source": null,          //   the user must type the last 6 characters of to_address
+//                                      //   (source shown, e.g. "web:shop.test/inv")
 //   "tainted": false, "tainted_source": null,       // same as on the proposal
 //   "public":  ["addresses", "amount", "fee"],      // goes on-chain
 //   "private": ["memo", "contact name"],            // never leaves this machine
@@ -239,17 +242,20 @@ export function getReview(proposalId) {
 
 // ---------------------------------------------------------------------
 // POST /api/proposals/{id}/authorise
-// Request:  { "typed_amount": "0.05" }
+// Request:  { "typed_amount": "0.05", "recipient_suffix": "dc79c8" }
+//           recipient_suffix: last 6 characters of the recipient (any case); required only
+//           when review.require_recipient_check is true, otherwise "" or left out.
 // Response: { "tx": { ...same shape as "tx" above... } }
+// 403 "confirm the recipient first…" (missing) / "recipient check failed…" (wrong ending)
 //
 // BACKEND must check here (README step 8): action hash unchanged, not
 // expired, not used before, same account + chain, policy still OK,
 // typed amount matches. Then reserve the spend against the daily limit.
 // On failure return HTTP 400/403 — the error is shown to the user.
 // ---------------------------------------------------------------------
-export function authorise(proposalId, typedAmount) {
-  if (USE_MOCK) return mock.authorise(proposalId, typedAmount);
-  return request("POST", "/proposals/" + proposalId + "/authorise", { typed_amount: typedAmount });
+export function authorise(proposalId, typedAmount, recipientSuffix = "") {
+  if (USE_MOCK) return mock.authorise(proposalId, typedAmount, recipientSuffix);
+  return request("POST", "/proposals/" + proposalId + "/authorise", { typed_amount: typedAmount, recipient_suffix: recipientSuffix });
 }
 
 // ---------------------------------------------------------------------

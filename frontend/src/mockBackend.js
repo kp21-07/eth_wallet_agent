@@ -265,6 +265,9 @@ export function getReview(proposalId) {
     all_match: true,
     mismatches: [],
     require_typed_amount: true,
+    // Same rule as the backend: a recipient from untrusted content must be confirmed.
+    require_recipient_check: p.tainted,
+    recipient_source: p.tainted_source,
     tainted: p.tainted,
     tainted_source: p.tainted_source,
     public: ["addresses", "amount", "fee"],
@@ -282,7 +285,7 @@ export function getReview(proposalId) {
   });
 }
 
-export async function authorise(proposalId, typedAmount) {
+export async function authorise(proposalId, typedAmount, recipientSuffix = "") {
   const p = proposals[proposalId];
   const state = proposalState[proposalId] || "pending";
 
@@ -291,6 +294,12 @@ export async function authorise(proposalId, typedAmount) {
   if (state === "cancelled") throw new Error("this proposal was cancelled");
   if (state === "confirmed") throw new Error("this approval was already used");
   if (Number(typedAmount) !== Number(p.amount)) throw new Error("typed amount does not match");
+  if (p.tainted) {
+    const suffix = recipientSuffix.trim().toLowerCase();
+    if (!suffix) throw new Error("confirm the recipient first: type the last 6 characters of its address");
+    if (suffix !== p.to_address.slice(-6).toLowerCase())
+      throw new Error("recipient check failed — the address does not end with what you typed");
+  }
 
   proposalState[proposalId] = "authorised";
   const review = await getReview(proposalId);

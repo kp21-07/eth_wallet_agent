@@ -234,12 +234,9 @@ class UserMessageRequest(BaseModel):
     text: str
 
 
-class VerifyAddressRequest(BaseModel):
-    address: str
-
-
 class AuthoriseRequest(BaseModel):
     typed_amount: str
+    recipient_suffix: str = ""
 
 
 class PolicyRequest(BaseModel):
@@ -336,7 +333,7 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
         {"name": "safety check (judge) passed", "ok": True},
         {"name": "recipient is a valid address (checksum ok)", "ok": True},
         {"name": "recipient typed by you" if not from_external
-         else "recipient taken from untrusted content — double-check it (warning)", "ok": True},
+         else f"recipient from {source[len("external:"):]} — you'll confirm it before signing", "ok": True},
         {"name": f"chain matches node ({NETWORKS.get(tx['chainId'], tx['chainId'])})", "ok": chain_ok},
     ]
     # Limits as check rows, so a payment that will be refused shows on the card.
@@ -517,25 +514,6 @@ def cancel_proposal(pid: str):
     return {"ok": True}
 
 
-@app.post("/api/proposals/{pid}/verify-address")
-def verify_address(pid: str, payload: VerifyAddressRequest):
-    p = _get(pid)
-    if p.status != "pending":
-        raise HTTPException(409, f"proposal is {p.status}")
-    if payload.address.strip().lower() != p.tx["to"].lower():
-        audit_log.add("BLOCKED", pid, "verify-address: address did not match", "user")
-        raise HTTPException(400, "address does not match the one in this payment — do not pay")
-
-    p.warning = None
-    p.checks = [{"name": "recipient verified with you through another channel", "ok": True}
-                if c["name"].startswith("recipient came from") else c for c in p.checks]
-    p.message.update(warning=None, checks=p.checks)
-    store.save(p)
-    _save_session(p.session_id)
-    audit_log.add("VALIDATED", pid, "recipient verified by user", "user")
-    return {"proposal": p.message}
-
-
 @app.get("/api/proposals/{pid}/review")
 def review_proposal(pid: str):
     p = _get(pid)
@@ -572,6 +550,8 @@ def review_proposal(pid: str):
                       "to_address": tx["to"]},
         "all_match": not mismatches,
         "mismatches": mismatches,
+        "require_recipient_check": p.recipient_source.startswith("external:"),
+        "recipient_source": p.recipient_source.removeprefix("external:") or None,
         # only above the policy's typed_confirm_above_eth
         "require_typed_amount": policy.requires_typed_confirm(value),
         "tainted": p.tainted,
@@ -590,6 +570,18 @@ def authorise_proposal(pid: str, payload: AuthoriseRequest):
              "single-use", pid)
     value = int(p.tx["value"], 16)
     typed_text = payload.typed_amount.strip()
+
+    # <----- [ Untrusted recipient ] ----->
+    # A recipient taken from a web page or file must be confirmed by its last 6 characters.
+    if p.recipient_source.startswith("external:"):
+        suffix = payload.recipient_suffix.strip().lower()
+        if not suffix:
+            raise HTTPException(403, "confirm the recipient first: type the last 6 characters of its address")
+        if suffix != p.tx["to"][-6:].lower():
+            audit_log.add("BLOCKED", pid, "recipient check failed", "user")
+            raise HTTPException(403, "recipient check failed — the address does not end with what you typed")
+        audit_log.add("VALIDATED", pid, "recipient confirmed by user (last 6 characters)", "user")
+
     # Typed amount: required above typed_confirm_above_eth, and must match whenever given.
     if policy.requires_typed_confirm(value) or typed_text:
         try:

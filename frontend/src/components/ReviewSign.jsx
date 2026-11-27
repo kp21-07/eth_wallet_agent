@@ -17,6 +17,7 @@ import { CheckIcon, XIcon, AlertIcon, EnterIcon, LogoBar } from "./Icons.jsx";
 export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned }) {
   const [review, setReview] = useState(null);
   const [typed, setTyped] = useState("");
+  const [suffix, setSuffix] = useState(""); // last 6 characters of an untrusted recipient
   const [showRaw, setShowRaw] = useState(false);
   const [step, setStep] = useState("idle"); // "idle" | "checking" | "metamask"
   const [error, setError] = useState(null);
@@ -44,7 +45,13 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
   if (review && review.require_typed_amount) {
     amountOk = typed.trim() !== "" && Number(typed) === Number(review.will_sign.amount);
   }
-  const canSign = review && review.all_match && amountOk && !busy;
+  // A recipient taken from a web page / file must be confirmed: the user types the last
+  // 6 characters they got from the payee another way. (The backend checks again.)
+  let recipientOk = true;
+  if (review && review.require_recipient_check) {
+    recipientOk = suffix.trim().toLowerCase() === review.will_sign.to_address.slice(-6).toLowerCase();
+  }
+  const canSign = review && review.all_match && amountOk && recipientOk && !busy;
 
   async function sign() {
     if (!canSign) return;
@@ -53,7 +60,7 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
 
     try {
       setStep("checking");
-      const { tx } = await authorise(proposalId, typed.trim());
+      const { tx } = await authorise(proposalId, typed.trim(), suffix.trim());
 
       setStep("metamask");
       inMetaMask = true;
@@ -136,8 +143,11 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
                 <div className="flex items-start gap-2 border-b border-line px-5 py-3 text-amber">
                   <AlertIcon className="mt-0.5" />
                   <span>
-                    built from untrusted content ({review.tainted_source}). Check the address above is
-                    the one you expect.
+                    {review.require_recipient_check
+                      ? "This recipient came from " + review.recipient_source + ", not from you. Ask the payee " +
+                        "for their address another way (message, call) and type its last 6 characters below."
+                      : "Built from untrusted content (" + review.tainted_source + "). Check the address above " +
+                        "is the one you expect."}
                   </span>
                 </div>
               )}
@@ -182,6 +192,27 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
                 }}
                 className="flex flex-wrap items-center gap-3 px-5 py-4"
               >
+                {review.require_recipient_check && (
+                  <label className="flex w-64 items-center gap-3 rounded border border-amber px-3 py-2">
+                    <span className="text-xs leading-tight text-muted">
+                      last 6
+                      <br />
+                      of address
+                    </span>
+                    <input
+                      value={suffix}
+                      onChange={(event) => setSuffix(event.target.value)}
+                      placeholder="6 characters"
+                      maxLength={6}
+                      disabled={busy}
+                      autoFocus
+                      spellCheck={false}
+                      className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted/40"
+                    />
+                    {recipientOk && <CheckIcon className="text-green" />}
+                  </label>
+                )}
+
                 {review.require_typed_amount && (
                   <label className="flex w-64 items-center gap-3 rounded border border-line px-3 py-2">
                     <span className="text-xs leading-tight text-muted">
@@ -194,7 +225,7 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
                       onChange={(event) => setTyped(event.target.value)}
                       placeholder={review.will_sign.amount}
                       disabled={busy}
-                      autoFocus
+                      autoFocus={!review.require_recipient_check}
                       className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted/40"
                     />
                     {amountOk && <CheckIcon className="text-green" />}

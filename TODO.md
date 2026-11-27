@@ -60,7 +60,7 @@ Cut first if behind: delete chat, live progress, fetch/RPC proxies, shorter agen
 ## 5. Agent / pipeline — P0/P1
 - [x] Structured clarification: `"?"` for missing values, one form for the whole plan (every step shown, one block per step, known values editable), answered without another LLM call; invalid pre-filled values become empty fields with a note; only the newest form can be answered
 - [x] Conditional / scheduled requests: prompt rule says clarify, never build the transfer unconditionally
-- [ ] **P0 Untrusted-recipient gate**: a recipient taken from a web page only gets a warning today. Require typing the last 6 hex characters of the recipient in review & sign (reuse the unused `POST /verify-address`)
+- [x] **P0 Untrusted-recipient gate**: a recipient taken from a web page / file must be confirmed by typing its last 6 characters in review & sign; enforced at authorise (403 + audit); old `POST /verify-address` removed
 - [ ] **P0 Re-run the 80-case benchmark live through redaction** (`make test-live-redact`) and commit; `tests/benchmark_results.json` is from Nov 15
 - [ ] P0 Live check of conditional requests ("if my balance is above X, send Y") → must clarify
 - [ ] **P1 Explain mode** (PS: explaining vs preparing vs signing): read-only plain-words explanation of a proposal / transaction, no LLM needed

@@ -675,3 +675,16 @@ Live check (anvil + gemma4:e4b): proposal → authorise → restart → chat, st
 - A value the model pre-filled that is invalid (e.g. `vitalik.eth` as the recipient) becomes an empty field with a note. A fabricated raw address is still rejected outright.
 - **Only the newest form can be answered:** a new chat message closes older open forms (`expired`, 410 on answer); the UI greys them out as "closed — a newer message replaced this question".
 - Tests: 5 new in `test_clarification_fields.py` (151 passing). Live check with gemma4:e4b: "send 1 ETH and 2 ETH" → one form, two blocks, "I need 2 recipient addresses"; "send 0.5 ETH and estimate the gas for it" → two blocks, the second "Estimate gas (for step 1)".
+
+## Untrusted-recipient gate (2026-11-28)
+**Why:** a recipient taken from a web page or file (e.g. a tampered invoice) passed every check: it really was in the input (so not "fabricated"), it's a valid address, and the amount can be small. The card only showed a warning, which is easy to click past.
+
+**Now:** if the recipient came from external content, `POST /api/proposals/{id}/authorise` needs `recipient_suffix` = the last 6 characters of the recipient address (case and surrounding spaces ignored). The user is meant to get them from the payee another way.
+- Missing → 403 "confirm the recipient first…"; wrong → 403 "recipient check failed…" + `BLOCKED` audit entry; right → `VALIDATED` "recipient confirmed by user (last 6 characters)". The proposal stays `pending` after a refusal, so the user can retry.
+- Recipients the user typed are unaffected.
+- `GET /review` returns `require_recipient_check` and `recipient_source`. The card's check row reads "recipient from <source> — you'll confirm it before signing".
+- Removed `POST /api/proposals/{id}/verify-address` (unused by the UI, and it never updated the card).
+- Frontend: `ReviewSign.jsx` shows an amber "last 6 of address" field; **sign** stays disabled until it matches (the backend checks again). `api.js` `authorise(id, typedAmount, recipientSuffix)`; the mock backend applies the same rule.
+- Known trade-off: an *amount* taken from the page is not gated; the spending limits cover it.
+
+**Tests (158 passing):** the external-recipient test now confirms the recipient; new: missing → 403, wrong → 403 + audit, right in lower / upper case / with spaces → 200, user-typed recipient needs no check, `verify-address` is gone.

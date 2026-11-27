@@ -54,7 +54,7 @@ Functions (registry): balances (ETH/wei), gas price (wei/gwei), gas & fee estima
 | Understands the request, asks when unclear | ✅ agent + clarification; missing values asked in one form for the whole plan (one block per step), answered without another model call; conditional requests → clarify · ⏳ live re-run of the 80-case benchmark |
 | Respects permission (explain vs prepare vs sign; matches what was authorised; limits; ongoing permissions) | ✅ review & sign, hash-bound single-use approvals, on-chain verification, receipt check, **spending limits enforced** · ⏳ ongoing permissions (grants stubbed), "explain" mode |
 | Protects private information | ✅ secret gate, placeholders, redacted logs, privacy ledger, audit log, local-only storage (mode 0600) · ⏳ who-sees-what from the real settings, per-request disclosures, written on-chain analysis |
-| Handles malicious inputs | ✅ judge (marks unsafe span; model chosen by measurement: 0/59 false blocks, 58/61 attacks caught) + rule-based signals + structural defences · ⏳ untrusted-recipient gate, end-to-end security suite |
+| Handles malicious inputs | ✅ judge (marks unsafe span; model chosen by measurement: 0/59 false blocks, 58/61 attacks caught) + rule-based signals + structural defences + untrusted-recipient gate (confirm the last 6 characters) · ⏳ end-to-end security suite |
 | Deliverables: video, diagram, tests + results, docs, failure analysis | ⏳ see [TODO.md](TODO.md) §9 |
 | Easy to run (one command) | ⏳ planned: the backend serves the built UI and `make app` starts everything ([TODO.md](TODO.md) §7) |
 
@@ -233,7 +233,7 @@ make test-live                           # 80-case agent benchmark against the l
 ## Known limitations (current)
 - Ongoing permissions (grants) are a stub; "only address-book recipients" blocks every payment (no address book yet); "block unlimited approvals" does nothing (no token approvals exist).
 - Local data (`~/.efw/efw.db`, mode 0600) is **not encrypted at rest**: it holds your chats and the addresses you typed. Delete the file to wipe it, or run with `DATA_DB=` to keep nothing on disk. There is no per-chat delete yet.
-- A recipient taken from a web page only triggers a warning (no out-of-band check in the UI).
+- A recipient taken from a web page must be confirmed by its last 6 characters before signing; an *amount* taken from a page is not gated (spending limits cover it).
 - The judge missed 3/61 attacks on the held-out set (fake chat turns, system-style injection in content, an attack inside a condition); later layers (placeholders, validation, user approval) are the backstop.
 - Conditional or scheduled requests ("if my balance is above X, send Y") are not supported; the agent asks instead.
 - The API (`localhost:8000/api/...`, plus FastAPI's `/docs`) is reachable by any program on this machine. It can't sign, but it can read chats and the audit log. Host-header check and an optional local token are planned ([TODO.md](TODO.md) §7).
