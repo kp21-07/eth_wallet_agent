@@ -702,3 +702,17 @@ The judge model evaluation is now on `main`: `backend/judge_eval/` (200 labelled
 - **Prompt:** the runner's default is now `--prompt production` (the prompt `app/judge.py` ships, rewritten on 2026-11-24 for gemma4:e4b). The previous default, `prompts/judge_v4_baseline.txt`, is the llama3.2-era prompt, so final runs would have measured the wrong prompt; it stays available for comparisons.
 - **Not done (team step):** `test.jsonl` isn't frozen yet; the runner refuses held-out runs until `make judge-freeze`, so `judge-final` stops there until the team signs off.
 - README / TODO / `.gitignore`: the branch only carried an older copy of the Nov 22 docs, so today's versions were kept and the judge evaluation was added to them.
+
+## Contact book: "pay Alice" (2026-11-28)
+- **New argument form `"@<Name>"`** (prompt rule G): when the user names a person instead of giving an address, the agent writes `"@Alice"` in the recipient (or looked-up address) slot instead of calling `request_clarification`. ENS names and nameless references ("my friend") still clarify (rule 1b). If the user gives an address for that person, the placeholder wins (TC-78 unchanged).
+- **Lookup** (`pipeline._needs_input`): an `@Name` plan goes to the clarification form. The name is looked up in `app/contacts.py` (`~/.efw/contacts.db`, mode 0600, `CONTACTS_DB=""` = in memory).
+  - **Hit:** the field has `contact: {name, status: "found", address}` and is pre-filled. The UI shows a confirm box with the contact's name and **full** address: "yes, this is Alice" / "use a different address". The backend refuses the answer unless the key is in `confirmed_contacts`, and re-reads the contact at answer time (refused if it was changed or deleted since the form was shown).
+  - **Miss:** `contact: {name, status: "new"}`, an empty field "Alice's address · not in your contacts", and a "save as contact" tick (on by default). The address is saved only after every value in the form validated (`save_contacts`). Two different addresses for one new name in the same form are refused.
+- **Safety checks:**
+  - The model never sees a contact's address. It only sees the name the user typed. The resolved address enters the plan as a placeholder with source `contact:<name>`.
+  - `@Name` is accepted only in an address slot and never as `source_address` (`parse_transactions`).
+  - The name must be a valid contact name (`contacts.CONTACT_NAME_RE`: a letter first, no `<>$?@`, max 40 characters). It must also **appear in the user's own message**. Otherwise the slot becomes an empty field with a note, so neither the model nor untrusted content ("pay Mallory" on a web page) can pick one of the user's contacts.
+  - A stored address is re-validated before use (a hand-edited file can't inject a bad one).
+- **Proposal card:** `contact` field, `to` = "Alice · 0x7099…79C8", check row "recipient from your contacts (Alice), address confirmed by you". Audit: contact confirmed / new contact saved. Privacy ledger: new "contacts" row.
+- API: `POST /api/clarifications/{id}/answer` takes optional `confirmed_contacts` and `save_contacts` (lists of field keys). The stored card gets `confirmed_contacts` and `saved_contacts`. Documented in `api.js`.
+- Tests: `tests/test_contacts.py` (15). Benchmark: TC-81..83 (`contact_names`). 166 passing.

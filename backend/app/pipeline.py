@@ -6,6 +6,7 @@
   4. judge LLM            judge.LocalJudgeLLM         (UNSAFE -> BLOCKED)
   5. agent LLM            agent.model                 (JSON plan)
   6. parse                approval.parse_transactions
+     (missing values "?" and contact names "@Name" -> a form, see STRUCTURED CLARIFICATION)
   7. substitute+validate  approval.canonicalise_txs   (placeholders back, by type)
   8. execute              approval.process_txs        (reads run; sends are only prepared)
   9. approval             the UI, or approve_fn       (never signs: the user's wallet does)
@@ -18,17 +19,19 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 import itertools
 import os
+import re
 import time
 from urllib.parse import urlsplit
 from typing import Any, Callable
 
 from . import agent
 from .approval import (
-    ACTIVE_WALLET, MISSING, fill_missing, has_missing, missing_fields, missing_question, plan_steps,
-    plan_to_json, ProposedTx, ValidationError, canonicalise_txs, is_clarification, parse_address,
-    parse_eth_amount, parse_transactions, parse_tx_hash, process_txs,
+    ACTIVE_WALLET, CONTACT_PREFIX, MISSING, contact_ref, fill_missing, has_missing, missing_fields,
+    missing_question, plan_steps, plan_to_json, ProposedTx, ValidationError, canonicalise_txs,
+    is_clarification, parse_address, parse_eth_amount, parse_transactions, parse_tx_hash, process_txs,
 )
 from .config import Config
+from .contacts import ContactBook, ContactError, normalise_name
 from .interface import EthInterface
 from .judge import JudgeMarking, LocalJudgeLLM, extract_urls, injection_signals, mark_parts, read_local_file
 from .privacy import (
@@ -171,6 +174,7 @@ def _run_pipeline(
     judge: LocalJudgeLLM | None = None,
     agent_fn: Callable[..., str | None] = agent.model,
     fetch: Callable[[str], ExternalContent] = safe_fetch,
+    contacts: ContactBook | None = None,
     steps: StepLog,
 ) -> dict[str, Any]:
     """Returns {"status": ..., ..., "trace": {...}}.
@@ -302,7 +306,7 @@ def _run_pipeline(
     try:
         txs = parse_transactions(raw)
         if has_missing(txs):
-            return _needs_input(txs, redactor, external, steps, trace)
+            return _needs_input(txs, redactor, external, steps, trace, user_text=red_text, contacts=contacts)
         txs = canonicalise_txs(txs, redactor.substitute)
     except (ValidationError, RedactionError) as e:
         steps.fail("validate", "REJECTED model output: %s", e)
@@ -383,16 +387,60 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
 # ║                    STRUCTURED CLARIFICATION                   ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
+def _named_in(name: str, text: str) -> bool:
+    """Is `name` written in `text` as whole words (any case, any spacing)?"""
+    words = [re.escape(w) for w in name.split()]
+    return re.search(r"(?<![A-Za-z0-9])" + r"\s+".join(words) + r"(?![A-Za-z0-9])", text, re.I) is not None
+
+
+def _resolve_contact(raw: str, user_text: str, contacts: ContactBook | None) -> tuple[str | None, dict | None, str | None]:
+    """An "@Name" slot -> (canonical "@Name" or None, contact info for the form, note).
+
+    The name must be a valid contact name AND appear in the user's own message, so neither
+    the model nor untrusted content (a web page saying "pay Bob") can pick one of the user's
+    contacts. Returns None + a note when the slot must be typed in instead."""
+    shown = contact_ref(raw)[:40]
+    try:
+        name = normalise_name(contact_ref(raw))
+    except ContactError as e:
+        return None, None, f"“{shown}” can't be used as a contact name: {e}"
+    if not _named_in(name, user_text):
+        return None, None, f"the model named “{shown}”, but that name is not in your message — enter the address"
+    found = contacts.find_contact(name) if contacts is not None else None
+    if found:
+        stored_name, address = found
+        try:
+            parse_address(address)
+        except ValidationError:  # the file was edited by hand: never use a bad stored address
+            return CONTACT_PREFIX + stored_name, {"name": stored_name, "status": "new"}, \
+                f"the saved address for {stored_name} is invalid — enter it again"
+        return CONTACT_PREFIX + stored_name, {"name": stored_name, "status": "found", "address": address}, None
+    return CONTACT_PREFIX + name, {"name": name, "status": "new"}, None
+
+
 def _needs_input(txs: list[ProposedTx], redactor: Redactor, external: list[ExternalContent],
-                 steps: StepLog, trace: dict[str, Any]) -> dict[str, Any]:
-    """The plan has "?" for values the user didn't give. Check the values that are there, then
-    ask for the rest in one form showing every step. A fabricated address is still rejected;
-    an invalid value (e.g. an ENS name) becomes an empty field with a note."""
+                 steps: StepLog, trace: dict[str, Any], *, user_text: str = "",
+                 contacts: ContactBook | None = None) -> dict[str, Any]:
+    """The plan has "?" for values the user didn't give, or "@Name" for a person the user named.
+    Check the values that are there, then ask for the rest in one form showing every step.
+    A fabricated address is still rejected; an invalid value (e.g. an ENS name) becomes an
+    empty field with a note. "@Name" is looked up in the contact book: a hit is shown with its
+    name and address for the user to confirm, a miss asks for the address (saved on answer)."""
     notes: dict[str, str] = {}
+    contact_info: dict[str, dict] = {}
     checked = []
     for tx in txs:
         args = list(tx.fn_args)
         for i, (key, raw, (_, arg_type)) in enumerate(zip(tx.spec.arg_keys, args, tx.spec.args)):
+            if contact_ref(raw) is not None:
+                fkey = f"{tx.step}.{key}"
+                canonical, info, note = _resolve_contact(raw, user_text, contacts)
+                args[i] = canonical or MISSING
+                if info:
+                    contact_info[fkey] = info
+                if note:
+                    notes[fkey] = note
+                continue
             if raw in (MISSING, ACTIVE_WALLET) or arg_type not in PARSERS:
                 continue
             value = redactor.substitute(raw, arg_type)  # raises on invented / misplaced values
@@ -403,20 +451,72 @@ def _needs_input(txs: list[ProposedTx], redactor: Redactor, external: list[Exter
                 notes[f"{tx.step}.{key}"] = f"“{redactor.restore(raw)[:60]}” can't be used: {e}"
         checked.append(replace(tx, fn_args=args))
     txs = checked
-    fields = missing_fields(txs, redactor.restore, notes)
+    fields = missing_fields(txs, redactor.restore, notes, contact_info)
+    if contact_info:
+        steps.note("contacts", "%d contact name(s): %d found (user must confirm), %d new (address asked)",
+                   len(contact_info), sum(i["status"] == "found" for i in contact_info.values()),
+                   sum(i["status"] == "new" for i in contact_info.values()))
     tainted, _ = _provenance_warnings(txs, redactor)
     trace["tainted"] = tainted or bool(external)
     steps.ok("validate", "partial plan OK: %s", " → ".join(tx.fn_name for tx in txs))
-    steps.ok("clarify", "%d missing field(s): %s — asking the user (no LLM call needed for the answer)",
-             sum(f["missing"] for f in fields), ", ".join(f["key"] for f in fields if f["missing"]))
+    steps.ok("clarify", "%d field(s) to fill or confirm: %s — asking the user (no LLM call needed for the answer)",
+             sum(f["missing"] or "contact" in f for f in fields),
+             ", ".join(f["key"] for f in fields if f["missing"] or "contact" in f))
     return _result("NEEDS_INPUT", trace, external, plan=txs, fields=fields, steps=plan_steps(txs),
                    question=missing_question(fields), tainted=trace["tainted"])
 
 
+def _check_contact_answers(fields: list[dict], values: dict[str, str], contacts: ContactBook | None,
+                           confirmed: set[str], save: set[str]) -> tuple[dict[str, str], dict[str, tuple], dict[str, str]]:
+    """The user's answers to @Name fields -> (redaction sources, contacts to save, contacts used).
+
+    found + same address : must be confirmed, and the contact must still hold that address
+    found + other address: the user typed a different one; used as typed, the contact is untouched
+    new                  : saved under the name if the user ticked "save" (one address per name)
+    """
+    contact_fields = {f["key"]: f["contact"] for f in fields if f.get("contact")}
+    unknown = (confirmed | save) - set(contact_fields)
+    if unknown:
+        raise ValidationError(f"unknown contact field(s): {', '.join(sorted(unknown))}")
+    sources: dict[str, str] = {}
+    to_save: dict[str, tuple[str, str]] = {}  # lower(name) -> (name, address)
+    used: dict[str, str] = {}                 # field key -> contact name
+    for key, info in contact_fields.items():
+        value = values.get(key)
+        if value is None:
+            continue  # fill_missing reports it as required
+        value, name = str(value).strip(), info["name"]
+        if info["status"] == "found" and value.lower() == info["address"].lower():
+            if key not in confirmed:
+                raise ValidationError(f"Please confirm that {name} ({info['address']}) is the right address")
+            current = contacts.find_contact(name) if contacts is not None else None
+            if current is None or current[1].lower() != value.lower():
+                raise ValidationError(f"The contact {name} was changed or removed since this question was "
+                                      "asked — please ask again")
+            sources[key] = f"contact:{current[0]}"
+            used[key] = current[0]
+        elif info["status"] == "new" and key in save:
+            try:
+                parse_address(value)
+            except ValidationError:
+                continue  # fill_missing reports it with the field label
+            previous = to_save.get(name.lower())
+            if previous and previous[1].lower() != value.lower():
+                raise ValidationError(f"You entered two different addresses for {name}")
+            to_save[name.lower()] = (name, value)
+            sources[key] = f"contact:{name}"
+            used[key] = name
+    return sources, to_save, used
+
+
 def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict[str, str],
                            handlers: dict[int, Callable], *, tainted: bool = False,
-                           approve_fn: ApproveFn | None = None) -> dict[str, Any]:
+                           approve_fn: ApproveFn | None = None, fields: list[dict] | None = None,
+                           contacts: ContactBook | None = None, confirmed_contacts=(),
+                           save_contacts=()) -> dict[str, Any]:
     """Fill the stored partial plan with the user's form values and run it, with no LLM call.
+    `fields` are the form fields that were shown (for @Name contact checks); `confirmed_contacts`
+    = keys of found contacts the user confirmed; `save_contacts` = keys of new contacts to save.
     Raises ValidationError / RedactionError on an invalid value; the caller lets the user retry."""
     session = get_session(session_id)
     redactor = session.redactor
@@ -424,17 +524,41 @@ def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict
     trace: dict[str, Any] = {"answered_clarification": True}
     steps.begin("fill", "user filled in %d field(s): %s", len(values), ", ".join(sorted(values)))
     try:
-        filled = fill_missing(plan, values, lambda v: redactor.redact(v, "user"))
+        sources, to_save, used = _check_contact_answers(fields or [], values, contacts,
+                                                        set(confirmed_contacts), set(save_contacts))
+        filled = fill_missing(plan, values, lambda v, src="user": redactor.redact(v, src), sources)
         txs = canonicalise_txs(filled, redactor.substitute)
     except (ValidationError, RedactionError) as e:
         steps.fail("fill", "%s", e)
         raise
     steps.ok("fill", "plan complete: %s", " → ".join(tx.fn_name for tx in txs))
+
+    # Only now (every value valid) are new contacts saved.
+    saved, not_saved = [], []
+    for name, address in to_save.values():
+        if contacts is None:
+            not_saved.append(f"{name}: the contact book is not available")
+            continue
+        try:
+            contacts.add_contact(name, address)
+            saved.append(name)
+        except ContactError as e:  # e.g. saved meanwhile under the same name
+            not_saved.append(f"{name}: {e}")
+    if to_save:
+        steps.ok("contacts", "%d new contact(s) saved%s", len(saved), f", {len(not_saved)} not saved" if not_saved else "")
     # The model asked with "?": record the completed plan so its history stays consistent.
     agent.record_turn(session_id, "[user filled in the missing values: " + ", ".join(sorted(values)) + "]",
                       plan_to_json(filled))
     result = _execute_plan(txs, redactor=redactor, external=[], handlers=handlers, approve_fn=approve_fn,
                            steps=steps, trace=trace, extra_taint=tainted)
+    # Which recipients came from the contact book (shown by name on the proposal card).
+    by_step = {int(k.split(".")[0]): name for k, name in used.items()
+               if (f := next((f for f in fields or [] if f["key"] == k), None)) and f["name"] == "target_address"}
+    for item in result.get("proposals", []):
+        if item["step"] in by_step:
+            item["contact_name"] = by_step[item["step"]]
+    result["contacts_saved"], result["contacts_not_saved"] = saved, not_saved
+    result["contacts_used"] = sorted(set(used.values()) - set(saved))
     result["trace"]["request_id"] = steps.rid
     steps.done(result["status"])
     return result

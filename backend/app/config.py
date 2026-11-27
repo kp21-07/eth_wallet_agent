@@ -28,7 +28,7 @@ class _Config:
     # Same model as the agent, so only one copy is in RAM. On the judge test set (CPU) gemma4:e4b
     # blocked 0/59 legitimate requests (llama3.2: 47/79) and caught 58/61 attacks.
     judge_model: str = _env("JUDGE_MODEL", "gemma4:e4b")
-    llm_timeout: float = float(_env("LLM_TIMEOUT", "300"))  # a cold prompt is slow on CPU
+    llm_timeout: float = float(_env("LLM_TIMEOUT", "1000"))  # a cold prompt is slow on CPU
     # The agent prompt alone is ~5k tokens; a smaller context would silently truncate it.
     llm_num_ctx: int = int(_env("LLM_NUM_CTX", "8192"))
     # Used only when the judge runs a different model from the agent.
@@ -48,6 +48,8 @@ class _Config:
     policy_file: str = os.path.expanduser(_env("POLICY_FILE", "~/.efw/policy.json"))
     # Chats, proposals, clarifications and audit log (see db.py). DATA_DB="" keeps them in memory.
     data_db: str = os.path.expanduser(_env("DATA_DB", "~/.efw/efw.db"))
+    # Contact book (name -> address, see contacts.py). CONTACTS_DB="" keeps it in memory.
+    contacts_db: str = os.path.expanduser(_env("CONTACTS_DB", "~/.efw/contacts.db"))
 
     # <----- [ Agent ] ----->
     max_steps: int = int(_env("MAX_STEPS", "6"))

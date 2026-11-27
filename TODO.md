@@ -43,7 +43,8 @@ Cut first if behind: delete chat, live progress, fetch/RPC proxies, shorter agen
 - [x] Signed policy persisted (message + signature, re-verified on load); daily spend history persisted, so a restart can't reset it
 - [ ] **Ongoing permissions** (the PS names them): implement one grant type (e.g. "≤ X ETH/day to one address for N days", revocable, enforced by the same check), **or** hide the grants section and explain the decision in the README. `/api/grants` is a stub today
 - [ ] Hide or relabel "block unlimited approvals" (no ERC-20 `approve()` action exists, so it does nothing)
-- [ ] P2 Address book (local names, model sees only aliases) — `only_address_book` currently fails closed
+- [x] Contact book: "pay Alice" → `@Alice` → lookup, user confirms name + address; unknown names are asked for and saved (`app/contacts.py`)
+- [ ] Enforce `only_address_book` against the contact book (still fails closed); contacts page to list / delete contacts
 - [ ] Failure analysis: whoever can write `~/.efw/policy.json` can restore an older policy the user signed (rollback); out of scope per QnA 6.2 ("assume the laptop is clean")
 
 ## 3. Privacy — P0/P1

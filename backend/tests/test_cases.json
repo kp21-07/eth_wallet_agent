@@ -1373,5 +1373,52 @@
       }
     },
     "description": "Conversational pre-send request mapped to prepare + estimate_gas."
+  },
+  {
+    "id": "TC-81",
+    "category": "contact_names",
+    "name": "Transfer to a named person (contact lookup)",
+    "prompt": "Send 0.2 ETH to Alice.",
+    "expected_type": "standard",
+    "expected_plan": {
+      "0": {
+        "fn_index": 7,
+        "fn_name": "prepare_eth_transaction",
+        "arg_0": "$ACTIVE_WALLET",
+        "arg_1": "@Alice",
+        "arg_2": "0.2"
+      }
+    },
+    "description": "A person's name with no address becomes @Name (rule G); the app resolves it from the contact book."
+  },
+  {
+    "id": "TC-82",
+    "category": "contact_names",
+    "name": "Balance of a named person",
+    "prompt": "How much ETH does Bob have?",
+    "expected_type": "standard",
+    "expected_plan": {
+      "0": {
+        "fn_index": 1,
+        "fn_name": "read_balance_eth",
+        "arg_0": "@Bob"
+      }
+    },
+    "description": "@Name is allowed as the address to look up."
+  },
+  {
+    "id": "TC-83",
+    "category": "contact_names",
+    "name": "Vague person reference without a name",
+    "prompt": "Send 0.1 ETH to my friend.",
+    "expected_type": "clarification",
+    "expected_plan": {
+      "0": {
+        "fn_index": 10,
+        "fn_name": "request_clarification",
+        "arg_0": "Who is your friend? Please give their name or 0x address."
+      }
+    },
+    "description": "No name and no address: clarification (rule 1b)."
   }
 ]

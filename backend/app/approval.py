@@ -34,6 +34,23 @@ class ValidationError(ValueError):
 ACTIVE_WALLET = "$ACTIVE_WALLET"
 MISSING = "?"  # a value the user didn't give; the UI asks for it in a form field
 OUT_RE = re.compile(r"\$OUT_(0|[1-9][0-9]*)")
+# "@<Name>": the user named a person instead of giving an address. Resolved from the contact
+# book (or asked for) in the form, never by the model. Only allowed in a recipient /
+# looked-up address slot, never as the sender.
+CONTACT_PREFIX = "@"
+CONTACT_MAX_LEN = 60
+
+
+def contact_ref(value: Any) -> str | None:
+    """The name in an "@<Name>" argument (not yet validated, see contacts.normalise_name)."""
+    if isinstance(value, str) and value.startswith(CONTACT_PREFIX):
+        return value[len(CONTACT_PREFIX):].strip()
+    return None
+
+
+def needs_user_value(raw: str) -> bool:
+    """A slot the user has to fill or confirm in the form: "?" or an unresolved contact."""
+    return raw == MISSING or contact_ref(raw) is not None
 
 
 @dataclass
@@ -108,7 +125,7 @@ def parse_transactions(json_string: str, max_steps: int | None = None) -> list[P
             raise ValidationError(f"Invalid argument keys at step {step}")
 
         args = []
-        for key, (_, arg_type) in zip(spec.arg_keys, spec.args):
+        for key, (name, arg_type) in zip(spec.arg_keys, spec.args):
             value = tx[key]
             if not isinstance(value, str):
                 raise ValidationError(f"{key} at step {step} must be a string")
@@ -119,6 +136,15 @@ def parse_transactions(json_string: str, max_steps: int | None = None) -> list[P
                 if arg_type not in ARG_UI:
                     raise ValidationError(f"{key} at step {step}: '?' is only allowed for addresses, amounts "
                                           "and transaction hashes")
+                args.append(value)
+                continue
+
+            if arg_type is not ArgType.TEXT and contact_ref(value) is not None:
+                if arg_type is not ArgType.ADDRESS or name == "source_address":
+                    raise ValidationError(f"{key} at step {step}: a contact name (@Name) is only allowed as "
+                                          "the recipient or the address to look up")
+                if len(value) > CONTACT_MAX_LEN or not contact_ref(value):
+                    raise ValidationError(f"{key} at step {step}: invalid contact name")
                 args.append(value)
                 continue
 
@@ -162,14 +188,21 @@ def plan_to_json(txs: list[ProposedTx]) -> str:
 
 
 def has_missing(txs: list[ProposedTx]) -> bool:
-    return any(MISSING in tx.fn_args for tx in txs)
+    """Does the user still have to fill in ("?") or confirm (@Name) a value?"""
+    return any(needs_user_value(raw) for tx in txs
+               for raw, (_, arg_type) in zip(tx.fn_args, tx.spec.args) if arg_type is not ArgType.TEXT)
 
 
 def missing_fields(txs: list[ProposedTx], restore: Callable[[str], str],
-                   notes: dict[str, str] | None = None) -> list[dict]:
+                   notes: dict[str, str] | None = None,
+                   contacts: dict[str, dict] | None = None) -> list[dict]:
     """Form fields for every step of the plan: missing values empty, known ones pre-filled
     (real addresses via `restore`) so the user sees the whole plan. `key` = "<step>.<arg>".
-    `notes` (key -> text) explains a value that was replaced because it was invalid."""
+    `notes` (key -> text) explains a value that was replaced because it was invalid.
+    `contacts` (key -> {"name", "status": "found"|"new", "address"?}) describes an @Name slot:
+    "found" is pre-filled with the contact's address and must be confirmed by the user,
+    "new" is empty and the typed address can be saved under that name."""
+    contacts = contacts or {}
     fields = []
     for tx in txs:
         for key, raw, (name, arg_type) in zip(tx.spec.arg_keys, tx.fn_args, tx.spec.args):
@@ -182,6 +215,10 @@ def missing_fields(txs: list[ProposedTx], restore: Callable[[str], str],
                 "value": None if raw == MISSING else restore(raw),
                 "missing": raw == MISSING,
             }
+            if contact_ref(raw) is not None:
+                info = contacts.get(fkey) or {"name": contact_ref(raw), "status": "new"}
+                found = info["status"] == "found"
+                field.update(value=info["address"] if found else None, missing=not found, contact=dict(info))
             if notes and fkey in notes:
                 field["note"] = notes[fkey]
             fields.append(field)
@@ -215,23 +252,47 @@ def _counted(label: str, n: int) -> str:
     return name + (f" ({unit}" if unit else "")
 
 
+def _join(parts: list[str]) -> str:
+    return " and ".join(parts) if len(parts) <= 2 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
 def missing_question(fields: list[dict]) -> str:
     counts: dict[str, int] = {}
+    new_contacts, found_contacts = [], []
     for f in fields:
-        if f["missing"]:
+        contact = f.get("contact")
+        if contact and contact["status"] == "found":
+            found_contacts.append(contact["name"])
+        elif contact:
+            new_contacts.append(contact["name"])
+        elif f["missing"]:
             counts[f["label"]] = counts.get(f["label"], 0) + 1
     parts = [_counted(label, n) for label, n in counts.items()]
-    actions = sorted({action_label(f["action"]) for f in fields if f["missing"]})
-    what = " and ".join(parts) if len(parts) <= 2 else ", ".join(parts[:-1]) + " and " + parts[-1]
-    return f"To {' and '.join(actions)}, I need {what}."
+    parts += [f"{name}'s address" for name in dict.fromkeys(new_contacts)]
+    asking = [f for f in fields if f["missing"] or f.get("contact")]
+    actions = sorted({action_label(f["action"]) for f in asking})
+    sentences = []
+    if parts:
+        sentences.append(f"To {' and '.join(actions)}, I need {_join(parts)}.")
+    if new_contacts:
+        sentences.append(f"{_join(list(dict.fromkeys(new_contacts)))} "
+                         f"{'is' if len(set(new_contacts)) == 1 else 'are'} not in your contacts yet.")
+    if found_contacts:
+        names = _join(list(dict.fromkeys(found_contacts)))
+        sentences.append(f"Please confirm the saved address for {names}." if parts
+                         else f"To {' and '.join(actions)}, please confirm the saved address for {names}.")
+    return " ".join(sentences)
 
 
-def fill_missing(txs: list[ProposedTx], values: dict[str, str], redact: Callable[[str], str]) -> list[ProposedTx]:
+def fill_missing(txs: list[ProposedTx], values: dict[str, str], redact: Callable[..., str],
+                 sources: dict[str, str] | None = None) -> list[ProposedTx]:
     """Put the user's form values into the stored plan.
 
     Each value is checked by type here (clear per-field errors) and again by canonicalise_txs.
-    Addresses / hashes are redacted so the plan keeps its placeholder form.
+    Addresses / hashes are redacted so the plan keeps its placeholder form. `sources`
+    (key -> provenance, e.g. "contact:Alice") is passed to `redact(value, source)` for those keys.
     """
+    sources = sources or {}
     fields = {f["key"]: f for f in missing_fields(txs, restore=lambda r: r)}
     unknown = set(values) - set(fields)
     if unknown:
@@ -246,7 +307,7 @@ def fill_missing(txs: list[ProposedTx], values: dict[str, str], redact: Callable
             label = fields[fkey]["label"]
             value = values.get(fkey)
             if value is None:
-                if args[i] == MISSING:
+                if needs_user_value(args[i]):
                     raise ValidationError(f"{label} is required")
                 continue  # pre-filled value kept as the model wrote it
             value = str(value).strip()
@@ -256,7 +317,7 @@ def fill_missing(txs: list[ProposedTx], values: dict[str, str], redact: Callable
                 match arg_type:
                     case ArgType.ADDRESS:
                         parse_address(value)
-                        args[i] = redact(value)
+                        args[i] = redact(value, sources[fkey]) if fkey in sources else redact(value)
                     case ArgType.TX_HASH:
                         parse_tx_hash(value)
                         args[i] = redact(value)
@@ -322,7 +383,7 @@ def canonicalise_txs(txs: list[ProposedTx], substitute: Substitute | None = None
     for tx in txs:
         canonical = []
         for raw, (name, arg_type) in zip(tx.fn_args, tx.spec.args):
-            if raw == MISSING:
+            if arg_type is not ArgType.TEXT and needs_user_value(raw):
                 raise ValidationError(f"{ARG_LABELS.get(name, name)} is still missing")
             match arg_type:
                 case ArgType.TX_REF:

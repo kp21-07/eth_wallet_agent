@@ -184,10 +184,23 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   // The user filled in the missing values. The backend completes its stored plan
   // (no model call) and replies like POST /messages, usually with a proposal.
   // If the backend rejects a value, the error is thrown back to the form to show.
-  async function handleFill(message, values) {
-    const result = await answerClarification(message.id, values);
+  // `contacts` = { confirmed_contacts: [keys], save_contacts: [keys] } (see api.js).
+  async function handleFill(message, values, contacts = {}) {
+    const result = await answerClarification(message.id, values, contacts);
+    const saved = result.replies.find((r) => r.type === "info" && r.text.startsWith("saved to your contacts"));
     setMessages((old) => [
-      ...old.map((m) => (m === message ? { ...m, status: "answered", values: values } : m)),
+      ...old.map((m) =>
+        m === message
+          ? {
+              ...m,
+              status: "answered",
+              values: values,
+              confirmed_contacts: contacts.confirmed_contacts || [],
+              // names the backend saved (it says so in an info reply)
+              saved_contacts: saved ? saved.text.replace("saved to your contacts: ", "").split(", ") : [],
+            }
+          : m,
+      ),
       ...result.replies,
     ]);
   }
