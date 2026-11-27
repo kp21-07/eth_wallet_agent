@@ -16,6 +16,7 @@ from app import agent
 from app.approval import ValidationError, parse_transactions
 from app.config import Config
 from app.privacy import Redactor
+from tests.console import Table, banner, kv, paint, score, status
 
 A1 = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
 A2 = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
@@ -61,12 +62,18 @@ def normalize(obj: dict) -> dict:
     return out
 
 
+ROWS = Table(("RESULT", 9), ("CASE", 34), ("TIME", 8, ">"))
+
+
 def main():
-    print(f"warming up {Config.agent_model} ...")
+    print(banner(f"AGENT SANITY CHECK · {len(TEST_CASES)} exact-match cases · {Config.agent_model}"))
+    print(paint(f"warming up {Config.agent_model} …", "dim"), flush=True)
     start = time.time()
     agent.warm_up()
-    print(f"warm-up took {time.time() - start:.1f}s (model load + system prompt)\n")
-    results, score = [], 0
+    print(kv("warm-up", f"{time.time() - start:.1f}s (model load + system prompt)") + "\n")
+    print(ROWS.header())
+    print(ROWS.rule())
+    results, passed = [], 0
     for i, test in enumerate(TEST_CASES):
         session = f"bench_{i}"
         agent.reset_session(session)
@@ -75,30 +82,34 @@ def main():
         raw = agent.model(query, session)
         elapsed = time.time() - start
 
-        status, actual = "FAIL", None
+        result, actual = "FAIL", None
         if raw is None:
-            status = "LLM_ERROR"
+            result = "LLM_ERROR"
         else:
             try:
                 parse_transactions(raw)  # must also pass structural validation
                 actual = json.loads(raw)
                 if normalize(actual) == normalize(test["expected"]):
-                    status, score = "PASS", score + 1
+                    result, passed = "PASS", passed + 1
             except (ValidationError, json.JSONDecodeError) as e:
-                status, actual = f"INVALID: {e}", raw
+                result, actual = f"INVALID: {e}", raw
 
-        print(f"[{status}] {test['name']} ({elapsed:.2f}s)")
-        if status != "PASS":
-            print(f"   expected: {json.dumps(test['expected'])}\n   actual:   {json.dumps(actual)}")
-        results.append({"name": test["name"], "prompt_redacted": query, "status": status,
+        print(ROWS.row(status(result.split(":")[0], 9), test["name"], f"{elapsed:.2f}s"), flush=True)
+        if result != "PASS":
+            if result.startswith("INVALID"):
+                print(paint(f"           ↳ {result}", "red"))
+            print(paint(f"           expected: {json.dumps(test['expected'])}", "dim"))
+            print(paint(f"           actual:   {json.dumps(actual)}", "red"))
+        results.append({"name": test["name"], "prompt_redacted": query, "status": result,
                         "seconds": round(elapsed, 2), "expected": test["expected"], "actual": actual})
 
-    print(f"\nSCORE: {score}/{len(TEST_CASES)}  (model: {Config.agent_model})")
+    print(ROWS.rule())
+    print(kv("score", score(passed, len(TEST_CASES)) + f"  (model: {Config.agent_model})"))
     out = Path(__file__).parent / "results" / "llm_benchmark.json"
     out.parent.mkdir(exist_ok=True)
-    out.write_text(json.dumps({"model": Config.agent_model, "score": score,
+    out.write_text(json.dumps({"model": Config.agent_model, "score": passed,
                                "total": len(TEST_CASES), "cases": results}, indent=2))
-    print(f"wrote {out}")
+    print(kv("results", out.relative_to(Path.cwd()) if out.is_relative_to(Path.cwd()) else out))
 
 
 if __name__ == "__main__":

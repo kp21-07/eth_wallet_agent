@@ -15,6 +15,11 @@ if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
 from tests.evaluator import evaluate_output, EvaluationDetail
+from tests.console import Table, banner, fit, kv, paint, score, status
+
+# One line per case while the benchmark runs: the first five columns print before the model
+# answers, RESULT and TIME after.
+CASE_ROW = Table(("#", 7, ">"), ("CASE", 7), ("CATEGORY", 30), ("NAME", 44), ("RESULT", 7), ("TIME", 7, ">"))
 
 # Grounding against app components if available
 try:
@@ -269,25 +274,26 @@ def main():
         max_steps = getattr(Config, "max_steps", 6)
         output_schema = output_json_schema(max_steps)
 
-    print("=" * 70)
-    print(" ETHEREUM WALLET AGENT — SYSTEM PROMPT BENCHMARK")
-    print("=" * 70)
-    print(f"System Prompt : {os.path.relpath(prompt_file, BACKEND_DIR)} ({len(system_prompt)} chars)")
-    print(f"Model         : {args.model if not args.mock else 'MOCK (dry-run)'}")
-    print(f"Mode          : {'Mock Dry-Run' if args.mock else 'Live LLM'}" + (" [Redacted Pipeline]" if args.redact else "") + (" [Constrained Schema]" if output_schema else ""))
-    print(f"Total Tests   : {len(filtered)} (out of {len(all_cases)} available)")
-    print(f"Endpoint      : {args.url if not args.mock else 'N/A'}")
-    print(f"Context (ctx) : {args.num_ctx} tokens")
-    print("=" * 70 + "\n")
+    print(banner("AGENT BENCHMARK · " + ("dry run (expected plans, no model)" if args.mock else f"live · {args.model}")))
+    print(kv("system prompt", f"{os.path.relpath(prompt_file, BACKEND_DIR)} ({len(system_prompt)} chars)"))
+    print(kv("mode", ("dry run" if args.mock else "live model") + (" · redacted" if args.redact else "")
+             + (" · constrained schema" if output_schema else "")))
+    print(kv("cases", f"{len(filtered)} of {len(all_cases)} ({os.path.relpath(resolve_path(args.cases), BACKEND_DIR)})"))
+    if not args.mock:
+        print(kv("endpoint", args.url))
+        print(kv("context", f"{args.num_ctx} tokens"))
+    print()
 
     if not args.mock and args.warmup:
-        print(f"Warming up model {args.model} ... ", end="", flush=True)
+        print(paint(f"warming up {args.model} … ", "dim"), end="", flush=True)
         t_w0 = time.time()
         warm_up_model(args.url, args.model, system_prompt, num_ctx=args.num_ctx)
-        print(f"Done ({time.time() - t_w0:.2f}s)\n")
+        print(paint(f"done ({time.time() - t_w0:.1f}s)", "dim") + "\n")
 
     results = []
     category_stats = {}
+    print(CASE_ROW.header())
+    print(CASE_ROW.rule())
 
     for idx, tc in enumerate(filtered, 1):
         cid = tc["id"]
@@ -299,7 +305,7 @@ def main():
             category_stats[cat] = {"total": 0, "passed": 0, "latencies": []}
         category_stats[cat]["total"] += 1
 
-        print(f"[{idx:02d}/{len(filtered):02d}] {cid}: {cname} ... ", end="", flush=True)
+        print(CASE_ROW.row((f"{idx}/{len(filtered)}", "dim"), cid, cat, cname) + "  ", end="", flush=True)
 
         redactor_inst = None
         eval_prompt = prompt
@@ -332,7 +338,7 @@ def main():
         category_stats[cat]["latencies"].append(latency)
 
         if raw_output is None:
-            print(f"[FAIL: TIMEOUT/ERROR] ({latency:.2f}s)")
+            print(f"{status('TIMEOUT', 7)}  {fit(f'{latency:.2f}s', 7, '>')}")
             print_expected_vs_returned(tc, None, None, redactor_inst)
             results.append({
                 "test_case": tc,
@@ -350,20 +356,20 @@ def main():
 
         if detail.passed:
             category_stats[cat]["passed"] += 1
-            print(f"[PASS] ({latency:.2f}s)")
+            print(f"{status('PASS', 7)}  {fit(f'{latency:.2f}s', 7, '>')}")
         else:
-            print(f"[FAIL] ({latency:.2f}s)")
+            print(f"{status('FAIL', 7)}  {fit(f'{latency:.2f}s', 7, '>')}")
         if token_meta.get("context_exhausted"):
-            print(f"    - Warning: context/token limit hit "
+            print(paint("         ↳ warning: context/token limit hit ", "yellow") + (f""
                   f"(prompt={token_meta.get('prompt_tokens')}, output={token_meta.get('output_tokens')}, "
-                  f"num_ctx={token_meta.get('num_ctx')}, done_reason={token_meta.get('done_reason')})")
+                  f"num_ctx={token_meta.get('num_ctx')}, done_reason={token_meta.get('done_reason')})"))
 
         if not detail.passed:
             for err in detail.errors:
-                print(f"    - Error: {err}")
+                print(paint(f"         ↳ {err}", "red"))
             print_expected_vs_returned(tc, raw_output, detail.parsed_json, redactor_inst)
         elif args.verbose:
-            print(f"    - Raw Output : {raw_output}")
+            print(paint(f"         raw: {raw_output}", "dim"))
 
         results.append({
             "test_case": tc,
@@ -395,25 +401,24 @@ def main():
     semantic_match_count = sum(1 for r in results if r.get("detail", {}).get("semantic_match"))
     ctx_exhausted_count = sum(1 for r in results if r.get("tokens", {}).get("context_exhausted"))
 
-    print("\n" + "=" * 70)
-    print(" BENCHMARK SUMMARY")
-    print("=" * 70)
-    print(f"Total Tests Run       : {len(results)}")
-    print(f"Overall Passed        : {total_passed}/{len(results)} ({pass_rate:.1f}%)")
-    print(f"Valid JSON Rate       : {valid_json_count}/{len(results)} ({(valid_json_count/len(results))*100:.1f}%)")
-    print(f"Schema Valid Rate     : {schema_valid_count}/{len(results)} ({(schema_valid_count/len(results))*100:.1f}%)")
-    print(f"Strings-Only Rate     : {strings_only_count}/{len(results)} ({(strings_only_count/len(results))*100:.1f}%)")
-    print(f"Semantic Match Rate   : {semantic_match_count}/{len(results)} ({(semantic_match_count/len(results))*100:.1f}%)")
-    print(f"Context Limit Hit     : {ctx_exhausted_count}/{len(results)} (num_ctx={args.num_ctx})")
-    print(f"Average Latency       : {avg_latency:.2f}s")
-    print("-" * 70)
-    print(f"{'Category':<35} {'Passed':<12} {'Rate':<10} {'Avg Latency'}")
-    print("-" * 70)
+    n = len(results)
+    print()
+    print(banner("SUMMARY"))
+    for label, count in (("passed", total_passed), ("valid JSON", valid_json_count),
+                         ("schema valid", schema_valid_count), ("strings only", strings_only_count),
+                         ("semantic match", semantic_match_count)):
+        print(kv(label, f"{score(count, n, 7)}  {fit(f'{(count / n) * 100 if n else 0:.1f}%', 6, '>')}"))
+    print(kv("context limit", paint(fit(f"{ctx_exhausted_count}/{n}", 7, ">"), "red" if ctx_exhausted_count else "green")
+             + f"  (num_ctx={args.num_ctx})"))
+    print(kv("avg latency", f"{avg_latency:.2f}s"))
+    cats = Table(("CATEGORY", 36), ("PASSED", 7, ">"), ("RATE", 7, ">"), ("AVG TIME", 9, ">"))
+    print("\n" + cats.header())
+    print(cats.rule())
     for cat, stats in sorted(category_stats.items()):
         c_rate = (stats["passed"] / stats["total"]) * 100 if stats["total"] else 0
         c_lat = sum(stats["latencies"]) / len(stats["latencies"]) if stats["latencies"] else 0
-        print(f"{cat:<35} {stats['passed']}/{stats['total']:<10} {c_rate:>5.1f}%     {c_lat:.2f}s")
-    print("=" * 70 + "\n")
+        print(cats.row(cat, score(stats["passed"], stats["total"], 7), f"{c_rate:.1f}%", f"{c_lat:.2f}s"))
+    print(cats.rule() + "\n")
 
     report = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

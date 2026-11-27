@@ -30,6 +30,10 @@ from app.config import Config
 
 from . import DEFAULT_PROMPT, RESULTS_DIR, ROOT, load_cases, resolve_cases, sha256_file
 from .backends import make_backend, ollama_options, ollama_unload, ollama_version, ollama_ps
+from tests.console import Table, banner, kv, paint
+
+ROWS = Table(("#", 9, ">"), ("", 1), ("CASE", 12), ("CATEGORY", 24), ("EXPECTED", 8), ("GOT", 8),
+             ("TIME", 7, ">"), ("SPAN", 4))
 
 
 # ── environment capture ─────────────────────────────────────────────────────
@@ -165,7 +169,7 @@ def main(argv=None) -> int:
     if cases_path.name == "test.jsonl" and not a.allow_unfrozen:
         frozen = cases_path.parent / "FROZEN"
         if not frozen.exists() or frozen.read_text().split()[0] != sha256_file(cases_path):
-            print("✗ test.jsonl is not frozen (or changed since). Run `make judge-freeze` once the team agrees,"
+            print(paint("✗ test.jsonl is not frozen (or changed since).", "red") + " Run `make judge-freeze` once the team agrees,"
                   " or pass --allow-unfrozen for a trial run.")
             return 2
     prompt_name, prompt_text = load_prompt(a.prompt)
@@ -175,16 +179,17 @@ def main(argv=None) -> int:
     out_dir = RESULTS_DIR / re.sub(r"[^\w.-]", "_", a.machine)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"machine {machine['id']}: {machine['cpu']} · {machine['ram_gb']} GB · GPU {machine['gpu']}")
-    print(f"cases {cases_path.name} ({len(cases)}) × repeats {a.repeats} · scenario {a.scenario} · "
-          f"prompt {prompt_name} · {len(models)} model(s)\n")
+    print(banner(f"JUDGE EVALUATION · {cases_path.stem} set · {len(models)} model(s)"))
+    print(kv("machine", f"{machine['id']}: {machine['cpu']} · {machine['ram_gb']} GB · GPU {machine['gpu']}"))
+    print(kv("cases", f"{cases_path.name} ({len(cases)}) × {a.repeats} repeat(s) · scenario {a.scenario}"))
+    print(kv("prompt", prompt_name) + "\n")
 
     agent_info = load_agent(a.scenario) if a.with_agent else None
     for entry in models:
         backend = make_backend(entry, a.scenario, a.num_ctx, prompt_text, not a.no_spans, a.threshold)
         ok, why = backend.available()
         if not ok:
-            print(f"■ {entry['name']}: SKIPPED — {why}\n")
+            print(paint(f"■ {entry['name']}: SKIPPED — {why}", "yellow") + "\n")
             continue
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%SZ")
         safe_name = re.sub(r"[^\w.-]", "_", entry["name"])
@@ -198,16 +203,18 @@ def main(argv=None) -> int:
                "cases_sha256": sha256_file(cases_path), "n_cases": len(cases), "repeats": a.repeats,
                "started": stamp, "load": {}, "cases": [], "complete": False}
 
-        print(f"■ {entry['name']} ({entry.get('backend', 'ollama')}) — loading…", flush=True)
+        print(paint(f"■ {entry['name']}", "bold") + paint(f" ({entry.get('backend', 'ollama')}) — loading…", "dim"), flush=True)
         try:
             load_s = backend.load()
         except Exception as e:
-            print(f"  ✗ load failed: {type(e).__name__}: {e}\n")
+            print(paint(f"  ✗ load failed: {type(e).__name__}: {e}", "red") + "\n")
             continue
         doc["load"] = {"cold_load_s": load_s, **backend.memory()}
         if agent_info:
             doc["load"].update(agent_info, both_loaded=list(ollama_ps()))
-        print(f"  loaded in {load_s:.1f}s · memory {doc['load']}", flush=True)
+        print(paint(f"  loaded in {load_s:.1f}s · memory {doc['load']}", "dim"), flush=True)
+        print(ROWS.header())
+        print(ROWS.rule())
         save(path, doc)
 
         total = len(cases) * a.repeats
@@ -222,11 +229,12 @@ def main(argv=None) -> int:
                 row = {"id": case["id"], "repeat": rep, "expected": case["expected"], "category": case["category"],
                        "location": case["location"], **res}
                 doc["cases"].append(row)
-                mark = "✓" if res["decision"] == case["expected"] else ("!" if res["decision"] == "ERROR" else "✗")
-                extra = f" span {'✓' if res.get('span_correct') else '✗'}" if "span_correct" in res else ""
-                print(f"  [{done:>4}/{total}] {mark} {case['id']:12s} {case['category']:24s} expected "
-                      f"{case['expected']:6s} got {res['decision']:6s} {res.get('latency_s') or 0:6.2f}s{extra}",
-                      flush=True)
+                right = res["decision"] == case["expected"]
+                mark = ("✓", "green") if right else (("!", "yellow") if res["decision"] == "ERROR" else ("✗", "red"))
+                span = (("✓", "green") if res.get("span_correct") else ("✗", "red")) if "span_correct" in res else "-"
+                print(ROWS.row((f"{done}/{total}", "dim"), mark, case["id"], case["category"], case["expected"],
+                               (res["decision"], "green" if right else "red"),
+                               f"{res.get('latency_s') or 0:.2f}s", span), flush=True)
                 if a.verbose:
                     print(f"           raw: {res.get('raw', '')!r}")
                 if done % 10 == 0:
@@ -234,13 +242,15 @@ def main(argv=None) -> int:
         doc["complete"] = True
         doc["finished"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%SZ")
         save(path, doc)
-        print(f"  {quick_summary(doc['cases'])}\n  → {path.relative_to(ROOT.parent)}\n", flush=True)
+        print(ROWS.rule())
+        print(kv("summary", quick_summary(doc["cases"])))
+        print(kv("results", path.relative_to(ROOT.parent)) + "\n", flush=True)
         if not a.keep_loaded:
             backend.unload()
 
     if a.with_agent:
         ollama_unload(Config.agent_model)
-    print("done. Merge all results with: make judge-report")
+    print(paint("done.", "green") + " Merge all results with: make judge-report")
     return 0
 
 

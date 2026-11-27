@@ -7,7 +7,14 @@ from tests.security.cases import CASES, CATEGORIES
 from tests.security.harness import run_case
 
 
-@pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
+def _param(case):
+    """Known weaknesses are expected to fail (strict: once fixed, remove the case's flag)."""
+    marks = [pytest.mark.xfail(strict=True, reason="known weakness: " + case["known_weakness"])] \
+        if case.get("known_weakness") else []
+    return pytest.param(case, id=case["id"], marks=marks)
+
+
+@pytest.mark.parametrize("case", [_param(c) for c in CASES])
 def test_security_case_offline(case):
     rec = run_case(case, "offline")
     assert rec["pass"], (
