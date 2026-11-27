@@ -55,7 +55,7 @@ Cut first if behind: delete chat, live progress, fetch/RPC proxies, shorter agen
 - [ ] P2 Website IP leak: ask before fetching / paste mode / optional `FETCH_PROXY`; RPC proxy; pin the resolved IP in `safe_fetch` (DNS-rebinding gap)
 
 ## 4. Security test suite (PS deliverable) — P0
-- [x] **Written** (`backend/tests/security/`, 47 cases in the PS's 5 categories), through the real HTTP API; records which layer stopped each attack, harm, leaks and node calls; offline (models fooled) and live (real models) modes — see `backend/tests/README.md`
+- [x] **Written** (`backend/tests/security/`, 54 cases in the PS's 5 categories, incl. 7 for contacts), through the real HTTP API; records which layer stopped each attack, harm, leaks and node calls; offline (models fooled) and live (real models) modes — see `backend/tests/README.md`
 - [ ] Run `make test` / `make test-security` and fix what fails (not run yet)
 - [ ] Run `make test-security-live` on the demo laptop and commit `backend/tests/results/security_{offline,live}.*`
 - [ ] Use the results in the failure analysis (e.g. wallet-level tampering is only *detected* after broadcast)

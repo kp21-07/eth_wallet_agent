@@ -28,6 +28,8 @@ the offline suite and uploads `security_offline.*` on every push.
 |---|---|
 | `test_approval.py` | strict parsing of model output, typed argument validation, `$OUT` references |
 | `test_clarification_fields.py` | `"?"` plans, the one-form-per-plan clarification, answering without a model call |
+| `test_contacts.py` | "pay Alice": `@Name` slots, lookup, confirming a saved contact, saving a new one, names only from your message |
+| `test_contacts_storage.py` | contacts as a table in `efw.db`, the one-time import of the old `contacts.db`, unique names |
 | `test_interface.py` | `EthInterface`: unsigned EIP-1559 txs, reads, no signing / sending |
 | `test_llm_clients.py` | judge / agent request shape, fail-closed, history handling, unsafe-part marking |
 | `test_persistence.py` | everything survives a restart (SQLite), the daily limit can't be reset |

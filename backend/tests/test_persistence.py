@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from app import agent, pipeline, server
 from app.audit import AuditLog
+from app.contacts import ContactBook
 from app.db import Database
 from app.policy import PolicyStore
 from app.privacy import Redactor
@@ -31,6 +32,7 @@ def boot(monkeypatch, path, pipeline_fn=None):
     monkeypatch.setattr(server, "store", ProposalStore(db, on_change=server._save_session))
     monkeypatch.setattr(server, "clarifications", ClarificationStore(db, on_change=server._save_session))
     monkeypatch.setattr(server, "audit_log", AuditLog(db))
+    monkeypatch.setattr(server, "contacts", ContactBook(str(path)))  # same file, as in server.py
     monkeypatch.setattr(server, "policy", PolicyStore(owner=FROM))   # default limits: 0.10 per tx, 0.25 per day
     monkeypatch.setattr(server, "_chain_id", lambda: 31337)
     monkeypatch.setattr(server, "handlers", HANDLERS)
@@ -268,3 +270,22 @@ def test_clarification_interrupted_mid_answer_reopens(monkeypatch, dbfile):
     assert c.get("/api/sessions/s1/messages").json()[1]["status"] == "open"
     ok = c.post(f"/api/clarifications/{msg['id']}/answer", json={"values": {"0.arg_1": TO, "0.arg_2": "1"}})
     assert ok.status_code == 200
+
+
+# ── contacts ────────────────────────────────────────────────────────────────
+
+def test_contact_saved_from_a_form_survives_restart(monkeypatch, dbfile):
+    plan = {"0": send(to="@Alice", amount="0.05")}
+    c = boot(monkeypatch, dbfile, real_pipeline(plan))
+    [msg] = c.post("/api/sessions/s1/messages", json={"text": "send 0.05 ETH to Alice"}).json()["replies"]
+    to = next(f for f in msg["fields"] if f.get("contact"))
+    assert to["contact"] == {"name": "Alice", "status": "new"} and to["missing"]
+    ok = c.post(f"/api/clarifications/{msg['id']}/answer",
+                json={"values": {to["key"]: TO, "0.arg_2": "0.05"}, "save_contacts": [to["key"]]})
+    assert ok.status_code == 200
+
+    c = boot(monkeypatch, dbfile, real_pipeline(plan))
+    assert server.contacts.find_contact("alice") == ("Alice", TO)
+    [again] = c.post("/api/sessions/s1/messages", json={"text": "send 0.05 ETH to Alice"}).json()["replies"]
+    found = next(f for f in again["fields"] if f.get("contact"))
+    assert found["contact"]["status"] == "found" and found["value"] == TO   # shown for the user to confirm
