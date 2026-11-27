@@ -121,6 +121,22 @@ class Redactor:
             lambda m: self.entries[m.group(0)].value if m.group(0) in self.entries else m.group(0), text
         )
 
+    def to_dict(self) -> dict:
+        """Plain-JSON form for app/db.py (the session's placeholder map survives a restart)."""
+        return {"entries": [[e.placeholder, e.value, e.source] for e in self.entries.values()],
+                "counters": dict(self._counters)}
+
+    @classmethod
+    def from_dict(cls, data: dict | None) -> "Redactor":
+        r = cls()
+        if not data:
+            return r
+        for placeholder, value, source in data.get("entries", []):
+            r.entries[placeholder] = Entry(placeholder, value, source)
+            r._by_value[value.lower()] = placeholder
+        r._counters.update(data.get("counters", {}))
+        return r
+
     def source_of(self, placeholder: str) -> str | None:
         e = self.entries.get(placeholder)
         return e.source if e else None

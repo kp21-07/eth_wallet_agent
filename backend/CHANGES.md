@@ -628,3 +628,42 @@ All my UI edits outside `frontend/src/api.js` were reverted to the frontend team
 - Structured clarifications appear as a plain question. The user can still type the answer in the chat; the agent sees the previous `"?"` plan in its history.
 - The top-bar balance doesn't refresh automatically after a transfer (reload or `/balance`).
 - A confirmed proposal shows "review & sign" again after a page reload. The backend refuses a second authorise, so this is cosmetic.
+
+## Persistence: chats, proposals, limits and the audit log survive a restart (2026-11-27)
+
+### Why
+Everything except the signed policy lived in Python dicts. A backend restart lost every chat, open proposal and audit entry, and it **reset "spent today"**, so restarting bypassed the daily limit.
+
+### New: `app/db.py`
+One SQLite file on the user's machine (`DATA_DB`, default `~/.efw/efw.db`, created with mode 0600, WAL mode, standard library only). Tables: `sessions` (messages, placeholder map, agent's redacted history), `proposals`, `clarifications`, `audit`, `settings`. Writes go straight through; `DATA_DB=""` turns it off, and every method becomes a no-op. Tests set `DATA_DB=""` in `conftest.py`, so they never touch the real file.
+
+### Changes
+- `proposals.py`: both stores take `db` and `on_change`. Every change is saved. Authorisation is saved inside the store lock, so the daily-limit reservation is on disk before the tx goes to the wallet. Loaded at startup. A clarification left `answering` reopens. `relink()` makes the proposal and its chat card share one dict again after loading.
+- `privacy.Redactor`: `to_dict()` / `from_dict()`, so `<ADDR_1>` still resolves after a restart.
+- `audit.py`: entries are saved and reloaded; each entry gains a `date` field (an extra key, the UI is unchanged). `set_redact()` remembers the log-redaction toggle.
+- `server.py`:
+  - sessions are loaded at startup together with their placeholder maps and agent history, and saved after every change
+  - session ids continue after the highest stored one
+  - **the user's message is stored before the pipeline runs** (after the same secret check, so a seed phrase is never kept), and a crash leaves an error message in the chat
+  - `reconcile_submitted()` runs at startup and re-checks txs left `submitted` against the chain (best effort)
+  - no API shape changes
+- Frontend `App.jsx`: the console stays mounted (hidden) while Permissions / Privacy is open, so a running request, the review screen and unsent text survive a tab switch. The newest chat opens on load.
+
+### What stays where
+| Kept | Where | Why |
+|---|---|---|
+| chat messages, titles | efw.db | continue a chat |
+| placeholder map, agent turns (redacted) | efw.db | follow-ups ("the same address") |
+| proposals + status | efw.db | single-use and the daily limit across restarts |
+| audit log, redaction toggle | efw.db | privacy page |
+| signed policy | policy.json | limits (re-verified on load) |
+| keys / seeds, fetched pages, prompts | **never** | not needed |
+
+### Tests (146 passing)
+`tests/test_persistence.py` (16): disabled db is a no-op; file mode 0600; Redactor round trip; sessions, titles and ids across a restart; user message stored before the pipeline; crash leaves an error; seed phrase never on disk (raw file bytes checked); placeholder map + agent history let a follow-up resolve after a restart; proposal card re-linked; **daily limit not reset by a restart**; authorised proposal still accepts the wallet's result after a restart; submitted tx re-checked at startup (and left alone with the node down); audit log + redaction setting; clarification answered after a restart; half-answered clarification reopens.
+
+Live check (anvil + gemma4:e4b): proposal → authorise → restart → chat, statuses and "0.05 ETH used in the last 24 h" all restored; "now send 0.01 ETH to that same address" resolved to the right recipient after the restart.
+
+### Known gaps
+- No "delete chat" yet; the file is not encrypted at rest (README limitations).
+- The audit log is not hash-chained.

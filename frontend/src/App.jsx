@@ -14,6 +14,8 @@ import StatusBar from "./components/StatusBar.jsx";
 //   └──────────────────────── StatusBar ───────────────────────┘
 //
 // `page` decides which one is shown. No router needed for three pages.
+// The console stays mounted (only hidden) while another page is open, so switching tabs keeps
+// its state: a request that is still running, the review screen, unsent text.
 export default function App() {
   const [page, setPage] = useState("console"); // "console" | "permissions" | "privacy"
   const [wallet, setWallet] = useState(null);
@@ -25,7 +27,8 @@ export default function App() {
     getWallet().then(setWallet);
     getSessions().then((list) => {
       setSessions(list);
-      if (list.length > 0) setActiveId(list[0].id);
+      // Chats are kept across backend restarts: open the most recent one.
+      if (list.length > 0) setActiveId(list[list.length - 1].id);
     });
   }, []);
 
@@ -41,8 +44,7 @@ export default function App() {
       <TopBar wallet={wallet} page={page} onNavigate={setPage} />
 
       <div className="flex min-h-0 flex-1">
-        {page === "console" && (
-          <>
+        <div className={page === "console" ? "contents" : "hidden"}>
             <Sidebar
               sessions={sessions}
               activeId={activeId}
@@ -59,9 +61,9 @@ export default function App() {
                 onWalletChanged={() => getWallet().then(setWallet)}
               />
             )}
-          </>
-        )}
+        </div>
 
+        {/* These two re-mount on every visit, so they always show fresh policy / audit data. */}
         {page === "permissions" && <Permissions wallet={wallet} />}
         {page === "privacy" && <Privacy />}
       </div>

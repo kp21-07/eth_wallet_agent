@@ -12,6 +12,11 @@ Lifecycle:  pending -> authorised -> submitted -> confirmed | failed
                +-> cancelled / expired
 Each authorisation is single-use; a signed proposal can never be authorised again.
 Spending limits are enforced in begin_authorise through the `guard` callback (see server.py).
+
+Persistence: given a Database (app/db.py), every change is written through (inside the same lock
+as the change for authorisations, so "spent today" is on disk before the tx goes to the wallet)
+and everything is loaded back at startup. The chat card of a proposal is the same dict as the
+message in the session; server.py re-links them after loading (see `relink`).
 """
 
 from __future__ import annotations
@@ -21,8 +26,10 @@ import json
 import secrets
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
+
+from .approval import ProposedTx
 
 PROPOSAL_TTL = 15 * 60  # seconds a proposal stays valid
 
@@ -64,15 +71,38 @@ class Proposal:
 
 
 class ProposalStore:
-    def __init__(self):
+    def __init__(self, db=None, on_change: Callable[[str], None] | None = None):
         self._lock = threading.Lock()
         self._items: dict[str, Proposal] = {}
+        self._db = db
+        # Called with the session id after a status change: the chat card (message) changed too,
+        # so server.py saves that session.
+        self.on_change = on_change
+        if db is not None:
+            for data in db.load_proposals():
+                p = Proposal(**data)
+                self._items[p.id] = p
+
+    def save(self, p: Proposal) -> None:
+        if self._db is not None:
+            self._db.save_proposal(asdict(p))
+
+    def all(self) -> list[Proposal]:
+        with self._lock:
+            return list(self._items.values())
+
+    def relink(self, p: Proposal, message: dict) -> None:
+        """After loading: share the session's message dict again so status updates reach the chat.
+        The copy saved with the proposal is written on every change, so it wins over the chat's."""
+        message.update(p.message)
+        p.message = message
 
     def add(self, **kw: Any) -> Proposal:
         pid = secrets.token_hex(4)
         p = Proposal(id=pid, action_hash=action_hash(kw["tx"]), **kw)
         with self._lock:
             self._items[pid] = p
+            self.save(p)
         return p
 
     def get(self, pid: str) -> Proposal:
@@ -88,6 +118,9 @@ class ProposalStore:
         # longer counts toward the daily limit. It counts again if re-authorised.
         if status == "pending":
             p.authorised_at = None
+        self.save(p)
+        if self.on_change is not None:
+            self.on_change(p.session_id)
 
     # Wei committed since `since`, for the daily limit. Every proposal authorised in the window
     # counts (submitted, confirmed, stuck, mismatch, and cancelled after authorising, since the
@@ -129,8 +162,8 @@ class ProposalStore:
                 raise ProposalError("stored transaction was modified (hash mismatch)", 409)
             if guard is not None:  # spending limits (server.py)
                 guard(p, self._spent_since(time.time() - window, exclude=p.id))
-            self.set_status(p, "authorised")
             p.authorised_at = time.time()  # from now on it counts toward the daily limit
+            self.set_status(p, "authorised")  # saves: the reservation is on disk before we answer
             return p
 
 
@@ -156,19 +189,45 @@ class Clarification:
 
 
 class ClarificationStore:
-    def __init__(self):
+    def __init__(self, db=None, on_change: Callable[[str], None] | None = None):
         self._lock = threading.Lock()
         self._items: dict[str, Clarification] = {}
+        self._db = db
+        self.on_change = on_change  # see ProposalStore.on_change
+        if db is not None:
+            for data in db.load_clarifications():
+                data["plan"] = [ProposedTx(**tx) for tx in data["plan"]]
+                c = Clarification(**data)
+                if c.status == "answering":  # the backend stopped mid-answer: let the user retry
+                    c.status = "open"
+                    c.message["status"] = "open"
+                self._items[c.id] = c
+
+    def save(self, c: Clarification) -> None:
+        if self._db is not None:
+            self._db.save_clarification(asdict(c))
+
+    def all(self) -> list[Clarification]:
+        with self._lock:
+            return list(self._items.values())
+
+    def relink(self, c: Clarification, message: dict) -> None:
+        message.update(c.message)  # includes the status ("answering" was reset to "open" on load)
+        c.message = message
 
     def add(self, **kw: Any) -> Clarification:
         c = Clarification(id="c" + secrets.token_hex(4), **kw)
         with self._lock:
             self._items[c.id] = c
+            self.save(c)
         return c
 
     def _set(self, c: Clarification, status: str) -> None:
         c.status = status
         c.message["status"] = status
+        self.save(c)
+        if self.on_change is not None:
+            self.on_change(c.session_id)
 
     def take(self, cid: str, session_id: str | None = None) -> Clarification:
         """Atomically claim an open clarification (single-use; no double submit)."""

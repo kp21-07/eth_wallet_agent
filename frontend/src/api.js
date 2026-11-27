@@ -428,9 +428,9 @@ export function saveLogSettings(settings) {
 
 // ---------------------------------------------------------------------
 // GET /api/audit-log
-// Response: [ { "time": "14:02:12", "event": "PROPOSED", "ref": "a41f",
+// Response: [ { "time": "14:02:12", "date": "2026-11-27", "event": "PROPOSED", "ref": "a41f",
 //               "text": "transfer 0.05 ETH → \"ravi\"", "by": "model" }, ... ]
-// Oldest first. Append-only, stored on this machine.
+// Oldest first. Append-only, stored on this machine (~/.efw/efw.db), kept across restarts.
 // "event" is one of: PROPOSED, CLARIFIED, VALIDATED, AUTHORISED, SIGNED,
 //                    DISCLOSED, BLOCKED, POLICY
 // "by" is "model", "user" or null.

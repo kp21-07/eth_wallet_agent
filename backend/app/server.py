@@ -26,15 +26,16 @@ from pydantic import BaseModel
 from web3 import HTTPProvider, Web3
 from web3.exceptions import TransactionNotFound
 
-from . import agent
+from . import agent, pipeline
 from .audit import AuditLog
 from .approval import ValidationError, parse_eth_amount, wei_to_eth
 from .config import Config
+from .db import Database
 from .interface import EthInterface
 from .judge import INJECTION_SIGNALS, LocalJudgeLLM, _span_regex
 from .pipeline import complete_clarification, run_pipeline
 from .policy import PolicyError, PolicyStore
-from .privacy import RedactionError, get_logger
+from .privacy import RedactionError, Redactor, find_secrets, get_logger
 from .proposals import ClarificationStore, ProposalError, ProposalStore, action_hash
 from .registry import bind_handlers
 
@@ -48,9 +49,13 @@ w3 = Web3(HTTPProvider(Config.rpc_url))
 eth = EthInterface(w3)
 handlers = bind_handlers(eth)
 judge = LocalJudgeLLM(Config.judge_model)
-store = ProposalStore()
-clarifications = ClarificationStore()
-audit_log = AuditLog()
+# Local SQLite file (Config.data_db): chats, proposals (= spending history), clarifications,
+# audit log. Every change is written through, and everything is loaded back below.
+db = Database(Config.data_db)
+# A status change also changes the chat card, so the stores save that session too.
+store = ProposalStore(db, on_change=lambda sid: _save_session(sid))
+clarifications = ClarificationStore(db, on_change=lambda sid: _save_session(sid))
+audit_log = AuditLog(db)
 # The signed policy is loaded from Config.policy_file. A tampered or foreign-signed file is
 # refused: the defaults apply and the refusal is recorded in the audit log.
 policy = PolicyStore(owner=Config.active_wallet, path=Config.policy_file or None)
@@ -77,21 +82,66 @@ INJECTION_HINT_RE = re.compile(
 
 
 def warm_up_models() -> None:
-    """Load BOTH models and pre-process both system prompts before serving requests,
-    so the first user request hits Ollama's prompt cache instead of a cold model."""
+    """Load the model(s) and pre-process both system prompts before serving requests,
+    so the first user request hits Ollama's prompt cache instead of a cold model.
+
+    When the judge and the agent use the same model (the default), Ollama keeps ONE copy in
+    RAM: the first call loads it, the second only processes the agent's system prompt."""
+    shared = Config.judge_model == Config.agent_model
+    if shared:
+        log.info("judge and agent share %s: one copy in RAM (load + two system prompts)", Config.agent_model)
+    started = time.time()
     for name, model, fn in (("judge", Config.judge_model, judge.warm_up),
                             ("agent", Config.agent_model, agent.warm_up)):
         start = time.time()
-        ok = fn()
-        if ok:
-            log.info("%s model %s loaded and system prompt cached in %.1fs", name, model, time.time() - start)
-        else:
+        if not fn():
             log.warning("%s model %s could not be warmed up (is Ollama running / model pulled?); "
                         "the first request will be slow", name, model)
+        elif shared and name == "agent":
+            log.info("agent system prompt cached in %.1fs (model already loaded)", time.time() - start)
+        elif shared:
+            log.info("%s loaded (if it wasn't already) and judge system prompt cached in %.1fs",
+                     model, time.time() - start)
+        else:
+            log.info("%s model %s loaded and system prompt cached in %.1fs", name, model, time.time() - start)
+    log.info("warm-up took %.1fs", time.time() - started)
+
+
+def reconcile_submitted() -> None:
+    """After a restart: a proposal left "submitted" (the backend stopped while waiting for the
+    receipt) is checked against the chain once. Mined -> confirmed / failed; still unknown ->
+    left as submitted. Best effort: a node that is down is not an error here."""
+    for p in store.all():
+        if p.status != "submitted" or not p.tx_hash:
+            continue
+        try:
+            receipt = w3.eth.get_transaction_receipt(p.tx_hash)
+        except TransactionNotFound:
+            continue
+        except Exception as e:
+            log.warning("could not re-check submitted transactions (is the node running?): %s", type(e).__name__)
+            return
+        fee_wei = receipt["gasUsed"] * receipt.get("effectiveGasPrice", 0)
+        info = {"block": receipt["blockNumber"], "gas_used": receipt["gasUsed"], "fee_eth": _fmt_eth(fee_wei)}
+        p.message.update(info)
+        ok = receipt["status"] == 1
+        store.set_status(p, "confirmed" if ok else "failed")
+        if ok:
+            audit_log.add("CONFIRMED", p.id, f"block {info['block']} · fee {info['fee_eth']} ETH (checked after restart)")
+            text = (f"✓ confirmed in block {info['block']} · fee {info['fee_eth']} ETH · tx "
+                    f"{p.tx_hash[:10]}…{p.tx_hash[-4:]} (checked after a restart)")
+        else:
+            audit_log.add("FAILED", p.id, f"hash {p.tx_hash} reverted in block {info['block']} (checked after restart)")
+            text = f"✗ the transaction was mined in block {info['block']} but failed (reverted)"
+        if p.session_id in sessions:
+            sessions[p.session_id]["messages"].append({"type": "info" if ok else "error", "text": text})
+            _save_session(p.session_id)
+        log.info("[proposal %s] re-checked after restart: %s", p.id, p.status)
 
 
 @asynccontextmanager
 async def lifespan(_app):
+    await asyncio.to_thread(reconcile_submitted)
     gpu = "CPU only" if Config.llm_num_gpu == 0 else f"num_gpu={Config.llm_num_gpu or 'auto'}"
     log.info("warming up models (%s, keep_alive=%s) — the API starts when this finishes...",
              gpu, Config.llm_keep_alive)
@@ -115,14 +165,16 @@ async def log_refusals(request: Request, exc: HTTPException):
     return await http_exception_handler(request, exc)
 
 
-# ── sessions (in memory) ────────────────────────────────────────────────────
+# ── sessions (persisted in db; see _load_state) ─────────────────────────────
 
 sessions: dict[str, dict] = {}
 
 
 def _new_session() -> dict:
-    sid = f"s{len(sessions) + 1}"
-    sessions[sid] = {"id": sid, "title": f"new-{len(sessions) + 1}", "messages": []}
+    seq = max((s["seq"] for s in sessions.values()), default=0) + 1
+    sid = f"s{seq}"
+    sessions[sid] = {"id": sid, "seq": seq, "title": f"new-{seq}", "created_at": time.time(), "messages": []}
+    _save_session(sid)
     return sessions[sid]
 
 
@@ -132,7 +184,43 @@ def _session(sid: str) -> dict:
     return sessions[sid]
 
 
-_new_session()
+def _save_session(sid: str) -> None:
+    """Write one session to the db: chat messages + its placeholder map + the agent's redacted
+    history (both live in other modules, keyed by the same session id)."""
+    s = sessions.get(sid)
+    if s is None or not db.enabled:
+        return
+    ps = pipeline.sessions.get(sid)
+    db.save_session(sid, s["seq"], s["title"], s["created_at"], s["messages"],
+                    ps.redactor.to_dict() if ps else {}, [list(t) for t in agent.history.get(sid, [])])
+
+
+def _load_state() -> None:
+    """Restore sessions (with their placeholder maps and agent history) and re-link each
+    proposal / clarification with its chat card, so status changes keep updating the chat."""
+    for row in db.load_sessions():
+        sid = row["id"]
+        sessions[sid] = {"id": sid, "seq": row["seq"], "title": row["title"], "created_at": row["created_at"],
+                         "messages": row["messages"]}
+        pipeline.sessions[sid] = pipeline.Session(redactor=Redactor.from_dict(row["redactor"]))
+        if row["history"]:
+            agent.history[sid] = [tuple(turn) for turn in row["history"]]
+    cards = {m["id"]: m for s in sessions.values() for m in s["messages"]
+             if m.get("type") in ("proposal", "clarify") and "id" in m}
+    for p in store.all():
+        if p.id in cards:
+            store.relink(p, cards[p.id])
+    for c in clarifications.all():
+        if c.id in cards:
+            clarifications.relink(c, cards[c.id])
+    if sessions:
+        log.info("restored %d session(s), %d proposal(s), %d audit entries from %s", len(sessions),
+                 len(store.all()), len(audit_log.entries()), db.path)
+
+
+_load_state()
+if not sessions:
+    _new_session()
 
 
 # ── request bodies ──────────────────────────────────────────────────────────
@@ -355,7 +443,7 @@ def get_sessions():
 
 @app.post("/api/sessions")
 def create_session():
-    s = _new_session()
+    s = _new_session()  # saved
     return {"id": s["id"], "title": s["title"]}
 
 
@@ -371,19 +459,33 @@ def post_message(sid: str, payload: UserMessageRequest):
     if not text:
         raise HTTPException(400, "empty message")
 
+    # Store the user message BEFORE the (slow) pipeline runs, so it is already in the chat if the
+    # user switches sessions or the backend stops meanwhile. The same secret check as the
+    # pipeline's gate runs first: a key or seed phrase is never kept, not even for a moment.
+    withheld = bool(find_secrets(text))
+    user_message = {"type": "user", "text": "[withheld: looked like a key or seed phrase]" if withheld else text}
+    session["messages"].append(user_message)
+    _save_session(sid)
+
     if pipeline_lock.locked():
         log.info("[%s] waiting: another request is using the local models", sid)
-    with pipeline_lock:
-        result = run_pipeline(text, sid, handlers, judge=judge)  # no approve_fn: UI approves
+    try:
+        with pipeline_lock:
+            result = run_pipeline(text, sid, handlers, judge=judge)  # no approve_fn: UI approves
+    except Exception:
+        session["messages"].append({"type": "error", "text": "internal error while processing this request"})
+        _save_session(sid)
+        raise
 
-    # Store the user message unless the secret gate fired (never keep secrets).
-    stored_text = "[withheld: looked like a key or seed phrase]" if "secret_gate" in result["trace"] else text
-    if session["title"].startswith("new-") and "secret_gate" not in result["trace"]:
+    if "secret_gate" in result["trace"]:
+        user_message["text"] = "[withheld: looked like a key or seed phrase]"  # belt and braces
+    elif session["title"].startswith("new-"):
         session["title"] = "-".join(re.findall(r"[a-z0-9]+", text.lower())[:3]) or session["title"]
 
     _audit_result(sid, result)
     replies = _replies_for(sid, result)
-    session["messages"] += [{"type": "user", "text": stored_text}, *replies]
+    session["messages"] += replies
+    _save_session(sid)  # replies + the placeholder map and agent history this turn changed
     log.info("[%s] → sent %d reply message(s) to the UI: %s", result["trace"].get("request_id", sid),
              len(replies), ", ".join(r["type"] for r in replies))
     return {"replies": replies}
@@ -413,6 +515,8 @@ def verify_address(pid: str, payload: VerifyAddressRequest):
     p.checks = [{"name": "recipient verified with you through another channel", "ok": True}
                 if c["name"].startswith("recipient came from") else c for c in p.checks]
     p.message.update(warning=None, checks=p.checks)
+    store.save(p)
+    _save_session(p.session_id)
     audit_log.add("VALIDATED", pid, "recipient verified by user", "user")
     return {"proposal": p.message}
 
@@ -594,6 +698,7 @@ def proposal_result(pid: str, payload: ResultRequest):
     text = (f"✓ confirmed in block {info['block']} · fee {info['fee_eth']} ETH · tx "
             f"{payload.tx_hash[:10]}…{payload.tx_hash[-4:]}")
     sessions[p.session_id]["messages"].append({"type": "info", "text": text})
+    _save_session(p.session_id)
     return {"ok": True, "status": "confirmed", "message": text, **info}
 
 
@@ -699,7 +804,7 @@ def get_privacy():
 
 @app.post("/api/privacy/settings")
 def save_privacy_settings(payload: PrivacySettingsRequest):
-    audit_log.redact = payload.redact_logs
+    audit_log.set_redact(payload.redact_logs)  # remembered across restarts
     audit_log.add("POLICY", "privacy", f"log redaction {'on' if payload.redact_logs else 'off'}", "user")
     return {"ok": True}
 
@@ -730,13 +835,14 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
         except Exception:
             clarifications.reopen(c)
             raise
-    clarifications.done(c)
     c.message["values"] = dict(payload.values)  # so a reloaded chat shows what was entered
+    clarifications.done(c)  # saves the clarification (with the values) and the session
     labels = [f["label"] for f in c.fields if f["key"] in payload.values]
     audit_log.add("CLARIFIED", c.id, "user filled in: " + ", ".join(labels), "user")
     _audit_result(c.session_id, result)
     replies = _replies_for(c.session_id, result)
     session["messages"] += replies
+    _save_session(c.session_id)
     log.info("[clarification %s] → sent %d reply message(s): %s", cid, len(replies),
              ", ".join(r["type"] for r in replies))
     return {"replies": replies}

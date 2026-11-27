@@ -50,7 +50,7 @@ Functions (registry): balances (ETH/wei), gas price (wei/gwei), gas & fee estima
 
 | PS requirement | Status |
 |---|---|
-| Users keep control (local models/chain/wallet, no team service, no team-held keys) | ✅ fully local; backend cannot sign · ⏳ persistence of sessions/policy/audit (in memory today) |
+| Users keep control (local models/chain/wallet, no team service, no team-held keys) | ✅ fully local; backend cannot sign; chats, proposals, policy and audit log persist locally (`~/.efw/`) |
 | Understands the request, asks when unclear | ✅ agent + clarification (10/10 sanity benchmark) · ⏳ structured clarification fields, conditional requests |
 | Respects permission (explain vs prepare vs sign; matches what was authorised; limits; ongoing permissions) | ✅ review & sign, typed amount, hash-bound single-use approvals, on-chain verification, receipt check · ⏳ **limits not enforced yet**, grants stubbed, no "explain" mode |
 | Protects private information | ✅ secret gate, placeholders, redacted logs, privacy ledger, audit log · ⏳ per-request disclosure report, fetch consent/proxy, RPC privacy, written on-chain analysis |
@@ -73,8 +73,9 @@ backend/
     interface.py   EthInterface (web3.py): reads + unsigned EIP-1559 tx building (no signing)
     privacy.py     secret detection, placeholder Redactor, log redaction, safe_fetch
     proposals.py   approval requests: single-use, expiring, action-hash-bound
-    policy.py      wallet-signed policy updates (enforcement TODO)
+    policy.py      wallet-signed policy (limits enforced at authorise; saved to ~/.efw/policy.json)
     audit.py       audit log (privacy page)
+    db.py          local SQLite store (~/.efw/efw.db): sessions, proposals, clarifications, audit log
     llm.py         Ollama client (shared load options, warm-up)
     config.py      all settings, env-overridable
     sysprompts/main.txt   agent system prompt ({{FUNCTION_REGISTRY}} generated)
@@ -155,7 +156,7 @@ Makefile           run targets (anvil/server/frontend) + agent test suite
 | Wallet / signer | MetaMask (browser extension) — the only component that holds keys |
 | Blockchain interaction | web3.py (reads + unsigned tx building only) |
 
-Measured on the dev laptop (i5-1240P, 14 GB RAM, CPU only): both models loaded together ≈ 6 GB RAM; backend startup (model load + prompt caching) ≈ 90 s; per request after startup ≈ 1 s (blocked by judge) to 5–30 s (full plan).
+Measured on the dev laptop (i5-1240P, 14 GB RAM, CPU only, Ollama 0.40.16): judge and agent share one copy of `gemma4:e4b` (Ollama log: 3.7 GB weights + 1.5 GB repacked for CPU ≈ 5–6 GB RAM); cold backend startup ≈ 4 min (load ~20 s, judge prompt ~35 s, agent prompt ~3 min: 5.2k tokens at ~28 tokens/s), ~30 s or less when Ollama already has the model; per request after startup ≈ 1 s (blocked by judge) to 5–30 s (full plan).
 
 ## Non-negotiable System Design Principles
 
@@ -198,9 +199,9 @@ Always stop anvil with **Ctrl+C** so it saves its state.
 ```bash
 cd backend
 uv sync                                          # or: python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
-uv run uvicorn app.server:app --port 8000        # waits ~90 s for "models ready — accepting requests"
+uv run uvicorn app.server:app --port 8000        # waits for "models ready — accepting requests" (~30 s to ~4 min, see RUNNING.md)
 ```
-Useful settings (env vars): `AGENT_MODEL`, `JUDGE_MODEL`, `RPC_URL` (default `http://127.0.0.1:8545`), `ACTIVE_WALLET` (default anvil account #0), `LOG_LEVEL=DEBUG`, `FETCH_ALLOW_HOSTS=localhost:8090` (only for the local invoice demo). The terminal shows a step-by-step log per request (`[s1#3] ▶ judge … ✓ SAFE (0.9s)`).
+Useful settings (env vars): `AGENT_MODEL`, `JUDGE_MODEL`, `RPC_URL` (default `http://127.0.0.1:8545`), `ACTIVE_WALLET` (default anvil account #0), `LOG_LEVEL=DEBUG`, `FETCH_ALLOW_HOSTS=localhost:8090` (only for the local invoice demo), `DATA_DB` (default `~/.efw/efw.db`; empty = keep nothing on disk), `POLICY_FILE` (default `~/.efw/policy.json`). The terminal shows a step-by-step log per request (`[s1#3] ▶ judge … ✓ SAFE (0.9s)`).
 
 ### 5. Frontend
 ```bash
@@ -228,7 +229,7 @@ make test-live                           # 80-case agent benchmark against the l
 
 ## Known limitations (current)
 - Spending limits are stored and signature-protected but **not enforced** yet; grants are stubbed.
-- Sessions, proposals, policy and audit log are **in memory** (lost on backend restart).
+- Local data (`~/.efw/efw.db`, mode 0600) is **not encrypted at rest**: it holds your chats and the addresses you typed. Delete the file to wipe it, or run with `DATA_DB=` to keep nothing on disk. There is no per-chat delete yet.
 - A recipient taken from a web page only triggers a warning (no out-of-band check in the UI).
 - The judge (llama3.2) still misclassifies some legitimate requests (e.g. "send all my ETH to …"); model evaluation is in progress.
 - Conditional requests ("if my balance is above X, send Y") are not supported.

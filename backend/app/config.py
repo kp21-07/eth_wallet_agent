@@ -53,6 +53,9 @@ class _Config:
     receipt_timeout: float = float(_env("RECEIPT_TIMEOUT", "60"))
     # Wallet-signed spending policy (permissions page). POLICY_FILE="" keeps it in memory only.
     policy_file: str = os.path.expanduser(_env("POLICY_FILE", "~/.efw/policy.json"))
+    # Local SQLite file for chats, proposals (= spending history), clarifications and the audit
+    # log, so they survive a backend restart (see app/db.py). DATA_DB="" keeps everything in memory.
+    data_db: str = os.path.expanduser(_env("DATA_DB", "~/.efw/efw.db"))
 
     # --- Agent ---
     max_steps: int = int(_env("MAX_STEPS", "6"))

@@ -9,16 +9,22 @@ make run-anvil        # fresh chain instead: make reset-anvil (then clear MetaMa
 
 # 2. Ollama (usually already running as a service; check with: curl localhost:11434)
 ollama pull gemma4:e4b      # once: the same model is the agent AND the judge (one model in RAM)
-# Give Ollama 2 slots so the agent's and the judge's system prompts both stay cached.
-# Without it each request re-reads both prompts: judge ~6 s instead of ~0.6 s, agent ~2x slower.
+# The judge and the agent send identical load options, so Ollama keeps ONE copy of the model in RAM.
+# Each has its own system prompt (judge ~1.1k tokens, agent ~5.2k). With Ollama's default single
+# slot both are usually reused from its prompt cache, but switching between them sometimes
+# re-processes ~1k tokens (~35 s on the dev laptop's CPU, seen in the Ollama log). Optional:
+# 2 slots give each prompt its own slot (more RAM for the second context):
 #   Windows: setx OLLAMA_NUM_PARALLEL 2   then quit Ollama from the tray and start it again
 #   macOS:   launchctl setenv OLLAMA_NUM_PARALLEL 2   then restart the Ollama app
 #   Linux:   add Environment="OLLAMA_NUM_PARALLEL=2" to the ollama systemd service, restart it
 # (llama3.2 as a separate judge still works via JUDGE_MODEL=llama3.2, but it blocks many
 #  legitimate casual requests such as "send 1 eth".)
 
-# 3. Backend API — waits ~90 s on startup while BOTH models load (CPU only) and cache their
-#    system prompts; it accepts requests after the "models ready" log line, and every request is then fast
+# 3. Backend API — on startup it loads the model and pre-processes both system prompts, and accepts
+#    requests after the "models ready" log line. Cold (Ollama just started), on the dev laptop
+#    (i5-1240P, CPU only, Ollama 0.40.16): load ~20 s + judge prompt ~35 s + agent prompt ~3 min
+#    (5.2k tokens at ~28 tokens/s). Restarting only the backend while Ollama keeps the model and
+#    its prompt cache takes ~30 s or less. The log line "warm-up took Ns" shows your number.
 cd backend
 uv sync
 uv run uvicorn app.server:app --port 8000
@@ -61,6 +67,12 @@ cd backend
 uv run pytest -q                       # 87 offline tests (no Ollama / anvil needed)
 uv run python -m tests.llm_benchmark   # live agent benchmark (Ollama)
 ```
+
+## What is kept between restarts
+Chats (messages, the `<ADDR_n>` placeholder map, the model's redacted history), proposals and their status (this is also the spending history behind "max per day", so a restart can't reset it), open clarification forms, the audit log and the log-redaction setting are saved in `~/.efw/efw.db` (SQLite, mode 0600); the signed policy is in `~/.efw/policy.json`. Keys and seed phrases are never stored (the secret gate withholds them first).
+- Start fresh: stop the backend and delete `~/.efw/efw.db*` (and `~/.efw/policy.json` for default limits).
+- Keep nothing on disk: `DATA_DB= uv run uvicorn app.server:app --port 8000`.
+- A proposal you authorised before a restart can still be signed in MetaMask afterwards; one left "submitted" is checked against the chain at startup.
 
 ## Other pages
 - **permissions** (`/permissions`): change limits. Saving opens MetaMask to *sign* the policy (no gas). The backend checks the signer and the version. Limits are **not enforced yet**, and grants are empty (a stub).

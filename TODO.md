@@ -55,8 +55,11 @@ Goal: choose the judge model by measurement and produce the design-comparison ev
 - [ ] P2 Judge false positives still open: "send all my ETH to `<ADDR_1>`" (and occasionally a balance condition) → handled by §1
 
 ## 6. Sessions & persistence — P1
-- [ ] SQLite store in `~/.efw/` (`EFW_DATA_DIR`): sessions, messages, agent turns, placeholder mappings, proposals (+ policy version in force), hash-chained audit log, policy versions
-- [ ] Reopen semantics: pending proposals re-checked, expired ones shown as expired, "authorised" ones reconciled with the chain at startup (else *interrupted*)
+- [x] SQLite store `~/.efw/efw.db` (`DATA_DB`, `app/db.py`): sessions, messages, agent turns, placeholder mappings, proposals (= daily spend history), clarifications, audit log, log-redaction setting; signed policy in `~/.efw/policy.json`
+- [x] Reopen semantics: pending proposals keep their expiry, "authorised" ones stay signable (MetaMask may sign while the backend is down) and keep counting toward the daily limit, "submitted" ones re-checked against the chain at startup, half-answered clarifications reopen
+- [x] UI: the console stays mounted while the permissions / privacy tab is open (running request, review screen, typed text survive); the newest chat opens on load
+- [ ] Delete a chat (endpoint + button) — needed for the "store little" privacy story
+- [ ] P2 Hash-chained audit log; policy version history; policy version in force stored per proposal
 - [ ] Session meta panel (proposals, totals, policy version, audit, disclosures) + export (JSON/Markdown); rename / delete / retention; sessions scoped per wallet
 - [ ] P2 Encrypt at rest with a key derived from a wallet signature
 
