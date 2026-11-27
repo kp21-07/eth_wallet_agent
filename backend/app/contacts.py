@@ -1,5 +1,5 @@
-"""Local contact book: name -> address, in its own SQLite file (Config.contacts_db,
-default ~/.efw/contacts.db, mode 0600).
+"""Local contact book: name -> address, as a `contacts` table in the app's local database
+(Config.data_db, default ~/.efw/efw.db, mode 0600; see db.py).
 
 How it is used (see pipeline._needs_input / complete_clarification):
   * The agent writes "@<Name>" in an address slot when the user names a person instead of
@@ -9,7 +9,8 @@ How it is used (see pipeline._needs_input / complete_clarification):
 
 Names are validated (CONTACT_NAME_RE) so a name can never look like an address, placeholder
 or "$" variable. Addresses are validated with approval.parse_address and stored checksummed.
-CONTACTS_DB="" keeps the book in memory only (used by the tests).
+DATA_DB="" keeps the book in memory only (used by the tests). import_legacy() moves contacts
+from the separate ~/.efw/contacts.db used before 2026-11-28.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ def normalise_name(name: str) -> str:
 
 
 class ContactBook:
-    def __init__(self, db_path: str | None = "contacts.db"):
+    def __init__(self, db_path: str | None = None):  # None = in memory
         self._lock = threading.Lock()
         path = db_path or ":memory:"
         if path != ":memory:":
@@ -99,6 +100,35 @@ class ContactBook:
             self.conn.commit()
         if cursor.rowcount == 0:
             raise ContactError(f"Contact '{name}' not found")
+
+    def import_legacy(self, legacy_path: str) -> int:
+        """Copy contacts from an older, separate contacts file into this book (names already
+        here win), then rename that file to *.imported so it is kept but not read again.
+        Invalid rows are skipped. Returns how many contacts were added."""
+        if not legacy_path or not os.path.exists(legacy_path) or os.path.abspath(legacy_path) == os.path.abspath(self.path):
+            return 0
+        old = sqlite3.connect(legacy_path)
+        try:
+            rows = old.execute("SELECT name, wallet_address FROM contacts").fetchall()
+        except sqlite3.Error:
+            rows = []
+        finally:
+            old.close()
+        added = 0
+        for name, address in rows:
+            try:
+                name = normalise_name(name)
+            except ContactError:
+                continue
+            if not isinstance(address, str) or not Web3.is_address(address):
+                continue
+            with self._lock:
+                cur = self.conn.execute("INSERT OR IGNORE INTO contacts (name, wallet_address) VALUES (?, ?)",
+                                        (name, Web3.to_checksum_address(address)))
+                self.conn.commit()
+            added += cur.rowcount
+        os.replace(legacy_path, legacy_path + ".imported")
+        return added
 
     def list_contacts(self):
         with self._lock:

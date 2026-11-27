@@ -59,8 +59,12 @@ db = Database(Config.data_db)
 store = ProposalStore(db, on_change=lambda sid: _save_session(sid))
 clarifications = ClarificationStore(db, on_change=lambda sid: _save_session(sid))
 audit_log = AuditLog(db)
-# Local contact book (name -> address). The model only ever sees the names the user types.
-contacts = ContactBook(Config.contacts_db or None)
+# Local contact book (name -> address), a table in the same local database. The model only
+# ever sees the names the user types.
+contacts = ContactBook(Config.data_db or None)
+LEGACY_CONTACTS = os.path.expanduser("~/.efw/contacts.db")  # separate file used before 2026-11-28
+if Config.data_db and (imported := contacts.import_legacy(LEGACY_CONTACTS)):
+    log.info("imported %d contact(s) from %s (kept as %s.imported)", imported, LEGACY_CONTACTS, LEGACY_CONTACTS)
 # A tampered or foreign-signed policy file is refused: defaults apply and the refusal is audited.
 policy = PolicyStore(owner=Config.active_wallet, path=Config.policy_file or None)
 if policy.load_error:

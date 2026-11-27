@@ -716,3 +716,8 @@ The judge model evaluation is now on `main`: `backend/judge_eval/` (200 labelled
 - **Proposal card:** `contact` field, `to` = "Alice · 0x7099…79C8", check row "recipient from your contacts (Alice), address confirmed by you". Audit: contact confirmed / new contact saved. Privacy ledger: new "contacts" row.
 - API: `POST /api/clarifications/{id}/answer` takes optional `confirmed_contacts` and `save_contacts` (lists of field keys). The stored card gets `confirmed_contacts` and `saved_contacts`. Documented in `api.js`.
 - Tests: `tests/test_contacts.py` (15). Benchmark: TC-81..83 (`contact_names`). 166 passing.
+
+## Contacts moved into `efw.db` (2026-11-28)
+- The contact book is now a `contacts` table in the app's local database (`DATA_DB`, default `~/.efw/efw.db`) instead of a separate `~/.efw/contacts.db`. One private file holds everything local; `DATA_DB=""` keeps contacts in memory too. `CONTACTS_DB` is gone.
+- On startup, an existing `~/.efw/contacts.db` is imported once (names already present win, invalid rows skipped) and renamed to `contacts.db.imported` (kept, not deleted).
+- `ContactBook()` without a path is now in memory (it used to create `contacts.db` in the current directory).

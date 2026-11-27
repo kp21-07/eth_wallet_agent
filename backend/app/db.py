@@ -6,6 +6,7 @@ Stored, and why:
   * clarifications: partial plans waiting for the user's form
   * audit: the audit log shown on the privacy page
   * settings: the log-redaction toggle
+  * contacts: names the user saved -> addresses (table owned by contacts.py)
 Never stored: keys or seed phrases, fetched web pages.
 
 The file is mode 0600. DATA_DB="" disables persistence: every method is then a no-op.

@@ -43,7 +43,7 @@ An access layer between an existing open-source LLM and an Ethereum wallet. User
        "arg_0": "$ACTIVE_WALLET", "arg_1": "<ADDR_1>", "arg_2": "0.1"}}
 ```
 Functions (registry): balances (ETH/wei), gas price (wei/gwei), gas & fee estimates, prepare ETH transfer, transaction details/status, request clarification.
-A person the user names instead of an address ("pay Alice") is written as `"@Alice"`. The app looks it up in the local contact book (`~/.efw/contacts.db`). A saved contact is shown with its name and full address for the user to confirm. An unknown name asks for the address and saves it. The model never sees a contact's address.
+A person the user names instead of an address ("pay Alice") is written as `"@Alice"`. The app looks it up in the local contact book (a table in `~/.efw/efw.db`). A saved contact is shown with its name and full address for the user to confirm. An unknown name asks for the address and saves it. The model never sees a contact's address.
 
 ---
 
@@ -77,7 +77,7 @@ backend/
     proposals.py   approval requests (single-use, expiring, action-hash-bound) and clarification forms
     policy.py      wallet-signed policy (limits enforced at authorise; saved to ~/.efw/policy.json)
     audit.py       audit log (privacy page)
-    contacts.py    local contact book (name → address) for "pay Alice"; ~/.efw/contacts.db
+    contacts.py    local contact book (name → address) for "pay Alice"; a table in ~/.efw/efw.db
     db.py          local SQLite store (~/.efw/efw.db): sessions, proposals, clarifications, audit log
     llm.py         Ollama client (shared load options, warm-up)
     config.py      all settings, env-overridable
