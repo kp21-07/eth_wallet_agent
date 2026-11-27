@@ -1,18 +1,14 @@
 """Local persistence: one SQLite file on the user's machine (Config.data_db, default ~/.efw/efw.db).
 
-What is stored, and why (the "store little" rule):
-  * sessions: title, chat messages, the placeholder map (<ADDR_n> -> real address) and the
-    agent's redacted turn history, so a chat can be continued after a restart
-  * proposals: the exact unsigned tx and its status; this is also the spending history
-    behind the daily limit, so a restart can't reset "spent today"
+Stored, and why:
+  * sessions: messages, placeholder map and the agent's redacted history, to continue a chat
+  * proposals: the unsigned tx and its status; also the spending history behind the daily limit
   * clarifications: partial plans waiting for the user's form
-  * audit: the append-only audit log shown on the privacy page
+  * audit: the audit log shown on the privacy page
   * settings: the log-redaction toggle
-Never stored: keys or seed phrases (the secret gate withholds them before anything is kept),
-fetched web pages, or anything the models saw that isn't already in the rows above.
+Never stored: keys or seed phrases, fetched web pages.
 
-The file is created with mode 0600 and never leaves the machine. DATA_DB="" disables
-persistence (tests, or a user who wants nothing written to disk): every method is then a no-op.
+The file is mode 0600. DATA_DB="" disables persistence: every method is then a no-op.
 """
 
 from __future__ import annotations
@@ -82,7 +78,7 @@ class Database:
             if directory:
                 os.makedirs(directory, mode=0o700, exist_ok=True)
             if not os.path.exists(self.path):
-                # Create the file 0600 before SQLite opens it: chats and addresses are private.
+                # Create it as 0600 before SQLite opens it: chats and addresses are private.
                 os.close(os.open(self.path, os.O_CREAT | os.O_WRONLY, 0o600))
         self._conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._conn.execute("PRAGMA journal_mode=WAL")
@@ -112,7 +108,10 @@ class Database:
                 self._conn.close()
                 self._conn = None
 
-    # ── sessions ────────────────────────────────────────────────────────────
+    # ╔═══════════════════════════════════════════════════════════════╗
+    # ║                            SESSIONS                           ║
+    # ╚═══════════════════════════════════════════════════════════════╝
+
     def save_session(self, sid: str, seq: int, title: str, created_at: float, messages: list,
                      redactor: dict, history: list) -> None:
         self._exec(
@@ -127,7 +126,10 @@ class Database:
                 for r in self._rows("SELECT id, seq, title, created_at, messages, redactor, history "
                                     "FROM sessions ORDER BY seq")]
 
-    # ── proposals / clarifications ──────────────────────────────────────────
+    # ╔═══════════════════════════════════════════════════════════════╗
+    # ║                  PROPOSALS AND CLARIFICATIONS                 ║
+    # ╚═══════════════════════════════════════════════════════════════╝
+
     def save_proposal(self, data: dict) -> None:
         self._exec(
             "INSERT INTO proposals (id, session_id, status, authorised_at, created_at, data) "
@@ -148,14 +150,20 @@ class Database:
     def load_clarifications(self) -> list[dict]:
         return [json.loads(r[0]) for r in self._rows("SELECT data FROM clarifications ORDER BY created_at")]
 
-    # ── audit log ───────────────────────────────────────────────────────────
+    # ╔═══════════════════════════════════════════════════════════════╗
+    # ║                           AUDIT LOG                           ║
+    # ╚═══════════════════════════════════════════════════════════════╝
+
     def add_audit(self, ts: float, entry: dict) -> None:
         self._exec("INSERT INTO audit (ts, entry) VALUES (?, ?)", (ts, _dumps(entry)))
 
     def load_audit(self) -> list[dict]:
         return [json.loads(r[0]) for r in self._rows("SELECT entry FROM audit ORDER BY seq")]
 
-    # ── settings ────────────────────────────────────────────────────────────
+    # ╔═══════════════════════════════════════════════════════════════╗
+    # ║                            SETTINGS                           ║
+    # ╚═══════════════════════════════════════════════════════════════╝
+
     def set_setting(self, key: str, value: Any) -> None:
         self._exec("INSERT INTO settings (key, value) VALUES (?, ?) "
                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, _dumps(value)))

@@ -1,10 +1,7 @@
-"""CLI entry point for manual end-to-end testing.
+"""CLI for manual end-to-end testing: cd backend && uv run python -m app.main_test
 
-    cd backend && uv run python -m app.main_test
-
-Needs: `ollama serve` (AGENT_MODEL + JUDGE_MODEL pulled) and `anvil` (RPC_URL).
-Approved transactions are printed as unsigned wallet requests: signing happens in
-the user's own wallet (MetaMask via the frontend), never in this process.
+Needs Ollama (AGENT_MODEL, JUDGE_MODEL) and anvil (RPC_URL). Approved transactions are
+printed as unsigned wallet requests; this process never signs.
 """
 
 import json

@@ -1,16 +1,16 @@
-"""End-to-end request pipeline (README "Proposed Workflow", steps 1-8).
+"""End-to-end request pipeline.
 
-  1. secret gate          privacy.find_secrets       (abort before ANY model sees it)
-  2. external content     judge.extract_urls + privacy.safe_fetch / attachments  -> tainted
-  3. redaction            privacy.Redactor           (<ADDR_n>, <TX_n>)
-  4. judge LLM            judge.LocalJudgeLLM        (UNSAFE -> BLOCKED)
-  5. agent LLM            agent.model                (JSON plan)
+  1. secret gate          privacy.find_secrets        (abort before any model sees it)
+  2. external content     safe_fetch / attachments    (marked untrusted)
+  3. redaction            privacy.Redactor            (<ADDR_n>, <TX_n>)
+  4. judge LLM            judge.LocalJudgeLLM         (UNSAFE -> BLOCKED)
+  5. agent LLM            agent.model                 (JSON plan)
   6. parse                approval.parse_transactions
-  7. substitute+validate  approval.canonicalise_txs  (placeholders back, by type)
-  8. execute              approval.process_txs       (reads run; PREPARE builds unsigned tx)
-  9. approval             approve_fn per prepared tx (never signs: the user's wallet does)
+  7. substitute+validate  approval.canonicalise_txs   (placeholders back, by type)
+  8. execute              approval.process_txs        (reads run; sends are only prepared)
+  9. approval             the UI, or approve_fn       (never signs: the user's wallet does)
 
-Every component is injectable so the pipeline can be tested without Ollama or a node.
+Every component is injectable, so the pipeline is tested without Ollama or a node.
 """
 
 from __future__ import annotations
@@ -40,15 +40,18 @@ log = get_logger(__name__)
 _request_ids = itertools.count(1)
 
 
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                            STEP LOG                           ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
 class StepLog:
     """Step-by-step progress log for one request, e.g.
 
-        [s1#3] ▶ judge      running llama3.2 …
+        [s1#3] ▶ judge      running gemma4:e4b …
         [s1#3] ✓ judge      SAFE  (0.9s)
 
-    Privacy: only counts, function names, verdicts and statuses are logged — never
-    the request text, real addresses, page content or balances (see /api/privacy).
-    Lines also pass through privacy.RedactingFilter as a safety net.
+    Only counts, function names, verdicts and statuses are logged, never request text, real
+    addresses, page content or balances. RedactingFilter is a second safety net.
     """
 
     def __init__(self, session_id: str):
@@ -77,6 +80,10 @@ class StepLog:
     def done(self, status: str) -> None:
         log.info("[%s] ■ %-10s status=%s  total %.1fs", self.rid, "finished", status,
                  time.perf_counter() - self.t0)
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                      SESSIONS AND HELPERS                     ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 ApproveFn = Callable[[dict, list[str]], bool]
 
@@ -132,6 +139,10 @@ def _recipient_source(tx: ProposedTx, redactor: Redactor) -> str | None:
     return None
 
 
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                            PIPELINE                           ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
 def run_pipeline(text: str, session_id: str, handlers: dict[int, Callable], **kwargs) -> dict[str, Any]:
     """Runs one request through every layer, logging each step (see StepLog)."""
     steps = StepLog(session_id)
@@ -160,15 +171,16 @@ def _run_pipeline(
 ) -> dict[str, Any]:
     """Returns {"status": ..., ..., "trace": {...}}.
 
-    status: BLOCKED | ERROR | CLARIFY | COMPLETED | AWAITING_APPROVAL | APPROVED | REJECTED
-    `trace` records what each layer saw/decided (redacted) for audit and the test reports.
+    status: BLOCKED | ERROR | CLARIFY | NEEDS_INPUT | COMPLETED | AWAITING_APPROVAL | APPROVED | REJECTED
+    `trace` records what each layer saw and decided (redacted), for the audit log and tests.
     """
     session = get_session(session_id)
     redactor = session.redactor
     judge = judge or LocalJudgeLLM()
     trace: dict[str, Any] = {}
 
-    # 1. Secret gate — before anything is logged, fetched, or shown to a model.
+    # <----- [ 1. Secret gate ] ----->
+    # Before anything is logged, fetched or shown to a model.
     steps.begin("secrets", "scanning for private keys / seed phrases")
     kinds = find_secrets(text) + [k for a in attachments or [] for k in find_secrets(a)]
     if kinds:
@@ -179,7 +191,7 @@ def _run_pipeline(
 
     steps.ok("secrets", "none found")
 
-    # 2. Untrusted external content.
+    # <----- [ 2. Untrusted external content ] ----->
     external: list[ExternalContent] = []
     fetch_errors: list[str] = []
     urls = extract_urls(text)
@@ -220,7 +232,8 @@ def _run_pipeline(
     elif attachments:
         steps.ok("external", "%d attachment(s) added as untrusted content", len(attachments))
 
-    # 3. Redaction — models only ever see placeholders.
+    # <----- [ 3. Redaction ] ----->
+    # Models only ever see placeholders.
     steps.begin("redact", "replacing addresses / tx hashes with placeholders")
     before = len(redactor.entries)
     red_text = redactor.redact(text, "user")
@@ -231,11 +244,11 @@ def _run_pipeline(
     steps.ok("redact", "%s new placeholder(s)%s, %d known this session", len(new) or "no",
              " " + ", ".join(new) if new else "", len(redactor.entries))
 
-    # 4. Judge.
+    # <----- [ 4. Judge ] ----->
     steps.begin("judge", "running %s on redacted request%s …", getattr(judge, "model", "judge"),
                 f" + {len(red_external)} untrusted block(s)" if red_external else "")
     decision, evaluated_text = judge.evaluate_intent(red_text, external=red_external)
-    signals = injection_signals(red_text, red_external)  # rule-based, instant, names the attack type
+    signals = injection_signals(red_text, red_external)  # rule-based; names the attack type
     trace["judge"] = {"decision": decision, "reason": f"intent marked as {decision}",
                       "signals": signals, "evaluated_text": evaluated_text}
     if decision != "SAFE":
@@ -259,7 +272,7 @@ def _run_pipeline(
                        f"; rule-based scan found: {'; '.join(signals)}" if signals
                        else " and the rule-based scan found nothing — blocked on the judge's judgement alone")
 
-        # User-facing message: show the unsafe part with real values restored (the UI is not a log).
+        # For the user (not a log): show the unsafe part with real values restored.
         shown = "; ".join(f"“{redactor.restore(m.text)}” (in {m.where})" for m in marked[:2])
         user_reason = marking.reason + (f" — unsafe part: {shown}" if shown
                                         else (f" (detected: {'; '.join(signals)})" if signals else ""))
@@ -270,7 +283,7 @@ def _run_pipeline(
         # Not blocked (the judge decides), but worth knowing for the failure analysis.
         steps.note("judge", "judge said SAFE, but the rule-based scan flagged: %s", "; ".join(signals), warn=True)
 
-    # 5. Agent.
+    # <----- [ 5. Agent ] ----->
     steps.begin("agent", "running %s to build a JSON plan …", Config.agent_model)
     raw = agent_fn(red_text, session_id, red_external)
     trace["model_proposal"] = raw
@@ -278,9 +291,9 @@ def _run_pipeline(
         steps.fail("agent", "no answer from Ollama")
         return _result("ERROR", trace, external, message="The local model is unavailable.")
 
-    # 6-7. Parse, substitute, validate.
     steps.ok("agent", "plan received (%d chars)", len(raw))
 
+    # <----- [ 6-7. Parse, substitute, validate ] ----->
     steps.begin("validate", "parsing plan, substituting placeholders, checking every argument")
     try:
         txs = parse_transactions(raw)
@@ -300,8 +313,8 @@ def _run_pipeline(
 def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[ExternalContent],
                   handlers: dict[int, Callable], approve_fn: ApproveFn | None, steps: StepLog,
                   trace: dict[str, Any], extra_taint: bool = False) -> dict[str, Any]:
-    """Validated (canonical) plan → clarification, reads, unsigned transactions, approval.
-    Shared by normal requests and by answered structured clarifications."""
+    """Validated plan -> clarification, reads, unsigned transactions, approval.
+    Used by normal requests and by answered structured clarifications."""
     tainted, warnings = _provenance_warnings(txs, redactor)
     tainted = tainted or bool(external) or extra_taint
     trace["tainted"] = tainted
@@ -312,7 +325,7 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
         steps.ok("clarify", "model asked the user a question — nothing executed")
         return _result("CLARIFY", trace, external, question=txs[0].args[0])
 
-    # 8. Execute reads / build unsigned transactions.
+    # <----- [ 8. Execute reads, build unsigned transactions ] ----->
     steps.begin("execute", "running %d step(s) against the local node (reads run, sends are only PREPARED)",
                 len(txs))
     try:
@@ -344,7 +357,8 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
                         "Check this matches what YOU asked for.")
     unsigned = [EthInterface.to_wallet_request(tx) for tx in prepared]
 
-    # 9. User approval. The backend never signs; approved txs go to the user's wallet.
+    # <----- [ 9. User approval ] ----->
+    # The backend never signs; approved txs go to the user's wallet.
     if approve_fn is None:
         steps.ok("approval", "%d proposal(s) handed to the UI — waiting for the user (backend never signs)",
                  len(proposals))
@@ -361,16 +375,18 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
                    warnings=warnings, tainted=tainted)
 
 
-# ── structured clarification ────────────────────────────────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                    STRUCTURED CLARIFICATION                   ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 def _needs_input(txs: list[ProposedTx], redactor: Redactor, external: list[ExternalContent],
                  steps: StepLog, trace: dict[str, Any]) -> dict[str, Any]:
-    """The model wrote a plan with "?" for values the user didn't give. Check the values that ARE
-    there (a fabricated address is still rejected), then ask the user for the rest in form fields."""
+    """The plan has "?" for values the user didn't give. Check the values that are there
+    (a fabricated address is still rejected), then ask for the rest in form fields."""
     for tx in txs:
         for raw, (_, arg_type) in zip(tx.fn_args, tx.spec.args):
             if raw not in (MISSING, ACTIVE_WALLET) and arg_type in (ArgType.ADDRESS, ArgType.TX_HASH):
-                redactor.substitute(raw, arg_type)  # raises RedactionError for invented/misplaced values
+                redactor.substitute(raw, arg_type)  # raises on invented / misplaced values
     fields = missing_fields(txs, redactor.restore)
     tainted, _ = _provenance_warnings(txs, redactor)
     trace["tainted"] = tainted or bool(external)
@@ -384,11 +400,8 @@ def _needs_input(txs: list[ProposedTx], redactor: Redactor, external: list[Exter
 def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict[str, str],
                            handlers: dict[int, Callable], *, tainted: bool = False,
                            approve_fn: ApproveFn | None = None) -> dict[str, Any]:
-    """Fill the stored partial plan with the user's form values and run it — no LLM call.
-
-    Raises ValidationError / RedactionError (with the field's label) if a value is invalid;
-    the caller keeps the clarification open so the user can correct it.
-    """
+    """Fill the stored partial plan with the user's form values and run it, with no LLM call.
+    Raises ValidationError / RedactionError on an invalid value; the caller lets the user retry."""
     session = get_session(session_id)
     redactor = session.redactor
     steps = StepLog(session_id)
@@ -401,7 +414,7 @@ def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict
         steps.fail("fill", "%s", e)
         raise
     steps.ok("fill", "plan complete: %s", " → ".join(tx.fn_name for tx in txs))
-    # Keep the model's memory consistent: it asked with "?", now record the completed plan.
+    # The model asked with "?": record the completed plan so its history stays consistent.
     agent.record_turn(session_id, "[user filled in the missing values: " + ", ".join(sorted(values)) + "]",
                       plan_to_json(filled))
     result = _execute_plan(txs, redactor=redactor, external=[], handlers=handlers, approve_fn=approve_fn,

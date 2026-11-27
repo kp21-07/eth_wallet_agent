@@ -1,7 +1,6 @@
-"""Minimal client for a LOCAL Ollama server (shared by agent.py and judge.py).
+"""Minimal client for the local Ollama server (used by agent.py; judge.py uses the ollama package).
 
-Prompts never leave the user's machine: the only network call is to
-Config.ollama_url, which defaults to localhost.
+The only network call is to Config.ollama_url, which defaults to localhost.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ import requests
 
 from .config import Config
 
-# Plain logger: only model names and timings are logged here (no prompt text).
+# Only model names and timings are logged here, never prompt text.
 log = logging.getLogger(__name__)
 
 
@@ -30,8 +29,7 @@ class LLMResponse:
 
 
 def model_options(num_ctx: int) -> dict:
-    """Load-time options. Warm-up and every real request MUST send the same values,
-    otherwise Ollama reloads the model and throws away the cached system prompt."""
+    """Load-time options. Every call must send the same values, or Ollama reloads the model."""
     opts = {"temperature": 0, "num_ctx": num_ctx}
     if Config.llm_num_gpu is not None:
         opts["num_gpu"] = Config.llm_num_gpu
@@ -40,8 +38,7 @@ def model_options(num_ctx: int) -> dict:
 
 def chat(model: str, messages: list[dict], schema: dict | None = None,
          options: dict | None = None, timeout: float | None = None) -> LLMResponse:
-    """POST /api/chat (non-streaming). `schema` enables Ollama structured outputs:
-    decoding is constrained so the reply is valid JSON matching the schema."""
+    """POST /api/chat (non-streaming). `schema` constrains the reply to JSON matching it."""
     body = {
         "model": model,
         "messages": messages,
@@ -73,8 +70,7 @@ def chat(model: str, messages: list[dict], schema: dict | None = None,
 
 
 def warm_up(model: str, system_prompt: str | None = None) -> bool:
-    """Load the model and pre-process the system prompt, so Ollama's prompt cache
-    makes the first real request fast. Returns False (non-fatal) on failure."""
+    """Load the model and cache the system prompt so the first request is fast. False on failure."""
     messages = [{"role": "user", "content": "ping"}]
     if system_prompt:
         messages.insert(0, {"role": "system", "content": system_prompt})

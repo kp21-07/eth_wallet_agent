@@ -1,11 +1,7 @@
-"""Agent LLM: turns a (redacted) natural-language request into a JSON function plan.
+"""Agent LLM: turns a redacted request into a JSON function plan.
 
-The model only ever sees:
-  * the system prompt (with the registry section generated from registry.py)
-  * redacted user text (addresses / hashes replaced by <ADDR_n> / <TX_n>)
-  * fenced, redacted untrusted content for the current turn
-It has no tools, no keys, and no way to execute anything: its output is just a
-proposal that approval.py validates.
+The model sees only the system prompt, redacted text (<ADDR_n> / <TX_n>) and fenced untrusted
+content for the current turn. It cannot execute anything: approval.py validates its output.
 """
 
 from __future__ import annotations
@@ -32,8 +28,7 @@ def load_system_prompt() -> str:
 SYSTEM_PROMPT = load_system_prompt()
 OUTPUT_SCHEMA = output_json_schema(Config.max_steps)
 
-# session_key -> list of completed turns: [(user_msg, assistant_msg), ...]
-# Only REDACTED text is ever stored here.
+# session_key -> completed turns [(user_msg, assistant_msg), ...]. Redacted text only.
 history: dict[str, list[tuple[str, str]]] = {}
 
 
@@ -46,8 +41,7 @@ def reset_session(session_key: str) -> None:
 
 
 def forget_last_turn(session_key: str) -> None:
-    """Drop the most recent turn, e.g. when its output failed validation, so a
-    bad plan isn't fed back to the model as an example."""
+    """Drop the last turn (e.g. its plan failed validation) so it isn't reused as an example."""
     turns = history.get(session_key)
     if turns:
         turns.pop()
@@ -80,8 +74,7 @@ def build_messages(query: str, session_key: str, external: list[ExternalContent]
 
 def _remember(session_key: str, query: str, external: list[ExternalContent] | None, output: str) -> None:
     turns = history.setdefault(session_key, [])
-    # Untrusted content is NOT replayed in later turns (keeps context small and
-    # stops an injection from persisting); only a marker of where it came from.
+    # Untrusted content is not replayed in later turns, so an injection can't persist.
     note = "".join(f"\n[untrusted content from {c.source} was shown]" for c in external or [])
     turns.append((query + note, output))
     while len(turns) > Config.max_history_turns:
@@ -89,17 +82,14 @@ def _remember(session_key: str, query: str, external: list[ExternalContent] | No
 
 
 def record_turn(session_key: str, user_msg: str, assistant_msg: str) -> None:
-    """Add a turn that didn't come from a model call (e.g. the user filled in a clarification
-    form), so later requests like "send the same again" have the full context. Redacted text only."""
+    """Record a turn that didn't come from the model (e.g. a filled-in clarification form),
+    so follow-ups like "send the same again" have context. Redacted text only."""
     _remember(session_key, user_msg, None, assistant_msg)
 
 
 def model(query: str, session_key: str, external: list[ExternalContent] | None = None) -> str | None:
-    """Return the model's raw JSON plan (string), or None if Ollama failed.
-
-    `query` and `external` MUST already be redacted by the caller.
-    History is only updated when a reply is received.
-    """
+    """Return the raw JSON plan, or None if Ollama failed. Inputs must already be redacted.
+    History is only updated when a reply arrives."""
     messages = build_messages(query, session_key, external)
     try:
         resp = llm.chat(Config.agent_model, messages, schema=OUTPUT_SCHEMA)

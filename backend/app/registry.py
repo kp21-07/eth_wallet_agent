@@ -1,12 +1,8 @@
-"""Function registry: the SINGLE source of truth for what the model may call.
+"""Function registry: the single source of truth for what the model may call.
 
-Everything else is generated from REGISTRY:
-  * the "FUNCTION REGISTRY" section of the system prompt   -> render_prompt_section()
-  * the JSON schema Ollama uses to constrain model output  -> output_json_schema()
-  * argument validation / canonicalisation in approval.py  -> FunctionSpec.args
-  * which EthInterface method executes each step            -> bind_handlers()
-
-To add a function: implement it on EthInterface, then add ONE FunctionSpec here.
+Generated from REGISTRY: the prompt section (render_prompt_section), the output JSON schema
+(output_json_schema), argument validation (FunctionSpec.args) and handlers (bind_handlers).
+To add a function: implement it on EthInterface, then add one FunctionSpec here.
 """
 
 from __future__ import annotations
@@ -14,6 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                             TYPES                             ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 class ArgType(str, Enum):
     ADDRESS = "address"        # 0x + 40 hex (or <ADDR_n> placeholder / $ACTIVE_WALLET)
@@ -43,6 +43,10 @@ class FunctionSpec:
     def arg_keys(self) -> list[str]:
         return [f"arg_{i}" for i in range(len(self.args))]
 
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                            REGISTRY                           ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 _TX_NOTE = 'MUST be "$OUT_<n>" of a [ID: 7] step'
 
@@ -84,7 +88,10 @@ REGISTRY: tuple[FunctionSpec, ...] = (
                  "this MUST be the ONLY function in the entire JSON output."),
 )
 
-# ── how the UI asks for a missing argument (structured clarification) ────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                 FORM FIELDS FOR MISSING VALUES                ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
 # Only these argument types can be filled in by the user in a form field.
 ARG_UI: dict[ArgType, dict] = {
     ArgType.ADDRESS: {"type": "address", "placeholder": "0x… (42 characters)"},
@@ -107,7 +114,9 @@ BY_NAME: dict[str, FunctionSpec] = {s.name: s for s in REGISTRY}
 assert len(BY_INDEX) == len(REGISTRY) and len(BY_NAME) == len(REGISTRY), "duplicate registry entry"
 
 
-# ── generated artefacts ─────────────────────────────────────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                      GENERATED ARTEFACTS                      ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 def render_prompt_section() -> str:
     """Text block for the system prompt, e.g.
@@ -145,12 +154,8 @@ def _step_schema(s: FunctionSpec) -> dict:
 
 
 def output_json_schema(max_steps: int) -> dict:
-    """JSON schema passed to Ollama's `format` field (constrained decoding).
-
-    Keeps the existing {"0": step, "1": step, ...} format. Step "0" is required;
-    later steps are optional. Sequential-key and reference rules are still
-    enforced in approval.parse_transactions — the schema only guarantees shape.
-    """
+    """JSON schema for Ollama's `format` field: {"0": step, "1": step, ...}, step "0" required.
+    It only guarantees shape; ordering and reference rules are checked in approval.py."""
     step = {"anyOf": [_step_schema(s) for s in REGISTRY]}
     return {
         "type": "object",
@@ -161,8 +166,7 @@ def output_json_schema(max_steps: int) -> dict:
 
 
 def bind_handlers(eth) -> dict[int, callable]:
-    """Map fn_index -> bound EthInterface method. Fails loudly at startup if the
-    registry names a method the interface doesn't have."""
+    """Map fn_index -> bound EthInterface method. Raises at startup if a method is missing."""
     handlers = {}
     for s in REGISTRY:
         if s.handler is None:

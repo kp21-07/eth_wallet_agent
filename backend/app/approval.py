@@ -4,9 +4,9 @@
   canonicalise_txs()     placeholders substituted by type, every argument validated and
                          converted to a canonical value (lower-case address, int wei, ...)
   process_txs()          resolves $OUT_n references and runs the registered handlers
-  ApprovalManager        shows the user exactly what will be handed to their wallet
+  ApprovalManager        CLI approval: shows exactly what will be handed to the wallet
 
-(No spending policies yet: those come in the next pass.)
+Spending limits are enforced separately (policy.py, checked in server.py).
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ class ValidationError(ValueError):
 # ╚═══════════════════════════════════════════════════════════════╝
 
 ACTIVE_WALLET = "$ACTIVE_WALLET"
-MISSING = "?"  # the model marks a value the user didn't give; the UI asks for it in a form field
+MISSING = "?"  # a value the user didn't give; the UI asks for it in a form field
 OUT_RE = re.compile(r"\$OUT_(0|[1-9][0-9]*)")
 
 
@@ -149,10 +149,10 @@ def is_clarification(txs: list[ProposedTx]) -> bool:
     return len(txs) == 1 and txs[0].kind is Kind.CLARIFY
 
 
-# ── structured clarification: missing values filled in by the user ──────────
+# <----- [ Structured clarification: missing values filled in by the user ] ----->
 
 def plan_to_json(txs: list[ProposedTx]) -> str:
-    """The plan back in the model's own JSON format (raw / placeholder values, never real ones)."""
+    """The plan in the model's own JSON format (placeholder values, never real ones)."""
     out = {}
     for tx in txs:
         step = {"fn_index": tx.fn_idx, "fn_name": tx.fn_name}
@@ -166,9 +166,8 @@ def has_missing(txs: list[ProposedTx]) -> bool:
 
 
 def missing_fields(txs: list[ProposedTx], restore: Callable[[str], str]) -> list[dict]:
-    """Form fields for every step that has a missing value. Values the model already found are
-    included pre-filled (real addresses via `restore`), so the user sees the whole action.
-    `key` = "<step>.<arg>" (unique even when two steps miss the same kind of value)."""
+    """Form fields for every step with a missing value, plus the values the model already found
+    (pre-filled, real addresses via `restore`). `key` = "<step>.<arg>"."""
     fields = []
     for tx in txs:
         if MISSING not in tx.fn_args:
@@ -195,9 +194,8 @@ def missing_question(fields: list[dict]) -> str:
 def fill_missing(txs: list[ProposedTx], values: dict[str, str], redact: Callable[[str], str]) -> list[ProposedTx]:
     """Put the user's form values into the stored plan.
 
-    Every value is checked here by type (clear per-field errors) and again later by
-    canonicalise_txs. Addresses / hashes are redacted (`redact`, source "user") so the
-    plan keeps its placeholder form — the values never go to a model.
+    Each value is checked by type here (clear per-field errors) and again by canonicalise_txs.
+    Addresses / hashes are redacted so the plan keeps its placeholder form.
     """
     fields = {f["key"]: f for f in missing_fields(txs, restore=lambda r: r)}
     unknown = set(values) - set(fields)
@@ -236,7 +234,7 @@ def fill_missing(txs: list[ProposedTx], values: dict[str, str], redact: Callable
     return out
 
 
-# ── argument parsers (return canonical values) ──────────────────────────────
+# <----- [ Argument parsers (return canonical values) ] ----->
 
 ADDR = re.compile(r"0x[0-9a-fA-F]{40}")
 TXH = re.compile(r"0x[0-9a-fA-F]{64}")
@@ -281,8 +279,8 @@ def _identity(value: str, _t: ArgType) -> str:
 def canonicalise_txs(txs: list[ProposedTx], substitute: Substitute | None = None) -> list[ProposedTx]:
     """Substitute placeholders (by type) and validate every argument.
 
-    `substitute` is privacy.Redactor.substitute in the pipeline; it raises if the
-    model used a placeholder in the wrong slot or produced a raw address.
+    `substitute` is Redactor.substitute in the pipeline: it raises on a placeholder in the
+    wrong slot or a raw address the model was never given.
     """
     substitute = substitute or _identity
     out = []
@@ -312,7 +310,7 @@ def canonicalise_txs(txs: list[ProposedTx], substitute: Substitute | None = None
 
 
 # ╔═══════════════════════════════════════════════════════════════╗
-# ║                          EXECUTION                            ║
+# ║                           EXECUTION                           ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
 def process_txs(txs: list[ProposedTx], handlers: dict[int, Callable]) -> list[Any]:
@@ -336,6 +334,7 @@ def process_txs(txs: list[ProposedTx], handlers: dict[int, Callable]) -> list[An
 # ║                      USER APPROVAL (CLI)                      ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
+# Also used by server.py to show amounts.
 def wei_to_eth(wei: int) -> str:
     return format((Decimal(wei) / Decimal(10**18)).normalize(), "f")
 

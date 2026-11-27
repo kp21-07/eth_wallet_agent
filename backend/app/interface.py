@@ -1,14 +1,8 @@
 """EthInterface: the only module that talks to the Ethereum node.
 
-Design decisions:
-  * READ-ONLY + PREPARE only. This process never signs or broadcasts. Unsigned
-    transactions are handed to the user's own wallet (MetaMask in the browser,
-    see frontend/src/wallet.js), which shows its own confirmation and signs.
-    No key ever exists in the backend.
-  * Every public method here is referenced by name from registry.REGISTRY.
-    Arguments arrive already validated and canonicalised by approval.py
-    (addresses lower-case, amounts as int wei, tx hashes as 0x+64 hex).
-  * Return values are JSON-safe (int / str / dict of those).
+Reads and unsigned transactions only: nothing here signs or broadcasts, and no key exists
+in the backend. The user's wallet (MetaMask) signs. Public methods are called by name from
+registry.REGISTRY with arguments already validated by approval.py. Results are JSON-safe.
 """
 
 from decimal import Decimal
@@ -33,9 +27,9 @@ class EthInterface:
             raise ValueError("Invalid address")
         return Web3.to_checksum_address(address)
 
-#########################################################################################
-##                                   READ BALANCES                                     ##
-#########################################################################################
+    # ╔═══════════════════════════════════════════════════════════════╗
+    # ║                         READ BALANCES                         ║
+    # ╚═══════════════════════════════════════════════════════════════╝
 
     def read_balance_wei(self, address: str) -> int:
         return self.w3.eth.get_balance(self._checksum(address))
@@ -43,9 +37,9 @@ class EthInterface:
     def read_balance_eth(self, address: str) -> str:
         return _dec(self.w3.from_wei(self.read_balance_wei(address), "ether"))
 
-#########################################################################################
-##                                   GAS PRICES                                        ##
-#########################################################################################
+    # ╔═══════════════════════════════════════════════════════════════╗
+    # ║                  GAS PRICE AND FEE ESTIMATES                  ║
+    # ╚═══════════════════════════════════════════════════════════════╝
 
     def read_gas_price_wei(self) -> int:
         return self.w3.eth.gas_price
@@ -64,18 +58,15 @@ class EthInterface:
 
     @staticmethod
     def _estimable(transaction: dict) -> dict:
-        # Only the fields that affect execution; fee caps are irrelevant for estimation.
+        # Only the fields that affect execution; fee caps don't matter for an estimate.
         return {k: transaction[k] for k in ("from", "to", "value", "data") if k in transaction}
 
-#########################################################################################
-##                            PREPARE ETH TRANSACTION                                  ##
-#########################################################################################
+    # ╔═══════════════════════════════════════════════════════════════╗
+    # ║                    PREPARE ETH TRANSACTION                    ║
+    # ╚═══════════════════════════════════════════════════════════════╝
 
     def prepare_eth_transaction(self, source_address: str, target_address: str, value_wei: int) -> dict:
-        """Build an UNSIGNED EIP-1559 transfer. Never signs or sends.
-
-        The nonce is deliberately left out: the user's wallet assigns it.
-        """
+        """Build an UNSIGNED EIP-1559 transfer. No nonce: the user's wallet assigns it."""
         if type(value_wei) is not int or value_wei <= 0:
             raise ValueError("prepare_eth_transaction: value_wei must be a positive integer")
 
@@ -104,9 +95,9 @@ class EthInterface:
                 request[field] = hex(request[field])
         return request
 
-#########################################################################################
-##                             TRANSACTION QUERYING                                    ##
-#########################################################################################
+    # ╔═══════════════════════════════════════════════════════════════╗
+    # ║                      TRANSACTION LOOKUPS                      ║
+    # ╚═══════════════════════════════════════════════════════════════╝
 
     def read_transaction_details(self, transaction_hash: str) -> dict:
         try:

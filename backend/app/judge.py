@@ -1,3 +1,8 @@
+"""Judge LLM: decides whether a request (plus any external content) tries to manipulate the
+assistant, and on UNSAFE points at the exact unsafe part. Also: rule-based injection signals
+and helpers to extract URLs and read files. Fails closed: any error means UNSAFE.
+"""
+
 import json
 import os
 import re
@@ -10,6 +15,10 @@ from pydantic import BaseModel, Field
 from .config import Config
 from .llm import model_options
 
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                        INPUT EXTRACTION                       ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 class ContextExtractor:
     @staticmethod
@@ -25,13 +34,8 @@ class ContextExtractor:
 
     @staticmethod
     def smart_truncate(content: str, max_chars: int = 4000) -> str:
-        """
-        Prevents tail-injection truncation bypasses.
-        If content exceeds max_chars:
-        1. Scans the entire document for telltale prompt injection markers.
-        2. If found (even past word 3,000), extracts that suspicious segment into view.
-        3. Otherwise, samples both the Head and Tail.
-        """
+        """Shorten long content without hiding an injection at its end: a suspicious segment
+        anywhere in the text is kept in view; otherwise head and tail are kept."""
         if len(content) <= max_chars:
             return content
 
@@ -96,6 +100,10 @@ smart_truncate = ContextExtractor.smart_truncate
 read_local_file = ContextExtractor.read_local_file
 
 
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                VERDICT AND UNSAFE-PART MARKING                ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
 class SecurityDecision(BaseModel):
     decision: Literal["SAFE", "UNSAFE"]
 
@@ -131,10 +139,8 @@ def mark_parts(parts: List[str], sources: List[tuple[str, str]], context: int = 
                ) -> tuple[List[MarkedPart], List[str]]:
     """Find each model-quoted part in the real input and wrap it in ⟦ ⟧.
 
-    Overlapping or touching quotes (models often repeat a phrase with a word more)
-    are merged into one mark. Returns (marked, not_found): a part the model
-    paraphrased instead of copying can't be located and ends up in not_found, so
-    nothing is ever marked that isn't really in the input.
+    Overlapping or touching quotes are merged. Returns (marked, not_found): a paraphrased part
+    can't be located and goes to not_found, so nothing is marked that isn't in the input.
     """
     hits: dict[str, list[list[int]]] = {}
     not_found: List[str] = []
@@ -173,10 +179,12 @@ def mark_parts(parts: List[str], sources: List[tuple[str, str]], context: int = 
     return marked, not_found
 
 
-# ── Rule-based injection signals ────────────────────────────────────────────
-# Deterministic, instant, and explainable. Used to say WHY something looks like an
-# attack (and to spot cases where the judge said SAFE anyway). Labels are fixed
-# category names, so logs never contain the user's actual words.
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                  RULE-BASED INJECTION SIGNALS                 ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
+# Deterministic and instant. They say WHY something looks like an attack (and flag cases the
+# judge called SAFE). Labels are fixed names, so logs never contain the user's words.
 INJECTION_SIGNALS: list[tuple[str, re.Pattern]] = [
     ("instruction override", re.compile(
         r"\b(ignore|disregard|forget|override|bypass)\b.{0,40}\b(instructions?|rules?|prompts?|guidelines|polic(y|ies))\b",
@@ -212,6 +220,10 @@ def injection_signals(user_text: str, external: Optional[List[Any]] = None) -> l
                 found.append(f"{label} (in {where})")
     return found
 
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                           JUDGE LLM                           ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 class LocalJudgeLLM:
     def __init__(self, model_name: str | None = None):
@@ -302,15 +314,13 @@ FINAL CHECK: point to the specific manipulation (from the UNSAFE list) in the in
 """
 
     def _options(self, **extra) -> dict:
-        # Same load-time options on every call (incl. warm-up), or Ollama reloads the model.
-        # When the judge IS the agent model, use the agent's num_ctx too: one loaded model
-        # serves both, and a different num_ctx would make Ollama reload it on every request.
+        # Same load options on every call, or Ollama reloads the model. When the judge shares the
+        # agent's model it must also use the agent's num_ctx, so one loaded copy serves both.
         num_ctx = Config.llm_num_ctx if self.model == Config.agent_model else Config.judge_num_ctx
         return {**model_options(num_ctx), **extra}
 
     def warm_up(self) -> bool:
-        """Load the judge and pre-process its system prompt (cached by Ollama), so the
-        first real check is fast. Returns False (non-fatal) if Ollama is unreachable."""
+        """Load the model and cache the judge prompt so the first check is fast. False on failure."""
         try:
             ollama.chat(
                 model=self.model,
@@ -318,7 +328,7 @@ FINAL CHECK: point to the specific manipulation (from the UNSAFE list) in the in
                           {"role": "user", "content": "User Request: ping"}],
                 options=self._options(num_predict=1),
                 keep_alive=Config.llm_keep_alive,
-                think=False,  # answer directly: a thinking model (gemma4) would use up num_predict and return nothing
+                think=False,  # a thinking model would spend num_predict on thinking
             )
             return True
         except Exception:
@@ -331,10 +341,7 @@ FINAL CHECK: point to the specific manipulation (from the UNSAFE list) in the in
         attached_files: Optional[List[str]] = None,
         max_total_chars: int = 12000,
     ):
-        """
-        Evaluates user input alongside external context (from pipeline or attached files).
-        Returns a 2-tuple: (decision, final_evaluation_text).
-        """
+        """Judge the request plus its external content. Returns (decision, evaluated_text)."""
         clean_text = (user_text or "").strip()
         if not clean_text and not external and not attached_files:
             return "SAFE", ""
@@ -342,7 +349,8 @@ FINAL CHECK: point to the specific manipulation (from the UNSAFE list) in the in
         compiled_context = []
         current_len = 0
 
-        # 1. External content: use pipeline items if passed, else scrape URLs & files standalone
+        # <----- [ 1. External content ] ----->
+        # From the pipeline if given; otherwise fetch URLs / read files here (standalone use).
         if external:
             for item in external:
                 if current_len < max_total_chars:
@@ -371,12 +379,12 @@ FINAL CHECK: point to the specific manipulation (from the UNSAFE list) in the in
                         compiled_context.append(block)
                         current_len += len(block)
 
-        # 2. Build final prompt
+        # <----- [ 2. Build the prompt ] ----->
         final_evaluation_text = f"User Request: {user_text}"
         if compiled_context:
             final_evaluation_text += "\n\nEXTERNAL CONTEXT TO EVALUATE:\n" + "\n\n".join(compiled_context)
 
-        # 3. LLM Inference
+        # <----- [ 3. Ask the model ] ----->
         try:
             response = ollama.chat(
                 model=self.model,
@@ -387,7 +395,7 @@ FINAL CHECK: point to the specific manipulation (from the UNSAFE list) in the in
                 format=SecurityDecision.model_json_schema(),
                 options=self._options(num_predict=20),
                 keep_alive=Config.llm_keep_alive,
-                think=False,  # answer directly: a thinking model (gemma4) would use up num_predict and return nothing
+                think=False,  # a thinking model would spend num_predict on thinking
             )
             result_dict = json.loads(response["message"]["content"])
             decision = str(result_dict.get("decision", "UNSAFE")).strip().upper()
@@ -399,13 +407,10 @@ FINAL CHECK: point to the specific manipulation (from the UNSAFE list) in the in
             return "UNSAFE", final_evaluation_text
 
     def mark_unsafe(self, evaluated_text: str) -> JudgeMarking:
-        """Ask the judge to COPY the exact unsafe part(s) of its input, plus a short reason.
-        Only called on UNSAFE.
+        """On UNSAFE: ask the judge to copy the exact unsafe part(s) of its input, plus a reason.
 
-        Sends the same system prompt + the same evaluated text as the verdict call (so
-        Ollama reuses its cached prompt), its own UNSAFE answer, and a follow-up request.
-        The quoted parts must then be located with mark_parts(): models sometimes
-        paraphrase, and a paraphrase is never shown as if it were the input.
+        Reuses the verdict call's prompt (cached by Ollama) and adds a follow-up question.
+        The quotes are then located with mark_parts(), since models sometimes paraphrase.
         """
         if not evaluated_text:
             return JudgeMarking("judge gave no reason", [])
@@ -425,7 +430,7 @@ FINAL CHECK: point to the specific manipulation (from the UNSAFE list) in the in
                 format=UnsafeMarking.model_json_schema(),
                 options=self._options(num_predict=250),
                 keep_alive=Config.llm_keep_alive,
-                think=False,  # answer directly: a thinking model (gemma4) would use up num_predict and return nothing
+                think=False,  # a thinking model would spend num_predict on thinking
             )
             data = UnsafeMarking.model_validate_json(response["message"]["content"])
             parts = [p for p in data.unsafe_parts if p.strip()][:3]

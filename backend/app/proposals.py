@@ -1,22 +1,17 @@
-"""Approval requests ("proposals") waiting for the user.
+"""Approval requests ("proposals") and structured clarifications waiting for the user.
 
-A proposal stores the EXACT unsigned transaction the approval layer built. The UI
-only ever sends back an id + the typed amount, never transaction fields, so the
-user cannot be tricked into approving one thing while another is executed.
+A proposal stores the exact unsigned tx the approval layer built. The UI only sends back an id
+and the typed amount, never tx fields, so the user can't approve one thing and sign another.
 
-Lifecycle:  pending -> authorised -> submitted -> confirmed | failed
-            (authorised -> pending again on wallet error or a dropped nonce-gap tx;
-             -> stuck if a nonce-gap tx could not be dropped; -> mismatch if the wallet changed the tx)
-               |  ^          |
-               |  +----------+  (wallet error / user rejected in MetaMask)
-               +-> cancelled / expired
-Each authorisation is single-use; a signed proposal can never be authorised again.
-Spending limits are enforced in begin_authorise through the `guard` callback (see server.py).
+Lifecycle: pending -> authorised -> submitted -> confirmed | failed
+  authorised -> pending   wallet error / user rejected / nonce-gap tx dropped
+  authorised -> stuck     nonce-gap tx could not be dropped
+  authorised -> mismatch  the wallet signed something else
+  pending -> cancelled    cancelled or expired
+Each authorisation is single-use. Spending limits run in begin_authorise via `guard`.
 
-Persistence: given a Database (app/db.py), every change is written through (inside the same lock
-as the change for authorisations, so "spent today" is on disk before the tx goes to the wallet)
-and everything is loaded back at startup. The chat card of a proposal is the same dict as the
-message in the session; server.py re-links them after loading (see `relink`).
+With a Database every change is written through and loaded back at startup; server.py
+re-links each proposal with its chat card (`relink`).
 """
 
 from __future__ import annotations
@@ -30,6 +25,10 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
 from .approval import ProposedTx
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                           PROPOSALS                           ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 PROPOSAL_TTL = 15 * 60  # seconds a proposal stays valid
 
@@ -61,8 +60,7 @@ class Proposal:
     status: str = "pending"
     created_at: float = field(default_factory=time.time)
     tx_hash: str | None = None
-    # Set when authorised, cleared when back to pending. While set, the value counts toward
-    # the daily limit (see ProposalStore._spent_since).
+    # Set when authorised, cleared when back to pending. While set it counts toward the daily limit.
     authorised_at: float | None = None
 
     @property
@@ -75,8 +73,7 @@ class ProposalStore:
         self._lock = threading.Lock()
         self._items: dict[str, Proposal] = {}
         self._db = db
-        # Called with the session id after a status change: the chat card (message) changed too,
-        # so server.py saves that session.
+        # Called with the session id after a status change (the chat card changed too).
         self.on_change = on_change
         if db is not None:
             for data in db.load_proposals():
@@ -92,8 +89,8 @@ class ProposalStore:
             return list(self._items.values())
 
     def relink(self, p: Proposal, message: dict) -> None:
-        """After loading: share the session's message dict again so status updates reach the chat.
-        The copy saved with the proposal is written on every change, so it wins over the chat's."""
+        """After loading, share the chat's message dict again so status updates reach the chat.
+        The copy saved with the proposal is the newest, so it wins."""
         message.update(p.message)
         p.message = message
 
@@ -114,19 +111,16 @@ class ProposalStore:
     def set_status(self, p: Proposal, status: str) -> None:
         p.status = status
         p.message["status"] = status
-        # Back to pending (wallet rejected, nonce-gap tx dropped): nothing was sent, so it no
-        # longer counts toward the daily limit. It counts again if re-authorised.
+        # Back to pending: nothing was sent, so it no longer counts toward the daily limit.
         if status == "pending":
             p.authorised_at = None
         self.save(p)
         if self.on_change is not None:
             self.on_change(p.session_id)
 
-    # Wei committed since `since`, for the daily limit. Every proposal authorised in the window
-    # counts (submitted, confirmed, stuck, mismatch, and cancelled after authorising, since the
-    # wallet may still have sent it) except "failed": a reverted tx moves no ETH. Authorised but
-    # not yet signed counts too, or two payments approved back to back could each pass alone
-    # and together exceed the limit. Caller holds self._lock; spent_since() is the locked form.
+    # Wei committed since `since`, for the daily limit: every proposal authorised in the window
+    # (even if not signed yet, or cancelled after authorising) except "failed", since a reverted
+    # tx moves no ETH. Caller holds self._lock; spent_since() is the locked form.
     def _spent_since(self, since: float, exclude: str | None = None) -> int:
         return sum(int(p.tx["value"], 16) for p in self._items.values()
                    if p.id != exclude and p.authorised_at is not None and p.authorised_at >= since
@@ -140,9 +134,8 @@ class ProposalStore:
                         window: float = 24 * 3600) -> Proposal:
         """Atomically move pending -> authorised (single-use).
 
-        `guard(p, spent_wei)` runs inside the lock, just before the status change, and
-        raises ProposalError to refuse. The limit check and the status change must be one
-        atomic step, otherwise two parallel requests could both pass the daily limit.
+        `guard(p, spent_wei)` runs inside the lock and raises ProposalError to refuse, so two
+        parallel requests can't both pass the daily limit.
         """
         with self._lock:
             p = self.get(pid)
@@ -163,11 +156,13 @@ class ProposalStore:
             if guard is not None:  # spending limits (server.py)
                 guard(p, self._spent_since(time.time() - window, exclude=p.id))
             p.authorised_at = time.time()  # from now on it counts toward the daily limit
-            self.set_status(p, "authorised")  # saves: the reservation is on disk before we answer
+            self.set_status(p, "authorised")  # saved before we answer
             return p
 
 
-# ── structured clarifications (a partial plan waiting for the user's form) ──
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                   STRUCTURED CLARIFICATIONS                   ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 CLARIFICATION_TTL = 15 * 60
 
@@ -176,7 +171,7 @@ CLARIFICATION_TTL = 15 * 60
 class Clarification:
     id: str
     session_id: str
-    plan: list            # ProposedTx with "?" in the missing slots (placeholder form)
+    plan: list            # ProposedTx list with "?" in the missing slots
     fields: list[dict]
     tainted: bool
     message: dict = field(default_factory=dict)  # the chat message (kept in sync)
@@ -198,7 +193,7 @@ class ClarificationStore:
             for data in db.load_clarifications():
                 data["plan"] = [ProposedTx(**tx) for tx in data["plan"]]
                 c = Clarification(**data)
-                if c.status == "answering":  # the backend stopped mid-answer: let the user retry
+                if c.status == "answering":  # stopped mid-answer: let the user retry
                     c.status = "open"
                     c.message["status"] = "open"
                 self._items[c.id] = c
@@ -212,7 +207,7 @@ class ClarificationStore:
             return list(self._items.values())
 
     def relink(self, c: Clarification, message: dict) -> None:
-        message.update(c.message)  # includes the status ("answering" was reset to "open" on load)
+        message.update(c.message)  # includes the status (reset to "open" on load if needed)
         c.message = message
 
     def add(self, **kw: Any) -> Clarification:

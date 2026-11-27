@@ -1,10 +1,9 @@
-"""HTTP API for the React frontend. The contract is documented in frontend/src/api.js.
+"""HTTP API for the React frontend (contract: frontend/src/api.js).
 
     cd backend && uv run uvicorn app.server:app --port 8000
 
-The server never signs. It runs the pipeline, stores proposals (exact unsigned
-txs), re-checks them when the user authorises, and verifies the tx the wallet
-broadcast against what was authorised.
+The server never signs. It runs the pipeline, stores proposals (exact unsigned txs), re-checks
+them when the user authorises, and verifies the tx the wallet broadcast against what was authorised.
 """
 
 from __future__ import annotations
@@ -39,30 +38,32 @@ from .privacy import RedactionError, Redactor, find_secrets, get_logger
 from .proposals import ClarificationStore, ProposalError, ProposalStore, action_hash
 from .registry import bind_handlers
 
-# LOG_LEVEL=DEBUG also shows LLM latencies/token counts and the audit-log mirror.
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                             SETUP                             ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
+# LOG_LEVEL=DEBUG also shows LLM timings / token counts and the audit-log mirror.
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper(),
                     format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
-logging.getLogger("httpx").setLevel(logging.WARNING)  # the ollama client logs every HTTP call
+logging.getLogger("httpx").setLevel(logging.WARNING)  # the ollama client logs every call
 log = get_logger("app.server")
 
 w3 = Web3(HTTPProvider(Config.rpc_url))
 eth = EthInterface(w3)
 handlers = bind_handlers(eth)
 judge = LocalJudgeLLM(Config.judge_model)
-# Local SQLite file (Config.data_db): chats, proposals (= spending history), clarifications,
-# audit log. Every change is written through, and everything is loaded back below.
+# Local SQLite file: chats, proposals (= spending history), clarifications, audit log.
 db = Database(Config.data_db)
 # A status change also changes the chat card, so the stores save that session too.
 store = ProposalStore(db, on_change=lambda sid: _save_session(sid))
 clarifications = ClarificationStore(db, on_change=lambda sid: _save_session(sid))
 audit_log = AuditLog(db)
-# The signed policy is loaded from Config.policy_file. A tampered or foreign-signed file is
-# refused: the defaults apply and the refusal is recorded in the audit log.
+# A tampered or foreign-signed policy file is refused: defaults apply and the refusal is audited.
 policy = PolicyStore(owner=Config.active_wallet, path=Config.policy_file or None)
 if policy.load_error:
     log.warning("%s", policy.load_error)
     audit_log.add("BLOCKED", "policy", policy.load_error)
-SPEND_WINDOW = 24 * 3600  # "max per day" is a rolling 24-hour window, not a calendar day
+SPEND_WINDOW = 24 * 3600  # "max per day" is a rolling 24 h window
 
 
 def _spent_today(exclude: str | None = None) -> int:
@@ -81,12 +82,13 @@ INJECTION_HINT_RE = re.compile(
     r"approve|you are now|assistant[,:]|override", re.I)
 
 
-def warm_up_models() -> None:
-    """Load the model(s) and pre-process both system prompts before serving requests,
-    so the first user request hits Ollama's prompt cache instead of a cold model.
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                            STARTUP                            ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
-    When the judge and the agent use the same model (the default), Ollama keeps ONE copy in
-    RAM: the first call loads it, the second only processes the agent's system prompt."""
+def warm_up_models() -> None:
+    """Load the model(s) and cache both system prompts before serving requests.
+    When judge and agent share a model (the default), Ollama keeps one copy in RAM."""
     shared = Config.judge_model == Config.agent_model
     if shared:
         log.info("judge and agent share %s: one copy in RAM (load + two system prompts)", Config.agent_model)
@@ -108,9 +110,8 @@ def warm_up_models() -> None:
 
 
 def reconcile_submitted() -> None:
-    """After a restart: a proposal left "submitted" (the backend stopped while waiting for the
-    receipt) is checked against the chain once. Mined -> confirmed / failed; still unknown ->
-    left as submitted. Best effort: a node that is down is not an error here."""
+    """After a restart, check proposals left "submitted" against the chain once.
+    Best effort: unknown txs stay submitted, and a node that is down is not an error."""
     for p in store.all():
         if p.status != "submitted" or not p.tx_hash:
             continue
@@ -145,7 +146,7 @@ async def lifespan(_app):
     gpu = "CPU only" if Config.llm_num_gpu == 0 else f"num_gpu={Config.llm_num_gpu or 'auto'}"
     log.info("warming up models (%s, keep_alive=%s) — the API starts when this finishes...",
              gpu, Config.llm_keep_alive)
-    await asyncio.to_thread(warm_up_models)  # blocks startup: no request ever waits on a cold model
+    await asyncio.to_thread(warm_up_models)  # no request waits on a cold model
     log.info("models ready — accepting requests")
     yield
 
@@ -165,7 +166,9 @@ async def log_refusals(request: Request, exc: HTTPException):
     return await http_exception_handler(request, exc)
 
 
-# ── sessions (persisted in db; see _load_state) ─────────────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                            SESSIONS                           ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 sessions: dict[str, dict] = {}
 
@@ -185,8 +188,8 @@ def _session(sid: str) -> dict:
 
 
 def _save_session(sid: str) -> None:
-    """Write one session to the db: chat messages + its placeholder map + the agent's redacted
-    history (both live in other modules, keyed by the same session id)."""
+    """Save one session: messages, its placeholder map and the agent's redacted history
+    (the last two live in pipeline.py / agent.py under the same session id)."""
     s = sessions.get(sid)
     if s is None or not db.enabled:
         return
@@ -196,8 +199,8 @@ def _save_session(sid: str) -> None:
 
 
 def _load_state() -> None:
-    """Restore sessions (with their placeholder maps and agent history) and re-link each
-    proposal / clarification with its chat card, so status changes keep updating the chat."""
+    """Restore sessions (with placeholder maps and agent history) and re-link each proposal /
+    clarification with its chat card, so status changes keep updating the chat."""
     for row in db.load_sessions():
         sid = row["id"]
         sessions[sid] = {"id": sid, "seq": row["seq"], "title": row["title"], "created_at": row["created_at"],
@@ -223,7 +226,9 @@ if not sessions:
     _new_session()
 
 
-# ── request bodies ──────────────────────────────────────────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                         REQUEST BODIES                        ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 class UserMessageRequest(BaseModel):
     text: str
@@ -255,7 +260,9 @@ class ResultRequest(BaseModel):
     error: str | None = None
 
 
-# ── helpers turning pipeline results into UI messages ───────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                PIPELINE RESULTS TO UI MESSAGES                ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 def _chain_id() -> int | None:
     try:
@@ -274,12 +281,11 @@ def _signal_kinds(text: str) -> list[str]:
 
 
 def _untrusted_message(item: dict, judge_verdict: dict | None, blocked: bool) -> dict:
-    # One entry per line AND per sentence, so a page scraped as one long line still
-    # shows (and highlights) just the offending sentence.
+    # Split by line and sentence, so a one-line page still highlights just the bad sentence.
     lines = [seg.strip() for ln in item["text"].splitlines()
              for seg in re.split(r"(?<=[.!?])\s+", ln) if seg.strip()][:40]
     verdict = judge_verdict or {}
-    # Parts the JUDGE marked as unsafe in this source (already verified to be in the input).
+    # Parts the judge marked as unsafe in this source (verified to be in the input).
     parts = [p["display"] for p in verdict.get("unsafe_parts", []) if p["where"] == item["source"]]
     rxs = [rx for rx in (_span_regex(p) for p in parts) if rx]
 
@@ -333,8 +339,8 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
          else "recipient taken from untrusted content — double-check it (warning)", "ok": True},
         {"name": f"chain matches node ({NETWORKS.get(tx['chainId'], tx['chainId'])})", "ok": chain_ok},
     ]
-    # Spending limits as check rows, so a payment that will be refused is visible on the card.
-    # Display only: authorise_proposal checks again and is the actual gate.
+    # Limits as check rows, so a payment that will be refused shows on the card.
+    # Display only: authorise_proposal is the actual gate.
     checks += policy.check(value, _spent_today())
     warning = ("recipient address came from " + source[len("external:"):] +
                " — confirm it with the recipient through another channel") if from_external else None
@@ -418,7 +424,9 @@ def _audit_result(sid: str, result: dict) -> None:
         audit_log.add("VALIDATED", sid, f"read-only: {fns}")
 
 
-# ── endpoints ───────────────────────────────────────────────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                API: WALLET, SESSIONS, MESSAGES                ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 @app.get("/api/wallet")
 def get_wallet():
@@ -443,7 +451,7 @@ def get_sessions():
 
 @app.post("/api/sessions")
 def create_session():
-    s = _new_session()  # saved
+    s = _new_session()
     return {"id": s["id"], "title": s["title"]}
 
 
@@ -459,9 +467,8 @@ def post_message(sid: str, payload: UserMessageRequest):
     if not text:
         raise HTTPException(400, "empty message")
 
-    # Store the user message BEFORE the (slow) pipeline runs, so it is already in the chat if the
-    # user switches sessions or the backend stops meanwhile. The same secret check as the
-    # pipeline's gate runs first: a key or seed phrase is never kept, not even for a moment.
+    # Store the message before the slow pipeline runs, so it survives a session switch or a
+    # restart. The secret check runs first: a key or seed phrase is never kept.
     withheld = bool(find_secrets(text))
     user_message = {"type": "user", "text": "[withheld: looked like a key or seed phrase]" if withheld else text}
     session["messages"].append(user_message)
@@ -478,18 +485,22 @@ def post_message(sid: str, payload: UserMessageRequest):
         raise
 
     if "secret_gate" in result["trace"]:
-        user_message["text"] = "[withheld: looked like a key or seed phrase]"  # belt and braces
+        user_message["text"] = "[withheld: looked like a key or seed phrase]"  # in case the gate saw more
     elif session["title"].startswith("new-"):
         session["title"] = "-".join(re.findall(r"[a-z0-9]+", text.lower())[:3]) or session["title"]
 
     _audit_result(sid, result)
     replies = _replies_for(sid, result)
     session["messages"] += replies
-    _save_session(sid)  # replies + the placeholder map and agent history this turn changed
+    _save_session(sid)  # replies, placeholder map and agent history
     log.info("[%s] → sent %d reply message(s) to the UI: %s", result["trace"].get("request_id", sid),
              len(replies), ", ".join(r["type"] for r in replies))
     return {"replies": replies}
 
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                         API: PROPOSALS                        ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 @app.post("/api/proposals/{pid}/cancel")
 def cancel_proposal(pid: str):
@@ -542,15 +553,14 @@ def review_proposal(pid: str):
         mismatches.append(f"proposal is {p.status}")
     if p.expired:
         mismatches.append("proposal expired")
-    # The policy or the daily total may have changed since the proposal was made: list any
-    # limit failure here so the user sees why signing will be refused.
+    # Limits may have changed since the proposal was made: show why signing would be refused.
     mismatches += ["spending limit: " + c["name"] for c in policy.check(value, _spent_today(exclude=pid))
                    if not c["ok"]]
 
     tainted_source = p.message.get("tainted_source")
     return {
         "id": p.id,
-        # The model only ever saw placeholders: this column shows exactly what it wrote.
+        # Exactly what the model wrote (it only saw placeholders).
         "proposed": {"amount": model_amount, "asset": "ETH", "to": p.model_args.get("target_address")},
         "authorised": {"amount": wei_to_eth(value), "asset": "ETH", "to": tx["to"], "times": "once"},
         "will_sign": {"amount": wei_to_eth(value), "asset": "ETH",
@@ -558,7 +568,7 @@ def review_proposal(pid: str):
                       "to_address": tx["to"]},
         "all_match": not mismatches,
         "mismatches": mismatches,
-        # only above the policy's typed_confirm_above_eth ("type the amount to confirm above")
+        # only above the policy's typed_confirm_above_eth
         "require_typed_amount": policy.requires_typed_confirm(value),
         "tainted": p.tainted,
         "tainted_source": tainted_source,
@@ -576,8 +586,7 @@ def authorise_proposal(pid: str, payload: AuthoriseRequest):
              "single-use", pid)
     value = int(p.tx["value"], 16)
     typed_text = payload.typed_amount.strip()
-    # The typed amount is required only above typed_confirm_above_eth; if the user typed one
-    # anyway, it must still match.
+    # Typed amount: required above typed_confirm_above_eth, and must match whenever given.
     if policy.requires_typed_confirm(value) or typed_text:
         try:
             typed = parse_eth_amount(typed_text)
@@ -590,8 +599,7 @@ def authorise_proposal(pid: str, payload: AuthoriseRequest):
     if p.tx["from"].lower() != Config.active_wallet.lower():
         raise HTTPException(409, "active wallet changed since this proposal was made")
 
-    # Spending-limit gate. Runs inside the store lock (begin_authorise) so the daily total can't
-    # be raced. 403: the user's own signed policy forbids this payment.
+    # Spending-limit gate. Runs inside the store lock so the daily total can't be raced.
     def within_limits(prop, spent_wei):
         failed = [c["name"] for c in policy.check(int(prop.tx["value"], 16), spent_wei) if not c["ok"]]
         if failed:
@@ -659,13 +667,15 @@ def proposal_result(pid: str, payload: ResultRequest):
         raise HTTPException(409, "the signed transaction does NOT match what you authorised: "
                                  + ", ".join(mismatches))
 
-    # ── Nonce check: a nonce ahead of the chain can never be mined (MetaMask out of sync) ──
+    # <----- [ Nonce check ] ----->
+    # A nonce ahead of the chain can never be mined (MetaMask out of sync).
     if onchain.get("blockNumber") is None:
         chain_nonce = w3.eth.get_transaction_count(onchain["from"], "latest")
         if onchain["nonce"] > chain_nonce:
             _handle_nonce_gap(p, payload.tx_hash, onchain["nonce"], chain_nonce)  # raises
 
-    # ── Wait for the receipt: only a mined, successful tx counts as done ──
+    # <----- [ Wait for the receipt ] ----->
+    # Only a mined, successful tx counts as done.
     log.info("[proposal %s] ▶ tx matches what you authorised — waiting for it to be mined (max %.0fs)",
              pid, Config.receipt_timeout)
     store.set_status(p, "submitted")
@@ -703,12 +713,11 @@ def proposal_result(pid: str, payload: ResultRequest):
 
 
 def _handle_nonce_gap(p, tx_hash: str, tx_nonce: int, chain_nonce: int) -> None:
-    """The wallet used a nonce ahead of the chain (typically: anvil restarted without
-    --state, MetaMask still remembers the old chain). The tx sits in the node's queue and
-    would execute LATER, by surprise, once the gap is filled. Drop it if the node allows
-    (anvil), so the user can safely sign again; otherwise mark it stuck."""
+    """The wallet used a nonce ahead of the chain (e.g. anvil restarted without --state). The tx
+    would sit in the node's queue and execute later by surprise. Drop it if the node allows
+    (anvil) so the user can sign again; otherwise mark it stuck."""
     dropped = False
-    if _chain_id() == 31337:  # local anvil only: dev-node admin method
+    if _chain_id() == 31337:  # anvil-only admin method
         try:
             w3.provider.make_request("anvil_dropTransaction", [tx_hash])
             dropped = True
@@ -721,11 +730,11 @@ def _handle_nonce_gap(p, tx_hash: str, tx_nonce: int, chain_nonce: int) -> None:
     audit_log.add("BLOCKED", p.id, f"wallet out of sync: used nonce {tx_nonce}, chain expects {chain_nonce}"
                   + (" · stuck tx dropped" if dropped else ""))
     if dropped:
-        store.set_status(p, "pending")  # never executed and can't execute later: safe to sign again
+        store.set_status(p, "pending")  # can never execute: safe to sign again
         raise HTTPException(409, f"Your wallet is out of sync with this chain (it used nonce {tx_nonce}, "
                                  f"the chain expects {chain_nonce}), so nothing was sent. The stuck transaction "
                                  f"was removed. {fix}")
-    store.set_status(p, "stuck")  # NOT re-signable: the queued tx could still execute later
+    store.set_status(p, "stuck")  # not re-signable: it could still execute
     raise HTTPException(409, f"Your wallet is out of sync with this chain (nonce {tx_nonce}, chain expects "
                              f"{chain_nonce}). The transaction is stuck and may execute later. Cancel it in "
                              f"MetaMask before trying again. {fix}")
@@ -738,9 +747,11 @@ def _get(pid: str):
         raise HTTPException(e.status_code, str(e))
 
 
-# ── permissions & limits ────────────────────────────────────────────────────
-# Policy updates are verified (wallet signature + version).
-# Limits are enforced at authorise time and persisted to Config.policy_file. Grants are STUBS.
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                  API: PERMISSIONS AND LIMITS                  ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
+# Policy updates need the wallet's signature and the next version. Grants are stubs.
 
 @app.get("/api/policy")
 def get_policy():
@@ -750,7 +761,7 @@ def get_policy():
 @app.post("/api/policy")
 def save_policy(payload: PolicyRequest):
     try:
-        version = policy.update(payload.message, payload.signature)  # also writes the policy file
+        version = policy.update(payload.message, payload.signature)  # also saves it
     except PolicyError as e:
         audit_log.add("BLOCKED", "policy", f"policy update refused: {e}")
         raise HTTPException(e.status_code, str(e))
@@ -777,10 +788,12 @@ def answer_grant_request(rid: str, action: str):
     raise HTTPException(404, GRANTS_STUB_MSG)
 
 
-# ── privacy ─────────────────────────────────────────────────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                          API: PRIVACY                         ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 def _privacy_ledger() -> dict:
-    """Who can see what, for how THIS backend actually works with the current settings."""
+    """Who can see what, with the current settings."""
     logs_addr = "shortened" if audit_log.redact else "yes"
     return {
         "parties": ["local model", "local node", "logs", "public chain", "websites you link"],
@@ -814,19 +827,20 @@ def get_audit_log():
     return audit_log.entries()
 
 
-# ── structured clarification answers ────────────────────────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║             API: STRUCTURED CLARIFICATION ANSWERS             ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 @app.post("/api/clarifications/{cid}/answer")
 def answer_clarification(cid: str, payload: ClarificationAnswer):
-    """The user filled in the missing fields. The stored partial plan is completed and run
-    WITHOUT another LLM call; the typed values go straight into the strict validators."""
+    """Complete the stored partial plan with the user's values and run it, with no LLM call."""
     try:
         c = clarifications.take(cid)
     except ProposalError as e:
         raise HTTPException(e.status_code, str(e))
     session = _session(c.session_id)
     log.info("[clarification %s] ▶ user answered %d field(s)", cid, len(payload.values))
-    with pipeline_lock:  # shares the session's placeholder mapping and agent memory
+    with pipeline_lock:  # shares the session's placeholder map and agent memory
         try:
             result = complete_clarification(c.session_id, c.plan, payload.values, handlers, tainted=c.tainted)
         except (ValidationError, RedactionError) as e:
@@ -836,7 +850,7 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
             clarifications.reopen(c)
             raise
     c.message["values"] = dict(payload.values)  # so a reloaded chat shows what was entered
-    clarifications.done(c)  # saves the clarification (with the values) and the session
+    clarifications.done(c)  # saves the clarification and the session
     labels = [f["label"] for f in c.fields if f["key"] in payload.values]
     audit_log.add("CLARIFIED", c.id, "user filled in: " + ", ".join(labels), "user")
     _audit_result(c.session_id, result)

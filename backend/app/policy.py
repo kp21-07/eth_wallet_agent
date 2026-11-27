@@ -1,19 +1,14 @@
 """User spending policy (permissions page).
 
-What works:
-  * the policy can only be changed by a message SIGNED in the user's wallet
-    (EIP-191 personal_sign, recovered here; nothing on-chain, no gas)
-  * version must be exactly current + 1 (an old signed policy can't be replayed)
-  * limits are read ONLY from the signed message and strictly validated
-  * limits are enforced: server.py checks them when a proposal is made, on the review
-    screen, and again at authorise time (the actual gate)
-  * persisted to Config.policy_file as signed message + signature, re-verified on load
+Changed only by a message signed in the user's wallet (EIP-191 personal_sign, no gas), with
+version = current + 1 so an old one can't be replayed. Limits come only from the signed message.
+Enforced in server.py at proposal time, on the review screen and at authorise (the real gate).
+Saved as message + signature and re-verified on load.
 
-STUB (not implemented yet):
-  * only_address_book: no address book exists yet, so enabling it blocks every payment
-    (fail closed) rather than being silently ignored
-  * block_unlimited_approvals: stored only; there is no ERC-20 approve() action yet
-  * grants / standing permissions (see server.py /api/grants)
+Not implemented yet:
+  * only_address_book: no address book exists, so it blocks every payment (fail closed)
+  * block_unlimited_approvals: stored only; there is no ERC-20 approve() action
+  * grants / standing permissions (server.py /api/grants is a stub)
 """
 
 from __future__ import annotations
@@ -49,8 +44,7 @@ class PolicyError(Exception):
         self.status_code = status_code
 
 
-# Limits are ETH decimal strings, tx values are int wei. Decimal keeps the conversion exact
-# (ETH_RE allows at most 18 decimals, so nothing is ever rounded).
+# Limits are ETH strings, tx values are int wei. Decimal keeps this exact (max 18 decimals).
 def eth_to_wei(eth: str) -> int:
     return int(Decimal(eth) * 10**18)
 
@@ -65,7 +59,7 @@ class PolicyStore:
     version: int = 1
     limits: dict = field(default_factory=lambda: dict(DEFAULT_LIMITS))
     path: str | None = None        # signed policy file; None = memory only (tests)
-    load_error: str | None = None  # why the saved file was rejected at startup (server.py audits it)
+    load_error: str | None = None  # why the saved file was rejected at startup
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def __post_init__(self):
@@ -94,8 +88,7 @@ class PolicyStore:
             raise PolicyError("daily limit cannot be lower than the per-transaction limit")
         return limits
 
-    # Shared by update() and _load(): a policy read from disk must pass exactly the same
-    # format and signature checks as one sent by the browser.
+    # Used by update() and _load(): a saved policy passes the same checks as a new one.
     def _verify(self, message: str, signature: str) -> tuple[int, dict]:
         lines = message.split("\n")
         if len(lines) != 3 or lines[0] != HEADER or not re.fullmatch(r"version: [0-9]+", lines[1]):
@@ -120,11 +113,12 @@ class PolicyStore:
             self.version, self.limits = version, limits
         return version
 
-    # ── persistence ─────────────────────────────────────────────────────────
-    # Only the signed message + signature are stored and the limits are re-derived on load,
-    # so a hand-edited file fails the signature check and DEFAULT_LIMITS are used instead.
-    # Known gap: anyone who can write the file can restore an OLDER policy the user signed
-    # (rollback); preventing that needs the latest version recorded outside the file.
+    # ╔═══════════════════════════════════════════════════════════════╗
+    # ║                          PERSISTENCE                          ║
+    # ╚═══════════════════════════════════════════════════════════════╝
+
+    # Only message + signature are stored; a hand-edited file fails the signature check.
+    # Known gap: whoever can write the file can restore an older policy the user signed.
 
     def _save(self, message: str, signature: str) -> None:
         if not self.path:
@@ -132,7 +126,7 @@ class PolicyStore:
         folder = os.path.dirname(self.path) or "."
         try:
             os.makedirs(folder, exist_ok=True)
-            # temp file + atomic rename: a crash never leaves a half-written policy
+            # temp file + rename: a crash never leaves a half-written policy
             fd, tmp = tempfile.mkstemp(dir=folder, prefix=".policy-")
             with os.fdopen(fd, "w") as f:
                 json.dump({"message": message, "signature": signature}, f)
@@ -159,10 +153,12 @@ class PolicyStore:
         except PolicyError as e:
             self.load_error = f"policy file rejected ({e}) — using defaults"
 
-    # ── enforcement ─────────────────────────────────────────────────────────
-    # check() returns rows in the proposal-check format ({"name", "ok"}), so a failed limit
-    # shows up as a red row on the chat card with no frontend change.
-    # spent_wei = value already committed in the spending window (ProposalStore.spent_since).
+    # ╔═══════════════════════════════════════════════════════════════╗
+    # ║                          ENFORCEMENT                          ║
+    # ╚═══════════════════════════════════════════════════════════════╝
+
+    # Returns proposal-check rows ({"name", "ok"}): a failed limit shows as a red row on the card.
+    # spent_wei = value already committed in the spending window.
 
     def check(self, value_wei: int, spent_wei: int) -> list[dict]:
         with self._lock:
@@ -176,7 +172,7 @@ class PolicyStore:
              "ok": spent_wei + value_wei <= daily},
         ]
         if limits["only_address_book"]:
-            # Fail closed: the setting promises a restriction that cannot be checked yet.
+            # Fail closed: this restriction can't be checked yet.
             checks.append({"name": "only address-book recipients — no address book yet, "
                                    "turn this setting off to pay anyone", "ok": False})
         return checks

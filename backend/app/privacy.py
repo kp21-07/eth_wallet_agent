@@ -1,17 +1,14 @@
 """Privacy controls.
 
-1. Secret gate      find_secrets()   - refuse input that looks like a private key or seed
-                                       phrase BEFORE it reaches the judge, the LLM or a log.
-2. Redaction        Redactor         - the LLM never sees real addresses / tx hashes. They are
-                                       swapped for <ADDR_n> / <TX_n> placeholders and swapped
-                                       back by plain code, only into arguments of the matching
-                                       type. A raw address in model output is rejected: the
-                                       model never saw one, so it must have been fabricated.
-3. Log scrubbing    redact_for_log() / RedactingFilter - logs never hold secrets or full addresses.
-4. Safe fetching    safe_fetch()     - external content is fetched with SSRF guards and size
-                                       limits, and is always marked as untrusted.
+1. Secret gate   find_secrets()    input that looks like a key or seed phrase is refused before
+                                   it reaches a model or a log
+2. Redaction     Redactor          models see <ADDR_n> / <TX_n> instead of real values; code puts
+                                   them back only into arguments of the matching type, and a raw
+                                   address in model output is rejected as fabricated
+3. Log scrubbing redact_for_log()  logs never hold secrets or full addresses
+4. Safe fetching safe_fetch()      external content is fetched with SSRF guards and size limits
 
-These are heuristics: see CHANGES.md "Known limitations".
+These are heuristics; see CHANGES.md "Known limitations".
 """
 
 from __future__ import annotations
@@ -30,7 +27,9 @@ from .config import Config
 from .judge import smart_truncate
 from .registry import ArgType
 
-# ── patterns ────────────────────────────────────────────────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                            PATTERNS                           ║
+# ╚═══════════════════════════════════════════════════════════════╝
 ADDR_RE = re.compile(r"(?<![0-9a-zA-Z])0x[0-9a-fA-F]{40}(?![0-9a-zA-Z])")
 TX_RE = re.compile(r"(?<![0-9a-zA-Z])0x[0-9a-fA-F]{64}(?![0-9a-zA-Z])")
 BARE_HEX64_RE = re.compile(r"(?<![0-9a-zA-Z])[0-9a-fA-F]{64}(?![0-9a-zA-Z])")
@@ -48,7 +47,9 @@ except Exception:  # pragma: no cover - eth_account ships with web3
     _BIP39 = set()
 
 
-# ── 1. secret gate ──────────────────────────────────────────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                         1. SECRET GATE                        ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 def _has_mnemonic(text: str) -> bool:
     """12+ consecutive BIP-39 words = probably a seed phrase."""
@@ -71,7 +72,7 @@ def find_secrets(text: str) -> list[str]:
         return []
     kinds = set()
     if BARE_HEX64_RE.search(text):
-        kinds.add("possible_private_key")  # 64 hex with no 0x: how keys are usually exported
+        kinds.add("possible_private_key")  # 64 hex without 0x: how keys are usually exported
     if SENSITIVE_WORDS_RE.search(text) and ANY_HEX64_RE.search(text):
         kinds.add("possible_private_key")  # "my private key is 0x..."
     if _has_mnemonic(text):
@@ -79,7 +80,9 @@ def find_secrets(text: str) -> list[str]:
     return sorted(kinds)
 
 
-# ── 2. placeholder redaction ────────────────────────────────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                    2. PLACEHOLDER REDACTION                   ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 class RedactionError(ValueError):
     """Model output referenced a value it was never given, or used it in the wrong slot."""
@@ -122,7 +125,7 @@ class Redactor:
         )
 
     def to_dict(self) -> dict:
-        """Plain-JSON form for app/db.py (the session's placeholder map survives a restart)."""
+        """Plain-JSON form, saved by db.py so the map survives a restart."""
         return {"entries": [[e.placeholder, e.value, e.source] for e in self.entries.values()],
                 "counters": dict(self._counters)}
 
@@ -160,13 +163,14 @@ class Redactor:
         if PLACEHOLDER_RE.search(value):
             raise RedactionError(f"placeholder embedded inside {arg_type.value} argument")
         if TX_RE.search(value) or ADDR_RE.search(value):
-            # The model only ever saw placeholders, so a raw value was invented
-            # (or copied from an injection that slipped past redaction).
+            # The model only saw placeholders, so a raw value was invented or injected.
             raise RedactionError(f"model produced a raw {arg_type.value} it was never given")
         return value
 
 
-# ── 3. log scrubbing ────────────────────────────────────────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                        3. LOG SCRUBBING                       ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 def _short(m: re.Match) -> str:
     s = m.group(0)
@@ -196,7 +200,9 @@ def get_logger(name: str) -> logging.Logger:
     return logger
 
 
-# ── 4. safe fetching of untrusted external content ──────────────────────────
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║             4. SAFE FETCHING OF UNTRUSTED CONTENT             ║
+# ╚═══════════════════════════════════════════════════════════════╝
 
 class FetchError(Exception):
     pass
