@@ -91,9 +91,8 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
           break;
         }
         case "/cancel": {
-          // Open = not cancelled and not already sent.
-          const isOpen = (m) =>
-            m.type === "proposal" && !["cancelled", "submitted", "confirmed"].includes(m.status);
+          // Open = still pending (not yet handed to the wallet); the backend refuses the rest.
+          const isOpen = (m) => m.type === "proposal" && (m.status || "pending") === "pending";
           const open = messages.filter(isOpen);
           for (const proposal of open) await cancelProposal(proposal.id);
           setMessages((old) => old.map((m) => (isOpen(m) ? { ...m, status: "cancelled" } : m)));

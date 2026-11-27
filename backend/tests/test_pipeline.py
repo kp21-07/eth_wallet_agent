@@ -1,17 +1,6 @@
 """Pipeline wiring with fake judge / agent / chain, so it runs without Ollama or anvil."""
 
 import json
-import sys
-from unittest.mock import MagicMock
-
-try:
-    import web3
-except ModuleNotFoundError:
-    _mock_w3 = MagicMock()
-    _mock_w3.is_address.return_value = True
-    _mock_w3.to_checksum_address = lambda a: a.lower()
-    sys.modules["web3"] = _mock_w3
-    sys.modules["web3.exceptions"] = MagicMock()
 
 import pytest
 

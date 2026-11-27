@@ -22,3 +22,10 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+# Plain `pytest` runs the offline suite only. `pytest -m live` = needs Ollama; `pytest -m chain` = needs anvil.
+addopts = "-m 'not live and not chain'"
+markers = [
+    "live: needs a running Ollama with the configured model (real judge / agent)",
+    "chain: needs a running anvil node",
+]
+xfail_strict = true

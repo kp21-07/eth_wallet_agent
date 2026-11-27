@@ -401,7 +401,7 @@ function ProposalMessage({ message, onReview, onCancel }) {
         </div>
       )}
 
-      {!cancelled && !done && (
+      {status === "pending" && (
         <div className="mt-4 flex gap-2">
           <button
             onClick={() => onReview(message)}

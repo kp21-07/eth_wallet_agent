@@ -17,3 +17,6 @@ tags
 
 # Local anvil chain state (make run-anvil)
 .anvil/
+
+# Experimental prompt runs (make test-prompt)
+backend/tests/results/*_prompt_test.json

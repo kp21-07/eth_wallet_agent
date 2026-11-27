@@ -506,8 +506,11 @@ def post_message(sid: str, payload: UserMessageRequest):
 @app.post("/api/proposals/{pid}/cancel")
 def cancel_proposal(pid: str):
     p = _get(pid)
-    if p.status in ("signed",):
-        raise HTTPException(409, "already signed")
+    if p.status == "authorised":
+        # handed to MetaMask: cancelling here could leave a signed tx untracked
+        raise HTTPException(409, "waiting for your wallet — reject it in MetaMask instead")
+    if p.status != "pending":
+        raise HTTPException(409, f"this payment is already {p.status} and can't be cancelled")
     store.set_status(p, "cancelled")
     audit_log.add("BLOCKED", pid, "proposal cancelled", "user")
     log.info("[proposal %s] cancelled by the user — can no longer be authorised", pid)

@@ -1,0 +1,31 @@
+# Offline test suite on every push / pull request: no Ollama, no anvil, no network.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Offline tests (unit, API, persistence, privacy, security suite)
+        run: uv run pytest -q
+      - name: Security results (offline)
+        run: uv run python -m tests.security.run --mode offline
+      - name: Agent benchmark dry run (expected plans parse)
+        run: uv run python tests/run_benchmark.py --mock
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: security-results
+          path: backend/tests/results/security_offline.*

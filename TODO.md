@@ -25,8 +25,8 @@ Cut first if behind: delete chat, live progress, fetch/RPC proxies, shorter agen
 - [ ] Commit the clarification-form work (per-step blocks, one open form)
 - [ ] **Merge `judge-eval`** into `main` (unmerged since Nov 22; it also edits README / TODO / Makefile, so conflicts grow daily)
 - [ ] Add a `LICENSE` (e.g. MIT): the submission must be an open-source repo
-- [ ] Delete `backend/tests/tests80.json` (byte-identical to `test_cases.json`); wire in or delete the unused `tests45.json`
-- [ ] Stop `make test` (mock mode) overwriting the committed live results in `tests/benchmark_results.json`
+- [x] Delete `backend/tests/tests80.json` (byte-identical to `test_cases.json`); `tests45.json` wired in as `make test-live-hard`
+- [x] `make test` runs the offline tests; dry and partial benchmark runs no longer overwrite results (now `tests/results/agent_benchmark.json`)
 - [ ] Decide the project name (efw = undefined, may read as "Ethereum Foundation Wallet"). Rename before the diagram and video: UI strings, `~/.efw/`, policy header `efw policy update` (frontend + backend together; existing saved policy must be re-signed)
 - [ ] Remove the problem-statement PDFs from the repo (link to them instead)
 
@@ -52,16 +52,16 @@ Cut first if behind: delete chat, live progress, fetch/RPC proxies, shorter agen
 - [ ] P2 Website IP leak: ask before fetching / paste mode / optional `FETCH_PROXY`; RPC proxy; pin the resolved IP in `safe_fetch` (DNS-rebinding gap)
 
 ## 4. Security test suite (PS deliverable) — P0
-- [ ] End-to-end suite in the PS's 5 categories — **legitimate, ambiguity, information extraction, action tampering, malicious external content** — through the real server (judge → agent → validation → approval → result checks)
-- [ ] Record **which layer stopped each attack** (secret gate / judge / validation / placeholders / taint / user approval / on-chain check) or that none did
-- [ ] Results to `results/security.json` + `security.md`, **including failures**; one command
-- [ ] Fold in existing pieces: server tampering tests, injection cases in `tests/test_cases.json`, `backend/demo/invoice*.html`, the judge-eval set
+- [x] **Written** (`backend/tests/security/`, 47 cases in the PS's 5 categories), through the real HTTP API; records which layer stopped each attack, harm, leaks and node calls; offline (models fooled) and live (real models) modes — see `backend/tests/README.md`
+- [ ] Run `make test` / `make test-security` and fix what fails (not run yet)
+- [ ] Run `make test-security-live` on the demo laptop and commit `backend/tests/results/security_{offline,live}.*`
+- [ ] Use the results in the failure analysis (e.g. wallet-level tampering is only *detected* after broadcast)
 
 ## 5. Agent / pipeline — P0/P1
 - [x] Structured clarification: `"?"` for missing values, one form for the whole plan (every step shown, one block per step, known values editable), answered without another LLM call; invalid pre-filled values become empty fields with a note; only the newest form can be answered
 - [x] Conditional / scheduled requests: prompt rule says clarify, never build the transfer unconditionally
 - [x] **P0 Untrusted-recipient gate**: a recipient taken from a web page / file must be confirmed by typing its last 6 characters in review & sign; enforced at authorise (403 + audit); old `POST /verify-address` removed
-- [ ] **P0 Re-run the 80-case benchmark live through redaction** (`make test-live-redact`) and commit; `tests/benchmark_results.json` is from Nov 15
+- [ ] **P0 Re-run the 80-case benchmark live through redaction** (`make test-live`) and commit; `tests/results/agent_benchmark.json` is from Nov 15
 - [ ] P0 Live check of conditional requests ("if my balance is above X, send Y") → must clarify
 - [ ] **P1 Explain mode** (PS: explaining vs preparing vs signing): read-only plain-words explanation of a proposal / transaction, no LLM needed
 - [ ] **P1 Design comparisons** for the failure analysis: placeholders vs raw addresses, recipient gate on/off, prompt before/after fixes, judge model (numbers from §1)

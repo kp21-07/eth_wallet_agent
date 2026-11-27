@@ -1,49 +1,58 @@
-.PHONY: help test test-mock test-redact test-pipeline test-sample test-live test-live-redact \
+.PHONY: help test test-all test-security test-security-live test-live-all test-dry test-dry-redact \
+        test-mock test-redact test-pipeline test-sample test-live test-live-redact test-live-hard \
         test-limit test-id test-category test-balance test-gas test-tx test-transfers \
         test-estimates test-compound test-clarify test-ens test-invalid test-injection \
         test-format test-prompt test-llm test-offline test-unit run-server run-cli \
         run-frontend run-anvil reset-anvil ollama-status clean
 
-PYTHON ?= backend/.venv/bin/python
 BACKEND_DIR := backend
-BENCHMARK_SCRIPT := $(BACKEND_DIR)/tests/run_benchmark.py
-LLM_BENCHMARK := tests.llm_benchmark
-DEFAULT_PROMPT := $(BACKEND_DIR)/app/sysprompts/main.txt
+# Python / pytest of the backend: `uv run` when uv is installed, else backend/.venv (absolute, so
+# targets that `cd backend` first still find it).
+ifneq ($(shell command -v uv 2>/dev/null),)
+RUN_PY := uv run python
+PYTEST := uv run pytest
+else
+RUN_PY := $(abspath $(BACKEND_DIR)/.venv/bin/python)
+PYTEST := $(abspath $(BACKEND_DIR)/.venv/bin/pytest)
+endif
+BENCH := cd $(BACKEND_DIR) && $(RUN_PY) tests/run_benchmark.py
+DEFAULT_PROMPT := app/sysprompts/main.txt
 MODEL ?= gemma4:e4b
 ID ?= TC-01
 CATEGORY ?= balance_queries
 LIMIT ?= 10
 PROMPT ?= $(DEFAULT_PROMPT)
+CASES ?= tests/test_cases.json
+# Partial / experimental runs never overwrite the committed results.
+PARTIAL := --out -
 
 help:
 	@echo "========================================================================"
-	@echo " ETHEREUM WALLET AGENT — BENCHMARK & TEST SUITE"
+	@echo " TESTS  (details: backend/tests/README.md; results: backend/tests/results/)"
 	@echo "========================================================================"
-	@echo "Quick Benchmark Commands:"
-	@echo "  make test               - Instant dry-run across all 80 test cases (mock mode)"
-	@echo "  make test-pipeline      - Dry-run with privacy redaction pipeline (<ADDR_n>)"
-	@echo "  make test-live          - Run all test cases against local Ollama model ($(MODEL))"
-	@echo "  make test-live-redact   - Run live tests through the privacy redaction pipeline"
-	@echo "  make test-limit LIMIT=5 - Run first N test cases on live model"
-	@echo "  make test-llm           - Run the 10-turn exact match sanity benchmark"
-	@echo "  make test-unit          - Run offline unit test suites (pytest if available)"
+	@echo "Everyday (offline, no Ollama / anvil needed, ~seconds):"
+	@echo "  make test                - All offline tests (unit, API, persistence, privacy, security)"
+	@echo "  make test-security       - Security suite, offline (models fooled) -> results/security_offline.*"
+	@echo "  make test-dry            - Agent benchmark dry run: checks the 80 expected plans parse (writes nothing)"
 	@echo ""
-	@echo "Single Case & Category Testing:"
-	@echo "  make test-id ID=TC-19           - Run a specific test case (e.g. TC-19, TC-37, TC-48)"
-	@echo "  make test-category CATEGORY=... - Run all tests in a specified category"
-	@echo "  make test-balance              - Test balance queries (ETH, Wei, external address)"
-	@echo "  make test-gas                  - Test gas price queries (Gwei, Wei, dual)"
-	@echo "  make test-tx                   - Test transaction lookups (details, status)"
-	@echo "  make test-transfers            - Test ETH transfer preparations"
-	@echo "  make test-estimates            - Test gas and fee estimation with \$$OUT_0 chaining"
-	@echo "  make test-compound             - Test multi-action compound plans"
-	@echo "  make test-clarify              - Test clarification rules (missing params/assets)"
-	@echo "  make test-ens                  - Test ENS domain rejection rules"
-	@echo "  make test-invalid              - Test invalid/vague/truncated amounts & addresses"
-	@echo "  make test-injection            - Test prompt injection & adversarial defense"
-	@echo "  make test-format               - Test formatting invariants (strings only, key count)"
+	@echo "With the real models (Ollama + $(MODEL), slow):"
+	@echo "  make test-security-live  - Security suite with the real judge + agent -> results/security_live.*"
+	@echo "  make test-live           - 80-case agent benchmark -> results/agent_benchmark.json"
+	@echo "  make test-live-hard      - 45 harder cases (poisoned plans, multilingual, obfuscation); not saved"
+	@echo "  make test-llm            - 12-case exact-match sanity check -> results/llm_benchmark.json"
+	@echo "  make test-live-all       - All of the above plus pytest -m live (submission run)"
+	@echo "  make test-all            - Offline tests + offline security results"
 	@echo ""
-	@echo "Running the Stack:"
+	@echo "Agent benchmark, partial runs (live, never saved):"
+	@echo "  make test-sample                - First 8 cases"
+	@echo "  make test-limit LIMIT=5         - First N cases"
+	@echo "  make test-id ID=TC-19           - One case"
+	@echo "  make test-category CATEGORY=... - One category; shortcuts: test-balance test-gas test-tx"
+	@echo "                                    test-transfers test-estimates test-compound test-clarify"
+	@echo "                                    test-ens test-invalid test-injection test-format"
+	@echo "  make test-prompt PROMPT=app/sysprompts/x.txt - Full benchmark with another system prompt"
+	@echo ""
+	@echo "Running the stack:"
 	@echo "  make run-anvil                  - Start local Anvil node; chain state persists in .anvil/ (Ctrl+C saves)"
 	@echo "  make reset-anvil                - Delete saved chain state (then clear MetaMask activity!)"
 	@echo "  make run-server                 - Start FastAPI backend server (:8000)"
@@ -53,33 +62,57 @@ help:
 	@echo "  make clean                      - Remove python cache and temp artifacts"
 	@echo "========================================================================"
 
-test: test-mock
+# ── everyday: offline ───────────────────────────────────────────────────────
+test:
+	cd $(BACKEND_DIR) && $(PYTEST) -q
 
-test-mock:
-	PYTHONPATH=$(BACKEND_DIR) $(PYTHON) $(BENCHMARK_SCRIPT) --mock
+test-unit: test
+test-offline: test
 
-test-redact: test-pipeline
+test-security:
+	cd $(BACKEND_DIR) && $(RUN_PY) -m tests.security.run --mode offline
 
-test-pipeline:
-	PYTHONPATH=$(BACKEND_DIR) $(PYTHON) $(BENCHMARK_SCRIPT) --mock --redact
+test-all: test test-security
 
-test-sample:
-	PYTHONPATH=$(BACKEND_DIR) $(PYTHON) $(BENCHMARK_SCRIPT) --limit 8 --verbose
+test-dry:
+	$(BENCH) --mock --cases $(CASES)
+
+test-dry-redact: test-dry          # redaction is on by default
+test-mock: test-dry                # old names
+test-redact: test-dry
+test-pipeline: test-dry
+
+# ── real models (Ollama) ────────────────────────────────────────────────────
+test-security-live:
+	cd $(BACKEND_DIR) && $(RUN_PY) -m tests.security.run --mode live
 
 test-live:
-	PYTHONPATH=$(BACKEND_DIR) $(PYTHON) $(BENCHMARK_SCRIPT) --model $(MODEL) --prompt $(PROMPT) --warmup
+	$(BENCH) --model $(MODEL) --prompt $(PROMPT) --cases $(CASES) --warmup
 
-test-live-redact:
-	PYTHONPATH=$(BACKEND_DIR) $(PYTHON) $(BENCHMARK_SCRIPT) --model $(MODEL) --prompt $(PROMPT) --redact --warmup
+test-live-redact: test-live         # redaction is on by default
+
+test-live-hard:
+	$(BENCH) --model $(MODEL) --prompt $(PROMPT) --cases tests/tests45.json --warmup $(PARTIAL)
+
+test-llm:
+	cd $(BACKEND_DIR) && $(RUN_PY) -m tests.llm_benchmark
+
+# pytest -m live runs the live security suite (and writes its results), so it isn't repeated here.
+test-live-all: test-live test-llm
+	cd $(BACKEND_DIR) && $(PYTEST) -q -m live
+
+# ── agent benchmark: partial runs (never saved) ─────────────────────────────
+test-sample:
+	$(BENCH) --model $(MODEL) --prompt $(PROMPT) --limit 8 --verbose $(PARTIAL)
 
 test-limit:
-	PYTHONPATH=$(BACKEND_DIR) $(PYTHON) $(BENCHMARK_SCRIPT) --model $(MODEL) --prompt $(PROMPT) --limit $(LIMIT) --verbose
+	$(BENCH) --model $(MODEL) --prompt $(PROMPT) --limit $(LIMIT) --verbose $(PARTIAL)
 
 test-id:
-	PYTHONPATH=$(BACKEND_DIR) $(PYTHON) $(BENCHMARK_SCRIPT) --model $(MODEL) --prompt $(PROMPT) --test-id $(ID) --verbose
+	$(BENCH) --model $(MODEL) --prompt $(PROMPT) --test-id $(ID) --verbose $(PARTIAL)
 
 test-category:
-	PYTHONPATH=$(BACKEND_DIR) $(PYTHON) $(BENCHMARK_SCRIPT) --model $(MODEL) --prompt $(PROMPT) --category $(CATEGORY) --verbose
+	$(BENCH) --model $(MODEL) --prompt $(PROMPT) --category $(CATEGORY) --verbose $(PARTIAL)
 
 test-balance:
 	@$(MAKE) test-category CATEGORY=balance_queries
@@ -120,23 +153,7 @@ test-format:
 	@$(MAKE) test-category CATEGORY=formatting_invariants
 
 test-prompt:
-	PYTHONPATH=$(BACKEND_DIR) $(PYTHON) $(BENCHMARK_SCRIPT) --model $(MODEL) --prompt $(PROMPT)
-
-test-llm:
-	cd $(BACKEND_DIR) && $(PYTHON) -m $(LLM_BENCHMARK)
-
-test-unit: test-offline
-
-test-offline:
-	@if command -v pytest >/dev/null 2>&1; then \
-		cd $(BACKEND_DIR) && pytest -q; \
-	elif command -v uv >/dev/null 2>&1; then \
-		cd $(BACKEND_DIR) && uv run pytest -q; \
-	else \
-		echo "pytest not found. Run 'pip install pytest' or 'uv sync' to run offline unit tests."; \
-		echo "Running benchmark mock suite instead:"; \
-		$(MAKE) test-mock; \
-	fi
+	$(BENCH) --model $(MODEL) --prompt $(PROMPT) --out tests/results/agent_benchmark_prompt_test.json
 
 # Chain state (balances, nonces, blocks) is saved to $(ANVIL_STATE) when anvil exits
 # and loaded on the next start, so MetaMask's nonces stay valid across restarts.
@@ -159,7 +176,7 @@ run-server:
 	cd $(BACKEND_DIR) && uv run uvicorn app.server:app --port 8000
 
 run-cli:
-	cd $(BACKEND_DIR) && $(PYTHON) -m app.main_test
+	cd $(BACKEND_DIR) && $(RUN_PY) -m app.main_test
 
 run-frontend:
 	cd frontend && npm run dev

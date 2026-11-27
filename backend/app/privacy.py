@@ -249,7 +249,7 @@ def safe_fetch(url: str) -> ExternalContent:
     try:
         with requests.get(
             url,
-            headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html,text/plain,application/json"},
+            headers={"User-Agent": Config.fetch_user_agent, "Accept": "text/html,text/plain,application/json"},
             timeout=Config.fetch_timeout,
             allow_redirects=False,  # a redirect could point at a private address
             stream=True,

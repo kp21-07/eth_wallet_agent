@@ -214,7 +214,7 @@ def query_model(
 def main():
     parser = argparse.ArgumentParser(description="System Prompt Benchmark Suite for Ethereum Wallet Agent")
     parser.add_argument("--model", type=str, default="gemma4:e4b", help="Ollama model name")
-    parser.add_argument("--prompt", type=str, default="sysprompts/main.txt", help="Path to system prompt file")
+    parser.add_argument("--prompt", type=str, default="app/sysprompts/main.txt", help="Path to system prompt file")
     parser.add_argument("--cases", type=str, default="tests/test_cases.json", help="Path to test cases file")
     parser.add_argument("--url", type=str, default="http://localhost:11434/api/chat", help="Ollama chat API endpoint")
     parser.add_argument("--category", type=str, default=None, help="Filter tests by category")
@@ -229,7 +229,9 @@ def main():
     parser.add_argument("--schema", action=argparse.BooleanOptionalAction, default=True,
                         help="Constrain output with the app.registry JSON schema like production (default: on)")
     parser.add_argument("--warmup", action="store_true", help="Warm up the model before running benchmark")
-    parser.add_argument("--out", type=str, default=os.path.join(CURRENT_DIR, "benchmark_results.json"), help="Output results file")
+    parser.add_argument("--out", type=str, default=None,
+                        help="Output results file (default: tests/results/agent_benchmark.json for live runs; "
+                             "mock runs write nothing unless --out is given; '-' = don't save)")
     parser.add_argument("--verbose", "-v", action="store_true", help="Print detailed outputs and failures")
     parser.add_argument("--timeout", type=int, default=300, help="Per-request timeout in seconds")
     parser.add_argument("--num-ctx", type=int, default=DEFAULT_NUM_CTX,
@@ -241,15 +243,14 @@ def main():
         sys.exit("ERROR: --redact/--schema need the app package, which could not be imported "
                  "(missing deps?). Use the backend environment (`uv run`), or pass --no-redact --no-schema.")
 
-    # Determine prompt path fallback: check app/sysprompts/main.txt if default sysprompts/main.txt not found directly
-    prompt_file = args.prompt
-    if not os.path.isabs(prompt_file):
-        app_prompt = os.path.join(BACKEND_DIR, "app", "sysprompts", "main.txt")
-        root_prompt = os.path.join(BACKEND_DIR, "sysprompts", "main.txt")
-        if os.path.exists(app_prompt):
-            prompt_file = app_prompt
-        elif os.path.exists(root_prompt):
-            prompt_file = root_prompt
+    # The prompt given with --prompt (relative to where you ran it, or to backend/). This used to
+    # be replaced by the default prompt whenever the path was relative, so A/B runs silently
+    # tested the default prompt.
+    prompt_file = resolve_path(args.prompt)
+    if not os.path.exists(prompt_file):
+        sys.exit(f"ERROR: system prompt not found: {args.prompt}")
+    if args.out is None and not args.mock:
+        args.out = os.path.join(CURRENT_DIR, "results", "agent_benchmark.json")
 
     system_prompt = load_system_prompt(prompt_file)
     all_cases = load_test_cases(args.cases)
@@ -431,6 +432,9 @@ def main():
         "results": results
     }
 
+    if args.out in (None, "-"):  # dry run or partial run: nothing to keep
+        print("Not saved (dry or partial run; pass --out FILE to keep the results).\n")
+        return
     try:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         with open(args.out, "w", encoding="utf-8") as f:
