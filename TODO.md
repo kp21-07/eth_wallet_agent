@@ -10,7 +10,7 @@ Owners are placeholders — fill in.
 |---|---|
 | Nov 27 | Housekeeping (§0) |
 | Nov 28 | Untrusted-recipient gate (§5); start the security suite (§4); live 80-case benchmark re-run (§5) |
-| Nov 29 | Finish the security suite; grants decision (§2); explain mode (§5) |
+| Nov 29 | Finish the security suite; "only address-book recipients" via contacts (§2); explain mode (§5) |
 | Nov 30 | Privacy items (§3); design-comparison runs for the failure analysis (§9) |
 | Dec 1 | One-command app (§7); clean-clone test on another machine; collect the failures to report |
 | Dec 2 | **Code freeze EOD**; diagram; draft the failure analysis |
@@ -41,7 +41,8 @@ Cut first if behind: delete chat, live progress, fetch/RPC proxies, shorter agen
 ## 2. Permissions — P0
 - [x] Policy enforced: per-tx limit, rolling 24 h daily limit, typed confirm above a threshold; checked at proposal, review and authorise (the gate), atomically under the store lock
 - [x] Signed policy persisted (message + signature, re-verified on load); daily spend history persisted, so a restart can't reset it
-- [ ] **Ongoing permissions** (the PS names them): implement one grant type (e.g. "≤ X ETH/day to one address for N days", revocable, enforced by the same check), **or** hide the grants section and explain the decision in the README. `/api/grants` is a stub today
+- [x] Grants removed for now (API, UI, mock); moved to P1 below
+- [ ] **P1 Ongoing permissions ("grants")**, back burner: one revocable type created by a wallet signature (e.g. "≤ X ETH/day to a contact until a date"), enforced by the same limit check; skips only the typed confirmation, never MetaMask. Until then the README explains why every payment is authorised on its own
 - [ ] Hide or relabel "block unlimited approvals" (no ERC-20 `approve()` action exists, so it does nothing)
 - [x] Contact book: "pay Alice" → `@Alice` → lookup, user confirms name + address; unknown names are asked for and saved (`app/contacts.py`)
 - [ ] Enforce `only_address_book` against the contact book (still fails closed); contacts page to list / delete contacts

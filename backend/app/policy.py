@@ -8,7 +8,7 @@ Saved as message + signature and re-verified on load.
 Not implemented yet:
   * only_address_book: no address book exists, so it blocks every payment (fail closed)
   * block_unlimited_approvals: stored only; there is no ERC-20 approve() action
-  * grants / standing permissions (server.py /api/grants is a stub)
+  * standing permissions ("grants"): not built, see TODO.md (P1)
 """
 
 from __future__ import annotations

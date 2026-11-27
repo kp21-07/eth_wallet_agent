@@ -213,7 +213,7 @@ def test_secret_is_not_stored_in_history(client, monkeypatch):
     assert "withheld" in client.get("/api/sessions/s1/messages").json()[0]["text"]
 
 
-# ── policy / grants / privacy / audit log ──────────────────────────────────
+# ── policy / privacy / audit log ──────────────────────────────────
 
 from eth_account import Account
 from eth_account.messages import encode_defunct
@@ -333,12 +333,6 @@ def test_policy_is_saved_and_signature_rechecked_on_load(tmp_path):
 
     missing = PolicyStore(owner=OWNER.address, path=str(tmp_path / "efw" / "none.json"))
     assert missing.load_error is None and missing.limits == DEFAULT_LIMITS        # first run: defaults, no error
-
-
-def test_grants_are_stubbed(client):
-    assert client.get("/api/grants").json() == {"requests": [], "active": []}
-    assert client.post("/api/grants/g1/revoke", json={}).status_code == 404
-    assert client.post("/api/grants/requests/g9/approve", json={}).status_code == 404
 
 
 def test_privacy_ledger_follows_log_setting(client):

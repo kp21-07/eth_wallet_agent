@@ -86,7 +86,7 @@ Chats (messages, the `<ADDR_n>` placeholder map, the model's redacted history), 
 - A proposal you authorised before a restart can still be signed in MetaMask afterwards; one left "submitted" is checked against the chain at startup.
 
 ## Other pages
-- **permissions** (`/permissions`): change limits. Saving opens MetaMask to *sign* the policy (no gas). The backend checks the signer and the version, and **enforces** the limits at authorise time (max per transaction, rolling 24 h total, typed confirmation above a threshold). Grants are empty (a stub); "only address-book recipients" blocks every payment (no address book yet).
+- **permissions** (`/permissions`): change limits. Saving opens MetaMask to *sign* the policy (no gas). The backend checks the signer and the version, and **enforces** the limits at authorise time (max per transaction, rolling 24 h total, typed confirmation above a threshold). There are no standing permissions ("grants"); "only address-book recipients" still blocks every payment (not yet connected to the contact book).
 - **privacy** (`/privacy`): who can see what (follows the log-redaction toggle) and the live audit log of everything you just did.
 
 ## Is the API reachable?

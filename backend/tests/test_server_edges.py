@@ -1,5 +1,5 @@
 """HTTP API edge cases not covered by test_server.py: unknown ids, offline node, wrong chain,
-expiry, bad tx hashes, grants stubs, input validation.
+expiry, bad tx hashes, no grants API, input validation.
 
 Open bugs, if any, are marked xfail(strict=True): the suite stays green while they are open, and
 the test turns red (as a reminder to remove the mark) once the bug is fixed."""
@@ -133,13 +133,15 @@ def test_a_confirmed_payment_cannot_be_cancelled(client, monkeypatch):
 
 
 # ╔═══════════════════════════════════════════════════════════════╗
-# ║                     GRANTS (STUB) AND PRIVACY                 ║
+# ║                    NO GRANTS, PRIVACY, POLICY                 ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
-def test_grants_are_a_stub_and_cannot_be_created_or_revoked(client):
-    assert client.get("/api/grants").json() == {"requests": [], "active": []}
-    assert client.post("/api/grants/g1/revoke").status_code == 404
-    assert client.post("/api/grants/requests/r1/approve").status_code == 404
+def test_there_is_no_grants_api(client):
+    # Standing permissions were removed until they are built properly (TODO.md, P1): nothing
+    # can create, list or use one.
+    assert client.get("/api/grants").status_code == 404
+    assert client.post("/api/grants/g1/revoke").status_code in (404, 405)
+    assert client.post("/api/grants/requests/r1/approve").status_code in (404, 405)
 
 
 def test_privacy_ledger_never_shares_keys_and_lists_every_party(client):

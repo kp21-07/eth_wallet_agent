@@ -763,7 +763,8 @@ def _get(pid: str):
 # ║                  API: PERMISSIONS AND LIMITS                  ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
-# Policy updates need the wallet's signature and the next version. Grants are stubs.
+# Policy updates need the wallet's signature and the next version. (Standing permissions,
+# "grants", are not built: TODO.md, P1.)
 
 @app.get("/api/policy")
 def get_policy():
@@ -780,24 +781,6 @@ def save_policy(payload: PolicyRequest):
     audit_log.add("POLICY", "policy", f"limits updated to v{version} (signed by wallet): "
                   + json.dumps(policy.limits), "user")
     return {"version": version}
-
-
-GRANTS_STUB_MSG = "standing permissions (grants) are not implemented yet"
-
-
-@app.get("/api/grants")
-def get_grants():
-    return {"requests": [], "active": []}  # STUB
-
-
-@app.post("/api/grants/{gid}/revoke")
-def revoke_grant(gid: str):
-    raise HTTPException(404, GRANTS_STUB_MSG)
-
-
-@app.post("/api/grants/requests/{rid}/{action}")
-def answer_grant_request(rid: str, action: str):
-    raise HTTPException(404, GRANTS_STUB_MSG)
 
 
 # ╔═══════════════════════════════════════════════════════════════╗

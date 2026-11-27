@@ -303,9 +303,8 @@ export function reportResult(proposalId, result) {
 //  PERMISSIONS & LIMITS  (the "permissions" page, design 04)
 // =====================================================================
 //
-//  Two things live here:
-//    - the POLICY: global limits every action is checked against
-//    - GRANTS: standing permissions (e.g. "10 USDC every week to ravi.eth")
+//  The POLICY: global limits every action is checked against. (Standing permissions,
+//  "grants", are not built yet: TODO.md, P1.)
 //
 //  Limits are numbers in ETH, sent as strings ("0.10") to avoid float issues.
 // ---------------------------------------------------------------------
@@ -361,45 +360,6 @@ export function savePolicy(message, signature) {
 // agree on one format.
 export function buildPolicyMessage(version, limits) {
   return "efw policy update\nversion: " + version + "\n" + JSON.stringify(limits);
-}
-
-// ---------------------------------------------------------------------
-// GET /api/grants
-// Response:
-// {
-//   "requests": [                     // waiting for the user's decision
-//     { "id": "g9", "session": "rent-monthly",
-//       "summary": "recurring transfer · 10 USDC every week · to ravi.eth · for 8 weeks",
-//       "details": "total exposure: 80 USDC · revocable any time · each payment still checked against limits" }
-//   ],
-//   "active": [
-//     { "id": "g1",
-//       "scope": "native transfer", "target": "address book",
-//       "limit": "0.10/tx · 0.25/day",
-//       "used": "0.05 ETH", "used_fraction": 0.2,   // 0..1 for the bar, null = no bar
-//       "expires": "never", "enforced_by": "local policy engine" }
-//   ]
-// }
-// ---------------------------------------------------------------------
-export function getGrants() {
-  if (USE_MOCK) return mock.getGrants();
-  return request("GET", "/grants");
-}
-
-// POST /api/grants/{id}/revoke          Response: { "ok": true }
-// Must take effect immediately: later actions under this grant are refused.
-export function revokeGrant(grantId) {
-  if (USE_MOCK) return mock.revokeGrant(grantId);
-  return request("POST", "/grants/" + grantId + "/revoke", {});
-}
-
-// POST /api/grants/requests/{id}/approve   Response: { "ok": true }
-// POST /api/grants/requests/{id}/deny      Response: { "ok": true }
-// Approved grants still go through the global limits on every payment.
-export function answerGrantRequest(requestId, approve) {
-  if (USE_MOCK) return mock.answerGrantRequest(requestId, approve);
-  const action = approve ? "/approve" : "/deny";
-  return request("POST", "/grants/requests/" + requestId + action, {});
 }
 
 // =====================================================================

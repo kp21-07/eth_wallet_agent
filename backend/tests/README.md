@@ -39,7 +39,7 @@ the offline suite and uploads `security_offline.*` on every push.
 | `test_privacy_flows.py` | what reaches models / logs / audit / node / websites during whole flows |
 | `test_registry.py` | the function registry, prompt and schema stay consistent |
 | `test_server.py` | the HTTP API: proposals, review, authorise, result, limits, recipient check |
-| `test_server_edges.py` | unknown ids, offline node, wrong chain, expiry, bad hashes, grants stub |
+| `test_server_edges.py` | unknown ids, offline node, wrong chain, expiry, bad hashes, no grants API |
 | `security/` | the security suite (below) |
 | `fakes.py` | shared fakes: `FakeChain` (records node calls), scripted / recording models, wallet |
 | `run_benchmark.py`, `evaluator.py`, `test_cases.json`, `tests45.json` | agent benchmark (80 + 45 harder cases) |

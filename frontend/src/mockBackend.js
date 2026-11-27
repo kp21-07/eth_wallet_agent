@@ -334,58 +334,6 @@ let policy = {
   },
 };
 
-let grantRequests = [
-  {
-    id: "g9",
-    session: "rent-monthly",
-    summary: "recurring transfer · 10 USDC every week · to ravi.eth · for 8 weeks",
-    details: "total exposure: 80 USDC · revocable any time · each payment still checked against limits",
-    // what it becomes once approved:
-    grant: {
-      scope: "recurring transfer",
-      target: "ravi.eth",
-      limit: "10 USDC/week",
-      used: "0 USDC",
-      used_fraction: 0,
-      expires: "in 8 weeks",
-      enforced_by: "local policy engine",
-    },
-  },
-];
-
-let activeGrants = [
-  {
-    id: "g1",
-    scope: "native transfer",
-    target: "address book",
-    limit: "0.10/tx · 0.25/day",
-    used: "0.05 ETH",
-    used_fraction: 0.2,
-    expires: "never",
-    enforced_by: "local policy engine",
-  },
-  {
-    id: "g2",
-    scope: "ERC-20 swap",
-    target: "USDC → swap router",
-    limit: "50 USDC/day",
-    used: "32 USDC",
-    used_fraction: 0.64,
-    expires: "in 3 days",
-    enforced_by: "ERC-7715 session key",
-  },
-  {
-    id: "g3",
-    scope: "offchain sign",
-    target: "EIP-712 · login only",
-    limit: "domain allowlist",
-    used: "4 sigs",
-    used_fraction: null,
-    expires: "in 12 h",
-    enforced_by: "local policy engine",
-  },
-];
-
 export function getPolicy() {
   return later(policy);
 }
@@ -401,25 +349,6 @@ export async function savePolicy(message, signature) {
 
   policy = { ...policy, version: version, limits: JSON.parse(lines[2]) };
   return later({ version: version });
-}
-
-export function getGrants() {
-  return later({
-    requests: grantRequests.map(({ grant, ...request }) => request), // hide the internal "grant" field
-    active: activeGrants,
-  });
-}
-
-export function revokeGrant(grantId) {
-  activeGrants = activeGrants.filter((g) => g.id !== grantId);
-  return later({ ok: true });
-}
-
-export function answerGrantRequest(requestId, approve) {
-  const request = grantRequests.find((r) => r.id === requestId);
-  grantRequests = grantRequests.filter((r) => r.id !== requestId);
-  if (request && approve) activeGrants = [...activeGrants, { id: request.id, ...request.grant }];
-  return later({ ok: true });
 }
 
 // ---------------- privacy ----------------

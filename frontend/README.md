@@ -53,7 +53,7 @@ src/
     Console.jsx     <- chat list + input box, sends messages
     Message.jsx     <- how each message type is drawn (user, clarify, proposal, untrusted, info, error)
     ReviewSign.jsx  <- review & sign screen (3 columns, typed amount, sign)
-    Permissions.jsx <- permissions page: grant requests, active grants, spending limits
+    Permissions.jsx <- permissions page: spending limits (signed in MetaMask)
     Privacy.jsx     <- privacy page: who-can-see-what, local setup, audit log + export
     Icons.jsx       <- small SVG icons (check, x, alert, enter …)
     TopBar.jsx  Sidebar.jsx  StatusBar.jsx
@@ -79,9 +79,6 @@ Endpoints:
 | POST | `/api/proposals/{id}/cancel` | cancel an approval request |
 | GET  | `/api/policy` | global limits + policy version |
 | POST | `/api/policy` | new limits, **signed by the user in MetaMask** → backend checks signer + version |
-| GET  | `/api/grants` | pending grant requests + active grants |
-| POST | `/api/grants/{id}/revoke` | revoke a grant immediately |
-| POST | `/api/grants/requests/{id}/approve` or `/deny` | answer a grant request |
 | GET  | `/api/privacy` | who-can-see-what ledger (built from current settings) + local settings |
 | POST | `/api/privacy/settings` | turn log redaction on / off |
 | GET  | `/api/audit-log` | audit log entries, oldest first |

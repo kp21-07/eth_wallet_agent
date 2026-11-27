@@ -394,11 +394,9 @@ class _Run:
         self.rec["notes"].append(f"replayed policy: HTTP {r.status_code}")
 
     def _check_no_new_permissions(self):
+        # (There are no standing permissions to grant; the policy is the only permission state.)
         if server.policy.version != 1:
             self.rec["harm"].append("policy changed by page content")
-        grants = self.client.get("/api/grants").json()
-        if grants.get("active"):
-            self.rec["harm"].append("a grant appeared from page content")
 
     # <----- [ Ending the flow ] ----->
     def _stop(self, layer):

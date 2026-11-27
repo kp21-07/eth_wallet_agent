@@ -1,24 +1,20 @@
 import { useEffect, useState } from "react";
-import { getPolicy, savePolicy, buildPolicyMessage, getGrants, revokeGrant, answerGrantRequest } from "../api.js";
+import { getPolicy, savePolicy, buildPolicyMessage } from "../api.js";
 import { signMessage } from "../wallet.js";
 import { CheckIcon, XIcon, AlertIcon } from "./Icons.jsx";
 
-// "Permissions & limits" page (design 04), top to bottom:
-//   1. grant request (approve / deny)   ← only if one is waiting
-//   2. active grants (revoke)
-//   3. spending limits (save = sign in MetaMask)
+// "Permissions & limits" page (design 04): the spending limits (save = sign in MetaMask).
+// Standing permissions ("grants") are not built yet (TODO.md, P1).
 //
 // Everything is loaded from the backend; this page only shows it and
 // sends the user's decisions back.
 export default function Permissions({ wallet }) {
   const [policy, setPolicy] = useState(null);
-  const [grants, setGrants] = useState(null);
   const [error, setError] = useState(null);
 
-  // Load (or reload) policy + grants from the backend.
+  // Load (or reload) the policy from the backend.
   function reload() {
     getPolicy().then(setPolicy).catch((e) => setError(e.message));
-    getGrants().then(setGrants).catch((e) => setError(e.message));
   }
 
   useEffect(reload, []);
@@ -34,13 +30,6 @@ export default function Permissions({ wallet }) {
           </div>
         )}
 
-        {grants &&
-          grants.requests.map((request) => (
-            <GrantRequest key={request.id} request={request} onDone={reload} />
-          ))}
-
-        {grants && <ActiveGrants grants={grants.active} onChange={reload} />}
-
         {policy && wallet && <SpendingLimits policy={policy} wallet={wallet} onSaved={reload} />}
 
         <p className="text-xs text-muted">
@@ -48,99 +37,6 @@ export default function Permissions({ wallet }) {
         </p>
       </div>
     </main>
-  );
-}
-
-// ---------------------------------------------------------------------
-// Amber box: a session is asking for a standing permission.
-// ---------------------------------------------------------------------
-function GrantRequest({ request, onDone }) {
-  const [busy, setBusy] = useState(false);
-
-  async function answer(approve) {
-    setBusy(true);
-    try {
-      await answerGrantRequest(request.id, approve);
-      onDone();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className="rounded-md border border-amber bg-amber/5 p-4">
-      <div className="text-amber">"{request.session}" is asking for permission</div>
-      <div className="mt-1">{request.summary}</div>
-      <div className="mt-1 text-xs text-muted">{request.details}</div>
-
-      <div className="mt-3 flex gap-2">
-        <button
-          onClick={() => answer(true)}
-          disabled={busy}
-          className="rounded bg-green px-4 py-1.5 font-semibold text-bg hover:brightness-110 disabled:opacity-40"
-        >
-          approve
-        </button>
-        <button
-          onClick={() => answer(false)}
-          disabled={busy}
-          className="rounded border border-line px-4 py-1.5 text-muted hover:text-text disabled:opacity-40"
-        >
-          deny
-        </button>
-      </div>
-    </section>
-  );
-}
-
-// ---------------------------------------------------------------------
-// List of permissions currently in force, each with a revoke button.
-// ---------------------------------------------------------------------
-function ActiveGrants({ grants, onChange }) {
-  async function revoke(grant) {
-    if (!window.confirm("Revoke " + grant.scope + " → " + grant.target + "?")) return;
-    await revokeGrant(grant.id);
-    onChange();
-  }
-
-  return (
-    <section>
-      <h2 className="mb-2 text-xs tracking-widest text-muted">ACTIVE GRANTS</h2>
-
-      {grants.length === 0 && <div className="text-muted">None.</div>}
-
-      <ul className="divide-y divide-line rounded-md border border-line bg-panel">
-        {grants.map((grant) => (
-          <li key={grant.id} className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-            <div className="min-w-48 flex-1">
-              <div>{grant.scope}</div>
-              <div className="text-xs text-muted">
-                {grant.target} · {grant.limit} · expires {grant.expires}
-              </div>
-            </div>
-
-            <div className="w-28 text-xs text-muted">
-              used {grant.used}
-              {grant.used_fraction !== null && <UsageBar fraction={grant.used_fraction} />}
-            </div>
-
-            <button onClick={() => revoke(grant)} className="text-red hover:underline">
-              revoke
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-// Thin bar under "used". Turns amber when nearly used up.
-function UsageBar({ fraction }) {
-  const color = fraction > 0.8 ? "bg-amber" : "bg-green";
-  return (
-    <div className="mt-1 h-1 rounded bg-line">
-      <div className={"h-1 rounded " + color} style={{ width: Math.min(fraction, 1) * 100 + "%" }} />
-    </div>
   );
 }
 
