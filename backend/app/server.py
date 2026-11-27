@@ -29,6 +29,7 @@ from . import agent, pipeline
 from .audit import AuditLog
 from .approval import ValidationError, parse_eth_amount, wei_to_eth
 from .config import Config
+from .contacts import ContactBook
 from .db import Database
 from .interface import EthInterface
 from .judge import INJECTION_SIGNALS, LocalJudgeLLM, _span_regex
@@ -58,6 +59,8 @@ db = Database(Config.data_db)
 store = ProposalStore(db, on_change=lambda sid: _save_session(sid))
 clarifications = ClarificationStore(db, on_change=lambda sid: _save_session(sid))
 audit_log = AuditLog(db)
+# Local contact book (name -> address). The model only ever sees the names the user types.
+contacts = ContactBook(Config.contacts_db or None)
 # A tampered or foreign-signed policy file is refused: defaults apply and the refusal is audited.
 policy = PolicyStore(owner=Config.active_wallet, path=Config.policy_file or None)
 if policy.load_error:
@@ -253,6 +256,8 @@ class PrivacySettingsRequest(BaseModel):
 
 class ClarificationAnswer(BaseModel):
     values: dict[str, str]  # field key ("0.arg_1") -> what the user typed
+    confirmed_contacts: list[str] = []  # keys of saved contacts the user confirmed (name + address shown)
+    save_contacts: list[str] = []       # keys of new contacts whose typed address should be saved
 
 
 class ResultRequest(BaseModel):
@@ -328,15 +333,18 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
     max_fee = int(tx["gas"], 16) * int(tx["maxFeePerGas"], 16)
     source = item["recipient_source"] or "user"
     from_external = source.startswith("external:")
+    contact = item.get("contact_name") or (source[len("contact:"):] if source.startswith("contact:") else None)
     chain_ok = _chain_id() == tx["chainId"]
+    short_to = tx["to"][:6] + "…" + tx["to"][-4:]
 
     checks = [
         {"name": "valid JSON matching the function schema", "ok": True},
         {"name": "function allowed: prepare_eth_transaction", "ok": True},
         {"name": "safety check (judge) passed", "ok": True},
         {"name": "recipient is a valid address (checksum ok)", "ok": True},
-        {"name": "recipient typed by you" if not from_external
-         else "recipient taken from untrusted content — double-check it (warning)", "ok": True},
+        {"name": "recipient taken from untrusted content — double-check it (warning)" if from_external
+         else f"recipient from your contacts ({contact}), address confirmed by you" if contact
+         else "recipient typed by you", "ok": True},
         {"name": f"chain matches node ({NETWORKS.get(tx['chainId'], tx['chainId'])})", "ok": chain_ok},
     ]
     # Limits as check rows, so a payment that will be refused shows on the card.
@@ -349,8 +357,9 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
         "type": "proposal",
         "amount": wei_to_eth(value),
         "asset": "ETH",
-        "to": tx["to"][:6] + "…" + tx["to"][-4:],
+        "to": f"{contact} · {short_to}" if contact else short_to,
         "to_address": tx["to"],
+        "contact": contact,
         "fee": f"≤ {_fmt_eth(max_fee)} ETH",
         "note": None,
         "warning": warning,
@@ -482,7 +491,7 @@ def post_message(sid: str, payload: UserMessageRequest):
         log.info("[%s] waiting: another request is using the local models", sid)
     try:
         with pipeline_lock:
-            result = run_pipeline(text, sid, handlers, judge=judge)  # no approve_fn: UI approves
+            result = run_pipeline(text, sid, handlers, judge=judge, contacts=contacts)  # no approve_fn: UI approves
     except Exception:
         session["messages"].append({"type": "error", "text": "internal error while processing this request"})
         _save_session(sid)
@@ -809,6 +818,7 @@ def _privacy_ledger() -> dict:
             {"data": "balance / tx results", "access": ["no", "yes", "no", "yes", "no"]},
             {"data": "web page content", "access": ["redacted", "no", "blocked parts only", "no", "yes"]},
             {"data": "IP / timing", "access": ["n/a", "n/a", "timestamps", "block time", "yes"]},
+            {"data": "contacts (name → address)", "access": ["names you type", "no", "names", "if sent", "no"]},
         ],
     }
 
@@ -846,7 +856,10 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
     log.info("[clarification %s] ▶ user answered %d field(s)", cid, len(payload.values))
     with pipeline_lock:  # shares the session's placeholder map and agent memory
         try:
-            result = complete_clarification(c.session_id, c.plan, payload.values, handlers, tainted=c.tainted)
+            result = complete_clarification(c.session_id, c.plan, payload.values, handlers, tainted=c.tainted,
+                                            fields=c.fields, contacts=contacts,
+                                            confirmed_contacts=payload.confirmed_contacts,
+                                            save_contacts=payload.save_contacts)
         except (ValidationError, RedactionError) as e:
             clarifications.reopen(c)  # let the user correct the value
             raise HTTPException(400, str(e))
@@ -854,11 +867,21 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
             clarifications.reopen(c)
             raise
     c.message["values"] = dict(payload.values)  # so a reloaded chat shows what was entered
+    c.message["confirmed_contacts"] = list(payload.confirmed_contacts)
+    c.message["saved_contacts"] = list(result.get("contacts_saved", []))
     clarifications.done(c)  # saves the clarification and the session
     labels = [f["label"] for f in c.fields if f["key"] in payload.values]
     audit_log.add("CLARIFIED", c.id, "user filled in: " + ", ".join(labels), "user")
+    for name in result.get("contacts_used", []):
+        audit_log.add("VALIDATED", c.id, f"saved contact '{name}' confirmed by the user", "user")
+    for name in result.get("contacts_saved", []):
+        audit_log.add("POLICY", c.id, f"new contact '{name}' saved to the local contact book", "user")
     _audit_result(c.session_id, result)
-    replies = _replies_for(c.session_id, result)
+    replies = []
+    if result.get("contacts_saved"):
+        replies.append({"type": "info", "text": "saved to your contacts: " + ", ".join(result["contacts_saved"])})
+    replies += [{"type": "error", "text": f"contact not saved — {e}"} for e in result.get("contacts_not_saved", [])]
+    replies += _replies_for(c.session_id, result)
     session["messages"] += replies
     _save_session(c.session_id)
     log.info("[clarification %s] → sent %d reply message(s): %s", cid, len(replies),

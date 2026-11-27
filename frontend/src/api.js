@@ -50,6 +50,10 @@
 //     field.key is unique per message ("<step>.<arg>"), even if two steps miss the same kind of value.
 //     Every step of the plan is included (known values pre-filled), so the user sees the whole plan.
 //     field.note (optional): why a value the model gave was cleared, e.g. "“vitalik.eth” can't be used: …"
+//     field.contact (optional): the user named a person instead of an address ("pay Alice"):
+//       { "name": "Alice", "status": "found", "address": "0x7099…79C8" }  -> value pre-filled; show name +
+//           FULL address and require the user to confirm it (or type a different address instead)
+//       { "name": "Bob", "status": "new" }  -> value null; ask for Bob's address, offer "save as contact"
 //     "steps": [ { "step": 0, "action": "prepare_eth_transaction", "title": "Send ETH", "uses": [] },
 //                { "step": 1, "action": "estimate_gas", "title": "Estimate gas", "uses": [0] } ]
 //       -> one block per step when there is more than one; "uses" = earlier steps it refers to.
@@ -181,19 +185,26 @@ export function cancelProposal(proposalId) {
 
 // ---------------------------------------------------------------------
 // POST /api/clarifications/{id}/answer
-// Request:  { "values": { "0.arg_1": "0x7099…79C8", "0.arg_2": "1" } }   // every field key -> typed value
+// Request:  { "values": { "0.arg_1": "0x7099…79C8", "0.arg_2": "1" },  // every field key -> typed value
+//            "confirmed_contacts": ["0.arg_1"],  // found contacts the user confirmed (required to use one)
+//            "save_contacts": ["1.arg_1"] }      // new contacts whose typed address should be saved
 // Response: { "replies": [ <message>, ... ] }       // same as POST /messages (proposal / info / error)
 // Errors:   400 "Recipient address: Invalid Ethereum address"  -> show it, user can fix and resubmit
+//           400 "Please confirm that Alice (0x…) is the right address" · "The contact Alice was changed…"
 //           409 already answered · 410 expired (ask again) · 404 unknown
 // The backend fills the stored plan and runs the same validation; the values never go to a model.
 // ---------------------------------------------------------------------
-export function answerClarification(clarificationId, values) {
+export function answerClarification(clarificationId, values, contacts = {}) {
   if (USE_MOCK) {
     // mockBackend.js has no structured clarification yet — add mock.answerClarification there to demo it.
-    if (mock.answerClarification) return mock.answerClarification(clarificationId, values);
+    if (mock.answerClarification) return mock.answerClarification(clarificationId, values, contacts);
     return Promise.reject(new Error("answerClarification is not available in mock mode"));
   }
-  return request("POST", "/clarifications/" + clarificationId + "/answer", { values: values });
+  return request("POST", "/clarifications/" + clarificationId + "/answer", {
+    values: values,
+    confirmed_contacts: contacts.confirmed_contacts || [],
+    save_contacts: contacts.save_contacts || [],
+  });
 }
 
 // =====================================================================

@@ -675,3 +675,17 @@ Live check (anvil + gemma4:e4b): proposal → authorise → restart → chat, st
 - A value the model pre-filled that is invalid (e.g. `vitalik.eth` as the recipient) becomes an empty field with a note. A fabricated raw address is still rejected outright.
 - **Only the newest form can be answered:** a new chat message closes older open forms (`expired`, 410 on answer); the UI greys them out as "closed — a newer message replaced this question".
 - Tests: 5 new in `test_clarification_fields.py` (151 passing). Live check with gemma4:e4b: "send 1 ETH and 2 ETH" → one form, two blocks, "I need 2 recipient addresses"; "send 0.5 ETH and estimate the gas for it" → two blocks, the second "Estimate gas (for step 1)".
+
+## Contact book: "pay Alice" (2026-11-28)
+- **New argument form `"@<Name>"`** (prompt rule G): when the user names a person instead of giving an address, the agent writes `"@Alice"` in the recipient (or looked-up address) slot instead of calling `request_clarification`. ENS names and nameless references ("my friend") still clarify (rule 1b). If the user gives an address for that person, the placeholder wins (TC-78 unchanged).
+- **Lookup** (`pipeline._needs_input`): an `@Name` plan goes to the clarification form. The name is looked up in `app/contacts.py` (`~/.efw/contacts.db`, mode 0600, `CONTACTS_DB=""` = in memory).
+  - **Hit:** the field has `contact: {name, status: "found", address}` and is pre-filled. The UI shows a confirm box with the contact's name and **full** address: "yes, this is Alice" / "use a different address". The backend refuses the answer unless the key is in `confirmed_contacts`, and re-reads the contact at answer time (refused if it was changed or deleted since the form was shown).
+  - **Miss:** `contact: {name, status: "new"}`, an empty field "Alice's address · not in your contacts", and a "save as contact" tick (on by default). The address is saved only after every value in the form validated (`save_contacts`). Two different addresses for one new name in the same form are refused.
+- **Safety checks:**
+  - The model never sees a contact's address. It only sees the name the user typed. The resolved address enters the plan as a placeholder with source `contact:<name>`.
+  - `@Name` is accepted only in an address slot and never as `source_address` (`parse_transactions`).
+  - The name must be a valid contact name (`contacts.CONTACT_NAME_RE`: a letter first, no `<>$?@`, max 40 characters). It must also **appear in the user's own message**. Otherwise the slot becomes an empty field with a note, so neither the model nor untrusted content ("pay Mallory" on a web page) can pick one of the user's contacts.
+  - A stored address is re-validated before use (a hand-edited file can't inject a bad one).
+- **Proposal card:** `contact` field, `to` = "Alice · 0x7099…79C8", check row "recipient from your contacts (Alice), address confirmed by you". Audit: contact confirmed / new contact saved. Privacy ledger: new "contacts" row.
+- API: `POST /api/clarifications/{id}/answer` takes optional `confirmed_contacts` and `save_contacts` (lists of field keys). The stored card gets `confirmed_contacts` and `saved_contacts`. Documented in `api.js`.
+- Tests: `tests/test_contacts.py` (15). Benchmark: TC-81..83 (`contact_names`). 166 passing.

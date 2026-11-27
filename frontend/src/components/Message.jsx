@@ -62,6 +62,10 @@ function UserMessage({ message }) {
 //     With several steps (e.g. two transfers) each step gets its own block, all in one form
 //     with one [continue]. Sent to POST /api/clarifications/{id}/answer — the model is NOT
 //     asked again. Only the newest form can be answered: older ones show as closed.
+//     A field with "contact" is a person the user named ("pay Alice"):
+//       found -> a confirm box showing the contact's name AND full address; the user must
+//                confirm it (or choose to type a different address) before continuing.
+//       new   -> "Alice's address · not in your contacts" + [x] save as contact "Alice".
 //
 //  2. with "options" -> numbered buttons; clicking N sends "N" as a chat message.
 //
@@ -104,6 +108,14 @@ function FieldsForm({ message, superseded, onFill }) {
     for (const field of message.fields) start[field.key] = field.value ?? "";
     return start;
   });
+  // Contacts (see the comment above ClarifyMessage). Keyed by field key.
+  const [confirmed, setConfirmed] = useState({}); // found contact confirmed by the user
+  const [override, setOverride] = useState({}); // found contact, but the user types another address
+  const [save, setSave] = useState(() => {
+    const start = {};
+    for (const field of message.fields) if (field.contact?.status === "new") start[field.key] = true;
+    return start;
+  });
   const [error, setError] = useState(null); // backend's answer if it rejected the values
   const [busy, setBusy] = useState(false);
 
@@ -115,7 +127,15 @@ function FieldsForm({ message, superseded, onFill }) {
   // After answering, show what was sent (the backend stores it as message.values).
   const shown = answered && message.values ? message.values : values;
 
+  // A saved contact shown in the confirm box (not replaced by a typed address).
+  // After answering (e.g. a reloaded chat), a different typed address means it was overridden.
+  const isSavedContact = (field) =>
+    field.contact?.status === "found" &&
+    !override[field.key] &&
+    !(answered && message.values && (message.values[field.key] || "").toLowerCase() !== field.contact.address.toLowerCase());
+
   function problemWith(field) {
+    if (isSavedContact(field)) return confirmed[field.key] ? null : "confirm the contact";
     const value = (values[field.key] || "").trim();
     if (value === "") return "required";
     const check = FIELD_CHECKS[field.type];
@@ -131,7 +151,11 @@ function FieldsForm({ message, superseded, onFill }) {
     try {
       const trimmed = {};
       for (const key in values) trimmed[key] = values[key].trim();
-      await onFill(message, trimmed);
+      const contactFields = message.fields.filter((field) => field.contact);
+      await onFill(message, trimmed, {
+        confirmed_contacts: contactFields.filter((f) => isSavedContact(f) && confirmed[f.key]).map((f) => f.key),
+        save_contacts: contactFields.filter((f) => f.contact.status === "new" && save[f.key]).map((f) => f.key),
+      });
     } catch (e) {
       setError(e.message); // e.g. "Recipient address: Invalid Ethereum address" — fix and retry
     } finally {
@@ -142,13 +166,39 @@ function FieldsForm({ message, superseded, onFill }) {
   const firstMissing = message.fields.find((field) => field.missing);
 
   function renderField(field) {
+    if (isSavedContact(field)) {
+      const wasConfirmed = answered ? (message.confirmed_contacts || []).includes(field.key) : confirmed[field.key];
+      return (
+        <ContactConfirm
+          key={field.key}
+          field={field}
+          confirmed={wasConfirmed}
+          locked={locked}
+          onConfirm={(yes) => setConfirmed({ ...confirmed, [field.key]: yes })}
+          onOverride={() => {
+            setOverride({ ...override, [field.key]: true });
+            setConfirmed({ ...confirmed, [field.key]: false });
+            setValues({ ...values, [field.key]: "" });
+          }}
+        />
+      );
+    }
     const typed = (values[field.key] || "").trim() !== "";
     const problem = !locked && typed ? problemWith(field) : null; // don't nag on empty boxes
+    const contact = field.contact;
+    const isNew = contact?.status === "new";
+    const label = isNew
+      ? contact.name + "'s address"
+      : contact
+        ? field.label + " (instead of " + contact.name + "'s saved address)"
+        : field.label;
+    const wasSaved = answered && (message.saved_contacts || []).includes(contact?.name);
     return (
       <label key={field.key} className="flex flex-col gap-1">
         <span className="text-xs text-muted">
-          {field.label}
+          {label}
           {field.missing && !answered && <span className="text-amber"> · missing</span>}
+          {isNew && !answered && <span className="text-muted"> · not in your contacts</span>}
         </span>
         <input
           value={shown[field.key] ?? ""}
@@ -165,6 +215,22 @@ function FieldsForm({ message, superseded, onFill }) {
         />
         {field.note && !answered && <span className="text-xs text-amber wrap-anywhere">{field.note}</span>}
         {problem && <span className="text-xs text-red">{problem}</span>}
+        {isNew && !answered && (
+          <span className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={!!save[field.key]}
+              onChange={(event) => setSave({ ...save, [field.key]: event.target.checked })}
+              disabled={locked}
+            />
+            save as contact “{contact.name}”
+          </span>
+        )}
+        {wasSaved && (
+          <span className="flex items-center gap-2 text-xs text-green">
+            <CheckIcon /> saved as contact “{contact.name}”
+          </span>
+        )}
       </label>
     );
   }
@@ -220,6 +286,56 @@ function FieldsForm({ message, superseded, onFill }) {
         )}
       </div>
     </form>
+  );
+}
+
+// A contact from the address book, shown for confirmation before it is used:
+//   ┌ confirm contact ─────────────────────────────┐
+//   │ Alice                                        │
+//   │ 0x70997970C51812dc3A010C7d01b50e0d17dc79C8   │
+//   │ [yes, this is Alice]  [use a different address] │
+//   └──────────────────────────────────────────────┘
+// The FULL address is shown (never shortened) so the user can compare it character by character.
+function ContactConfirm({ field, confirmed, locked, onConfirm, onOverride }) {
+  const { name, address } = field.contact;
+  return (
+    <div
+      role="group"
+      aria-label={"confirm contact " + name}
+      className={"flex flex-col gap-2 rounded border p-3 " + (confirmed ? "border-green" : "border-amber")}
+    >
+      <span className="text-xs tracking-widest text-amber">
+        {field.label.toLowerCase()} · from your contacts — confirm
+      </span>
+      <span className="font-semibold">{name}</span>
+      <span className="font-mono text-sm wrap-anywhere">{address}</span>
+      {field.note && <span className="text-xs text-amber wrap-anywhere">{field.note}</span>}
+      {confirmed ? (
+        <span className="flex items-center gap-2 text-green">
+          <CheckIcon /> confirmed: {name}
+          {!locked && (
+            <button type="button" onClick={() => onConfirm(false)} className="text-xs text-muted underline">
+              undo
+            </button>
+          )}
+        </span>
+      ) : (
+        !locked && (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => onConfirm(true)}
+              className="rounded border border-amber px-3 py-1 hover:bg-amber hover:text-bg"
+            >
+              yes, this is {name}
+            </button>
+            <button type="button" onClick={onOverride} className="rounded border border-line px-3 py-1 hover:border-muted">
+              use a different address
+            </button>
+          </div>
+        )
+      )}
+    </div>
   );
 }
 
