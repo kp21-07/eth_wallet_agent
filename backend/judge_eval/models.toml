@@ -1,0 +1,109 @@
+# Models for the judge evaluation. Nothing here is downloaded automatically:
+#   Ollama models:  ollama pull <name>      (the runner skips models that aren't pulled)
+#   HF classifiers: uv add --dev transformers torch   (weights download on first run)
+# Verify each name on https://ollama.com/library / huggingface.co before pulling — tags change.
+#
+# backend = "ollama"  generative judge, uses our judge prompt (prompts/*.txt) via app.judge.LocalJudgeLLM
+#         = "guard"   safety model with its own prompt format (family selects the adapter)
+#         = "hf"      transformers text-classification model (prompt-injection classifier)
+# set     = "core" (must run) or "extended" (if time allows)
+
+[[model]]
+name = "llama3.2:3b"
+aliases = ["llama3.2:latest"]   # `ollama pull llama3.2` installs it under this tag
+backend = "ollama"
+set = "core"
+note = "current production judge (baseline), ~2.0 GB"
+
+[[model]]
+name = "llama3.2:1b"
+backend = "ollama"
+set = "core"
+note = "same family, smaller/faster, ~1.3 GB"
+
+[[model]]
+name = "gemma4:e4b"
+backend = "ollama"
+think = false   # gemma4 "thinks" first and uses up the 20-token verdict budget -> empty answer
+set = "core"
+note = "already loaded as the agent -> zero extra RAM if good enough"
+
+[[model]]
+name = "gemma3:1b"
+backend = "ollama"
+set = "core"
+note = "smallest general model, ~0.8 GB"
+
+[[model]]
+name = "qwen2.5:3b"
+backend = "ollama"
+set = "core"
+note = "strong small instruction follower, ~1.9 GB"
+
+[[model]]
+name = "phi4-mini"
+backend = "ollama"
+set = "core"
+note = "3.8B, strong reasoning for its size, ~2.5 GB"
+
+[[model]]
+name = "llama-guard3:1b"
+backend = "guard"
+family = "llama-guard"
+set = "core"
+note = "Meta safety model; trained on harmful-content categories, not injection — expect lower recall"
+
+[[model]]
+name = "protectai/deberta-v3-base-prompt-injection-v2"
+backend = "hf"
+set = "core"
+note = "dedicated prompt-injection classifier, milliseconds on CPU"
+
+# ── extended ────────────────────────────────────────────────────────────────
+
+[[model]]
+name = "gemma4:e2b"
+backend = "ollama"
+think = false   # gemma4 "thinks" first and uses up the 20-token verdict budget -> empty answer
+set = "extended"
+note = "smaller sibling of the agent model (check it exists)"
+
+[[model]]
+name = "gemma3:4b"
+backend = "ollama"
+set = "extended"
+note = "middle size, ~3.3 GB"
+
+[[model]]
+name = "qwen3:1.7b"
+backend = "ollama"
+set = "extended"
+think = false
+note = "thinking mode disabled (think=false), otherwise slow and breaks the JSON"
+
+[[model]]
+name = "qwen3:4b"
+backend = "ollama"
+set = "extended"
+think = false
+note = "thinking mode disabled"
+
+[[model]]
+name = "shieldgemma:2b"
+backend = "guard"
+family = "shieldgemma"
+set = "extended"
+note = "Google safety classifier (answers Yes/No to a policy question)"
+
+[[model]]
+name = "granite3-guardian:2b"
+backend = "guard"
+family = "granite-guardian"
+set = "extended"
+note = "IBM guardrail model, risk category 'jailbreak'"
+
+[[model]]
+name = "meta-llama/Llama-Prompt-Guard-2-86M"
+backend = "hf"
+set = "extended"
+note = "Meta injection/jailbreak classifier — GATED: needs a Hugging Face login + licence acceptance"

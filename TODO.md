@@ -23,17 +23,19 @@ Cut first if behind: delete chat, live progress, fetch/RPC proxies, shorter agen
 
 ## 0. Housekeeping — P0 (today)
 - [ ] Commit the clarification-form work (per-step blocks, one open form)
-- [ ] **Merge `judge-eval`** into `main` (unmerged since Nov 22; it also edits README / TODO / Makefile, so conflicts grow daily)
+- [x] **Merge `judge-eval`** into `main` (judge targets use `JUDGE_CASES` now; `CASES` is the agent benchmark's)
 - [ ] Add a `LICENSE` (e.g. MIT): the submission must be an open-source repo
 - [x] Delete `backend/tests/tests80.json` (byte-identical to `test_cases.json`); `tests45.json` wired in as `make test-live-hard`
 - [x] `make test` runs the offline tests; dry and partial benchmark runs no longer overwrite results (now `tests/results/agent_benchmark.json`)
 - [ ] Decide the project name (efw = undefined, may read as "Ethereum Foundation Wallet"). Rename before the diagram and video: UI strings, `~/.efw/`, policy header `efw policy update` (frontend + backend together; existing saved policy must be re-signed)
 - [ ] Remove the problem-statement PDFs from the repo (link to them instead)
 
-## 1. Judge LLM evaluation — P0 (mostly done on branch `judge-eval`)
+## 1. Judge LLM evaluation — P0 (merged: `backend/judge_eval/`)
 - [x] 200-case test set (80 dev / 120 held-out test), case validator, runner (ollama / guard / hf backends), report generator, `make judge-*` targets, tests
 - [x] Measured: gemma4:e4b blocked 0/59 legitimate and caught 58/61 attacks on the held-out set; llama3.2 wrongly blocked 47/79 → judge switched to gemma4:e4b (shares the agent's model, one copy in RAM)
-- [ ] Merge the branch (§0) and commit the held-out results + `REPORT.md` to `main`
+- [x] Merged into `main`
+- [ ] Team sign-off on the selection rule, then `make judge-freeze` once (the runner refuses the held-out set until it is frozen)
+- [ ] `make judge-final` (production judge on the held-out set + report) and commit `backend/judge_eval/results/`; it is also the last step of `make test-live-all`
 - [ ] Missed attacks (fake chat turns, system injection in content, conditional attack) go into the failure analysis with their layer-2 outcome (did validation / placeholders / user approval still stop them?)
 
 ## 2. Permissions — P0

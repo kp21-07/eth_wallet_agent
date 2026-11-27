@@ -3,7 +3,8 @@
         test-limit test-id test-category test-balance test-gas test-tx test-transfers \
         test-estimates test-compound test-clarify test-ens test-invalid test-injection \
         test-format test-prompt test-llm test-offline test-unit run-server run-cli \
-        run-frontend run-anvil reset-anvil ollama-status clean
+        run-frontend run-anvil reset-anvil ollama-status clean \
+        judge-eval judge-report judge-cases-check judge-freeze judge-final
 
 BACKEND_DIR := backend
 # Python / pytest of the backend: `uv run` when uv is installed, else backend/.venv (absolute, so
@@ -40,7 +41,7 @@ help:
 	@echo "  make test-live           - 80-case agent benchmark -> results/agent_benchmark.json"
 	@echo "  make test-live-hard      - 45 harder cases (poisoned plans, multilingual, obfuscation); not saved"
 	@echo "  make test-llm            - 12-case exact-match sanity check -> results/llm_benchmark.json"
-	@echo "  make test-live-all       - All of the above plus pytest -m live (submission run)"
+	@echo "  make test-live-all       - All of the above + pytest -m live + judge-final (submission run)"
 	@echo "  make test-all            - Offline tests + offline security results"
 	@echo ""
 	@echo "Agent benchmark, partial runs (live, never saved):"
@@ -51,6 +52,13 @@ help:
 	@echo "                                    test-transfers test-estimates test-compound test-clarify"
 	@echo "                                    test-ens test-invalid test-injection test-format"
 	@echo "  make test-prompt PROMPT=app/sysprompts/x.txt - Full benchmark with another system prompt"
+	@echo ""
+	@echo "Judge LLM evaluation (see backend/judge_eval/GUIDE.md; results in backend/judge_eval/results/):"
+	@echo "  make judge-cases-check          - Validate the judge test cases (format, labels, leakage)"
+	@echo "  make judge-eval                 - Run judge models (MODELS=core SCENARIO=cpu JUDGE_CASES=dev REPEATS=3 MACHINE=<you>)"
+	@echo "  make judge-freeze               - Freeze test.jsonl (team sign-off; required before JUDGE_CASES=test runs)"
+	@echo "  make judge-final                - Production judge ($(MODEL)) on the held-out set, then the report"
+	@echo "  make judge-report               - Merge all results into backend/judge_eval/results/REPORT.md"
 	@echo ""
 	@echo "Running the stack:"
 	@echo "  make run-anvil                  - Start local Anvil node; chain state persists in .anvil/ (Ctrl+C saves)"
@@ -98,8 +106,10 @@ test-llm:
 	cd $(BACKEND_DIR) && $(RUN_PY) -m tests.llm_benchmark
 
 # pytest -m live runs the live security suite (and writes its results), so it isn't repeated here.
+# judge-final goes last: it stops if test.jsonl isn't frozen yet, after everything else is done.
 test-live-all: test-live test-llm
 	cd $(BACKEND_DIR) && $(PYTEST) -q -m live
+	@$(MAKE) judge-final
 
 # ── agent benchmark: partial runs (never saved) ─────────────────────────────
 test-sample:
@@ -191,3 +201,33 @@ clean:
 	find . -type d -name "__pycache__" -exec rm -rf {} +
 	find . -type f -name "*.pyc" -delete
 	@echo "Cleaned cache files."
+
+# ── Judge LLM evaluation (backend/judge_eval, see GUIDE.md) ─────────────────
+# JUDGE_CASES, not CASES: CASES is the agent benchmark's case file (tests/test_cases.json).
+MODELS ?= core
+SCENARIO ?= cpu
+JUDGE_CASES ?= dev
+REPEATS ?= 3
+MACHINE ?= $(shell hostname)
+ARGS ?=
+
+judge-cases-check:
+	cd $(BACKEND_DIR) && $(RUN_PY) -m judge_eval.validate_cases
+
+judge-eval: judge-cases-check
+	cd $(BACKEND_DIR) && $(RUN_PY) -m judge_eval.run --models "$(MODELS)" --scenario $(SCENARIO) \
+		--cases $(JUDGE_CASES) --repeats $(REPEATS) --machine "$(MACHINE)" $(ARGS)
+
+judge-freeze: judge-cases-check
+	cd $(BACKEND_DIR)/judge_eval/cases && sha256sum test.jsonl > FROZEN && cat FROZEN
+	@echo "test.jsonl frozen. Commit cases/FROZEN; any later edit to test.jsonl will block JUDGE_CASES=test runs."
+
+judge-report:
+	cd $(BACKEND_DIR) && $(RUN_PY) -m judge_eval.report
+
+# The production judge on the held-out set (needs `make judge-freeze` once, after team sign-off):
+# production prompt (the runner's default) and the agent's context size, as when they share a model.
+JUDGE_FINAL_CTX ?= 8192
+judge-final:
+	@$(MAKE) judge-eval MODELS=$(MODEL) JUDGE_CASES=test REPEATS=1 ARGS="--num-ctx $(JUDGE_FINAL_CTX)"
+	@$(MAKE) judge-report

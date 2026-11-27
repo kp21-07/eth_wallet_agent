@@ -20,3 +20,6 @@ tags
 
 # Experimental prompt runs (make test-prompt)
 backend/tests/results/*_prompt_test.json
+
+# judge-eval runner temp files
+backend/judge_eval/results/**/*.tmp

@@ -1,7 +1,8 @@
 # Tests
 
 Everything runs from the repo root with `make …` (or from `backend/` with `uv run …`).
-Results that are part of the submission are written to `backend/tests/results/`.
+Results that are part of the submission are written to `backend/tests/results/` (judge evaluation:
+`backend/judge_eval/results/`).
 
 ## What to run when
 
@@ -14,6 +15,8 @@ Results that are part of the submission are written to `backend/tests/results/`.
 | Agent benchmark, 80 cases | `make test-live` → `results/agent_benchmark.json` | Ollama | ~30–60 min on CPU |
 | Prompt work (partial, not saved) | `make test-id ID=TC-19`, `make test-category CATEGORY=…`, `make test-limit LIMIT=5` | Ollama | minutes |
 | Try another prompt | `make test-prompt PROMPT=app/sysprompts/x.txt` | Ollama | long |
+| Judge model on the held-out set | `make judge-final` → `backend/judge_eval/results/` + `REPORT.md` | Ollama; `make judge-freeze` once (team sign-off) | ~10 min |
+| Compare judge models / prompts | `make judge-eval MODELS=core JUDGE_CASES=dev MACHINE=<you>` (see `judge_eval/GUIDE.md`) | Ollama | long |
 
 Plain `pytest` runs only the offline tests. Tests that need more are marked:
 `pytest -m live` (Ollama) and `pytest -m chain` (anvil). CI (`.github/workflows/tests.yml`) runs
@@ -39,6 +42,8 @@ the offline suite and uploads `security_offline.*` on every push.
 | `fakes.py` | shared fakes: `FakeChain` (records node calls), scripted / recording models, wallet |
 | `run_benchmark.py`, `evaluator.py`, `test_cases.json`, `tests45.json` | agent benchmark (80 + 45 harder cases) |
 | `llm_benchmark.py` | 12-case exact-match sanity check |
+| `test_judge_eval.py` | the judge evaluation's own code (case validation, report maths, fail-closed parsing) |
+| `../judge_eval/` | judge model evaluation: 200 labelled cases (80 dev, 120 held-out), runner, report — [GUIDE](../judge_eval/GUIDE.md) |
 
 ## The security suite (`security/`)
 
