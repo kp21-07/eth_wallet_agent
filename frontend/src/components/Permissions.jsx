@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { getPolicy, savePolicy, buildPolicyMessage } from "../api.js";
 import { signMessage } from "../wallet.js";
 import { CheckIcon, XIcon, AlertIcon } from "./Icons.jsx";
+import AddressBook from "./AddressBook.jsx";
 
-// "Permissions & limits" page (design 04): the spending limits (save = sign in MetaMask).
+// "Permissions & limits" page (design 04): the spending limits (save = sign in MetaMask)
+// and the address book (saved contacts, see AddressBook.jsx).
 // Standing permissions ("grants") are not built yet (TODO.md, P1).
 //
 // Everything is loaded from the backend; this page only shows it and
@@ -31,6 +33,8 @@ export default function Permissions({ wallet }) {
         )}
 
         {policy && wallet && <SpendingLimits policy={policy} wallet={wallet} onSaved={reload} />}
+
+        <AddressBook />
 
         <p className="text-xs text-muted">
           The model can only explain and prepare actions. Signing always happens in MetaMask, by you.

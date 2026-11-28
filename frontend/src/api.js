@@ -363,6 +363,66 @@ export function buildPolicyMessage(version, limits) {
 }
 
 // =====================================================================
+//  ADDRESS BOOK  (the "address book" section of the permissions page)
+// =====================================================================
+//
+//  The user's saved contacts: name -> address. "pay Alice" looks Alice up here
+//  (backend/app/contacts.py, the `contacts` table in ~/.efw/efw.db).
+//  The model never sees these addresses.
+//
+//  Rules the backend already enforces in ContactBook (show its error text as-is):
+//    name:    a letter first, then letters, digits, spaces and . ' _ -  (max 40)
+//             unique, ignoring upper/lower case
+//    address: a valid 0x address; stored checksummed
+//
+//  BACKEND: these 4 endpoints don't exist in server.py yet (TODO.md §2, P1).
+//  ContactBook already has list_contacts / add_contact / delete_contact;
+//  "update" = delete the old name + add the new one, in one lock. Audit every change.
+//  Errors: 400 for ContactError (bad name/address, name taken), 404 unknown name.
+// =====================================================================
+
+// ---------------------------------------------------------------------
+// GET /api/contacts
+// Response: { "contacts": [ { "name": "Alice", "address": "0x7099…79C8" }, ... ] }  sorted by name
+// ---------------------------------------------------------------------
+export function getContacts() {
+  if (USE_MOCK) return mock.getContacts();
+  return request("GET", "/contacts");
+}
+
+// ---------------------------------------------------------------------
+// POST /api/contacts
+// Request:  { "name": "Alice", "address": "0x7099…79c8" }
+// Response: { "name": "Alice", "address": "0x7099…79C8" }   // as saved (checksummed)
+// Errors:   400 "a contact named 'Alice' already exists" · "Invalid wallet address"
+// ---------------------------------------------------------------------
+export function addContact(name, address) {
+  if (USE_MOCK) return mock.addContact(name, address);
+  return request("POST", "/contacts", { name: name, address: address });
+}
+
+// ---------------------------------------------------------------------
+// PUT /api/contacts/{old name}
+// Request:  { "name": "Alice B", "address": "0x…" }   // new name (may be the same) + new address
+// Response: { "name": "Alice B", "address": "0x…" }
+// Errors:   404 "Contact 'Alice' not found" · 400 like POST
+// ---------------------------------------------------------------------
+export function updateContact(oldName, name, address) {
+  if (USE_MOCK) return mock.updateContact(oldName, name, address);
+  return request("PUT", "/contacts/" + encodeURIComponent(oldName), { name: name, address: address });
+}
+
+// ---------------------------------------------------------------------
+// DELETE /api/contacts/{name}
+// Response: { "ok": true }
+// Errors:   404 "Contact 'Alice' not found"
+// ---------------------------------------------------------------------
+export function deleteContact(name) {
+  if (USE_MOCK) return mock.deleteContact(name);
+  return request("DELETE", "/contacts/" + encodeURIComponent(name));
+}
+
+// =====================================================================
 //  PRIVACY  (the "privacy" page, design 05)
 // =====================================================================
 

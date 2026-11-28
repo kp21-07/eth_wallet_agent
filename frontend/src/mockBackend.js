@@ -37,10 +37,17 @@ const history = { s1: [], s2: [], s3: [] };
 // Open "fill in the missing values" questions: clarification id -> session id.
 const openClarifications = {};
 
-// Addresses the user has paid before (lower-case address -> name).
-const ADDRESS_BOOK = {
-  "0x9b2e4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41d": "ravi.eth",
-};
+// The user's address book (edited on the permissions page).
+let contacts = [
+  { name: "Alice", address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" },
+  { name: "ravi.eth", address: "0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D" },
+];
+
+// The contact name for an address, or undefined if it isn't saved.
+function contactNameFor(address) {
+  const found = contacts.find((c) => c.address.toLowerCase() === address.toLowerCase());
+  return found && found.name;
+}
 
 // Every proposal the mock has sent, by id.
 const proposals = {};
@@ -151,7 +158,7 @@ export function sendMessage(sessionId, text) {
 }
 
 function paymentProposal(address, amount) {
-  const knownName = ADDRESS_BOOK[address.toLowerCase()];
+  const knownName = contactNameFor(address);
   return makeProposal({
     amount: amount,
     to: knownName || shortAddress(address),
@@ -349,6 +356,59 @@ export async function savePolicy(message, signature) {
 
   policy = { ...policy, version: version, limits: JSON.parse(lines[2]) };
   return later({ version: version });
+}
+
+// ---------------- address book ----------------
+// Same rules as backend/app/contacts.py, so the mock gives the same errors.
+
+const CONTACT_NAME = /^[A-Za-z][A-Za-z0-9 .'_-]{0,39}$/;
+
+function checkContact(name, address, ignoreName) {
+  name = name.trim().split(/\s+/).join(" ");
+  if (!CONTACT_NAME.test(name)) {
+    throw new Error(
+      "contact names must start with a letter and use only letters, digits, spaces and . ' _ - (max 40 characters)"
+    );
+  }
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address.trim())) throw new Error("Invalid wallet address");
+  const taken = contacts.some(
+    (c) => c.name.toLowerCase() === name.toLowerCase() && c.name !== ignoreName
+  );
+  if (taken) throw new Error("a contact named '" + name + "' already exists");
+  return { name: name, address: address.trim() };
+}
+
+function findContactIndex(name) {
+  const index = contacts.findIndex((c) => c.name === name);
+  if (index === -1) throw new Error("Contact '" + name + "' not found");
+  return index;
+}
+
+function sortedContacts() {
+  return [...contacts].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+}
+
+export function getContacts() {
+  return later({ contacts: sortedContacts() });
+}
+
+export async function addContact(name, address) {
+  const contact = checkContact(name, address);
+  contacts.push(contact);
+  return later(contact);
+}
+
+export async function updateContact(oldName, name, address) {
+  const index = findContactIndex(oldName);
+  const contact = checkContact(name, address, oldName);
+  contacts[index] = contact;
+  return later(contact);
+}
+
+export async function deleteContact(name) {
+  const index = findContactIndex(name);
+  contacts.splice(index, 1);
+  return later({ ok: true });
 }
 
 // ---------------- privacy ----------------
