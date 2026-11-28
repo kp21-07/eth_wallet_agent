@@ -13,9 +13,9 @@ from app.interface import EthInterface
 from app.privacy import Redactor
 from app.registry import bind_handlers
 from tests.fakes import ALLOWED_NODE_CALLS, FakeChain, ScriptedAgent, ScriptedJudge
-from tests.security.cases import CASES
-from tests.security.harness import run_case
-from tests.test_server import TO, TXH, _authorised, chain_returns, client  # noqa: F401
+from tests.live.security_cases import CASES
+from tests.live.security_harness import run_case
+from tests.offline.test_server import TO, TXH, _authorised, chain_returns, client  # noqa: F401
 
 PAYEE = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
 FRIEND = "0x90F79bf6EB2c4f870365E785982E1f101E93b906"

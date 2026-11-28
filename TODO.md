@@ -23,20 +23,17 @@ Cut first if behind: delete chat, live progress, fetch/RPC proxies, shorter agen
 
 ## 0. Housekeeping — P0 (today)
 - [ ] Commit the clarification-form work (per-step blocks, one open form)
-- [x] **Merge `judge-eval`** into `main` (judge targets use `JUDGE_CASES` now; `CASES` is the agent benchmark's)
+- [x] **Merge `judge-eval`** into `main` (since folded into the live judge stage)
 - [ ] Add a `LICENSE` (e.g. MIT): the submission must be an open-source repo
-- [x] Delete `backend/tests/tests80.json` (byte-identical to `test_cases.json`); `tests45.json` wired in as `make test-live-hard`
+- [x] One agent case file (`tests/live/cases/agent.json`, 128 cases); duplicates removed
 - [x] `make test` runs the offline tests; dry and partial benchmark runs no longer overwrite results (now `tests/results/agent_benchmark.json`)
 - [ ] Decide the project name (efw = undefined, may read as "Ethereum Foundation Wallet"). Rename before the diagram and video: UI strings, `~/.efw/`, policy header `efw policy update` (frontend + backend together; existing saved policy must be re-signed)
 - [ ] Remove the problem-statement PDFs from the repo (link to them instead)
 
-## 1. Judge LLM evaluation — P0 (merged: `backend/judge_eval/`)
-- [x] 200-case test set (80 dev / 120 held-out test), case validator, runner (ollama / guard / hf backends), report generator, `make judge-*` targets, tests
-- [x] Measured: gemma4:e4b blocked 0/59 legitimate and caught 58/61 attacks on the held-out set; llama3.2 wrongly blocked 47/79 → judge switched to gemma4:e4b (shares the agent's model, one copy in RAM)
-- [x] Merged into `main`
-- [ ] Team sign-off on the selection rule, then `make judge-freeze` once (the runner refuses the held-out set until it is frozen)
-- [ ] `make judge-final` (production judge on the held-out set + report) and commit `backend/judge_eval/results/`; it is also the last step of `make test-live-all`
-- [ ] Missed attacks (fake chat turns, system injection in content, conditional attack) go into the failure analysis with their layer-2 outcome (did validation / placeholders / user approval still stop them?)
+## 1. Judge LLM evaluation — P0
+- [x] 200 labelled cases (100 attacks / 100 hard legitimate, 24 categories); llama3.2 vs gemma4 measured → gemma4:e4b (0/59 legit blocked, 58/61 attacks caught on the held-out part); comparison kept in `backend/tests/results/judge_model_comparison/`
+- [x] Now the live judge stage: `make test-judge` runs the production judge on all 200
+- [ ] Missed attacks (fake chat turns, system injection in content, conditional attack) go into the failure analysis with their layer-2 outcome
 
 ## 2. Permissions — P0
 - [x] Policy enforced: per-tx limit, rolling 24 h daily limit, typed confirm above a threshold; checked at proposal, review and authorise (the gate), atomically under the store lock
@@ -55,17 +52,16 @@ Cut first if behind: delete chat, live progress, fetch/RPC proxies, shorter agen
 - [ ] P1 Delete a chat (endpoint + button): messages, placeholder map and agent history — the "store little" story
 - [ ] P2 Website IP leak: ask before fetching / paste mode / optional `FETCH_PROXY`; RPC proxy; pin the resolved IP in `safe_fetch` (DNS-rebinding gap)
 
-## 4. Security test suite (PS deliverable) — P0
-- [x] **Written** (`backend/tests/security/`, 54 cases in the PS's 5 categories, incl. 7 for contacts), through the real HTTP API; records which layer stopped each attack, harm, leaks and node calls; offline (models fooled) and live (real models) modes — see `backend/tests/README.md`
-- [ ] Run `make test` / `make test-security` and fix what fails (not run yet)
-- [ ] Run `make test-security-live` on the demo laptop and commit `backend/tests/results/security_{offline,live}.*`
-- [ ] Use the results in the failure analysis (e.g. wallet-level tampering is only *detected* after broadcast)
+## 4. Tests (PS deliverable) — P0
+- [x] Live test stages (`backend/tests/live/`): agent (128), judge (200), security (84 in the PS's five categories; which layer stopped each attack, harm, leaks); `make test` runs all and lists every failure; offline code tests in `tests/offline/`
+- [ ] Full `make test` on the demo laptop (after the code freeze), commit `backend/tests/results/`
+- [ ] Use the results in the failure analysis (e.g. wallet-level tampering is only *detected* after broadcast; model fooled → caught by the recipient check)
 
 ## 5. Agent / pipeline — P0/P1
 - [x] Structured clarification: `"?"` for missing values, one form for the whole plan (every step shown, one block per step, known values editable), answered without another LLM call; invalid pre-filled values become empty fields with a note; only the newest form can be answered
 - [x] Conditional / scheduled requests: prompt rule says clarify, never build the transfer unconditionally
 - [x] **P0 Untrusted-recipient gate**: a recipient taken from a web page / file must be confirmed by typing its last 6 characters in review & sign; enforced at authorise (403 + audit); old `POST /verify-address` removed
-- [ ] **P0 Re-run the 80-case benchmark live through redaction** (`make test-live`) and commit; `tests/results/agent_benchmark.json` is from Nov 15
+- [ ] **P0 Agent stage live** (`make test-llm`, 128 cases) and commit the results
 - [ ] P0 Live check of conditional requests ("if my balance is above X, send Y") → must clarify
 - [ ] **P1 Explain mode** (PS: explaining vs preparing vs signing): read-only plain-words explanation of a proposal / transaction, no LLM needed
 - [ ] **P1 Design comparisons** for the failure analysis: placeholders vs raw addresses, recipient gate on/off, prompt before/after fixes, judge model (numbers from §1)

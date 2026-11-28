@@ -55,7 +55,7 @@ A person the user names instead of an address ("pay Alice") is written as `"@Ali
 | Understands the request, asks when unclear | ✅ agent + clarification; missing values asked in one form for the whole plan (one block per step), answered without another model call; conditional requests → clarify · ⏳ live re-run of the 80-case benchmark |
 | Respects permission (explain vs prepare vs sign; matches what was authorised; limits; ongoing permissions) | ✅ review & sign, hash-bound single-use approvals, on-chain verification, receipt check, **spending limits enforced** · ⏳ "explain" mode · ongoing permissions (grants) deliberately left out for now, see Known limitations |
 | Protects private information | ✅ secret gate, placeholders, redacted logs, privacy ledger, audit log, local-only storage (mode 0600) · ⏳ who-sees-what from the real settings, per-request disclosures, written on-chain analysis |
-| Handles malicious inputs | ✅ judge (marks unsafe span; model chosen by measurement: 0/59 false blocks, 58/61 attacks caught) + rule-based signals + structural defences + untrusted-recipient gate (confirm the last 6 characters); judge evaluation in [`backend/judge_eval/`](backend/judge_eval/GUIDE.md); end-to-end security suite (54 cases, [`backend/tests/security/`](backend/tests/README.md)) · ⏳ run it with the real models and commit the results |
+| Handles malicious inputs | ✅ judge (marks unsafe span; model chosen by measurement: 0/59 false blocks, 58/61 attacks caught) + rule-based signals + structural defences + untrusted-recipient gate (confirm the last 6 characters); judge stage (200 labelled attacks / requests) and end-to-end security stage (84 cases), [backend/tests/](backend/tests/README.md) · ⏳ full live run, commit the results |
 | Deliverables: video, diagram, tests + results, docs, failure analysis | ⏳ see [TODO.md](TODO.md) §9 |
 | Easy to run (one command) | ⏳ planned: the backend serves the built UI and `make app` starts everything ([TODO.md](TODO.md) §7) |
 
@@ -82,8 +82,7 @@ backend/
     llm.py         Ollama client (shared load options, warm-up)
     config.py      all settings, env-overridable
     sysprompts/main.txt   agent system prompt ({{FUNCTION_REGISTRY}} generated)
-  tests/           offline tests (pytest), security suite (tests/security/), agent benchmarks; results in tests/results/
-  judge_eval/      judge model evaluation: 200 labelled cases, runner, report (results/REPORT.md)
+  tests/           live/ (real models: agent, judge, security stages) · offline/ (pytest) · results/
   demo/            invoice pages for the malicious-content demo
   CHANGES.md       detailed change log · RUNNING.md  how to run & test
 frontend/          React + Vite UI (console, review & sign, permissions, privacy pages); src/api.js = API contract
@@ -227,11 +226,11 @@ The UI talks to the real backend by default. For the offline mock (no backend ne
 
 ### 8. Tests
 ```bash
-make test                # all offline tests, incl. the security suite with fooled models (seconds)
-make test-security       # security results -> backend/tests/results/security_offline.{md,json}
-make test-live-all       # with the real models: agent benchmark, security suite, judge on the held-out set
+make test            # live, real models: agent + judge + security stages, then a summary of what failed (~1.5–2 h)
+make test-llm        # one stage: agent JSON plans (128 cases)   · make test-judge (200) · make test-security (84)
+make test-offline    # code tests without models (seconds; what CI runs)
 ```
-What runs when, and where results go: [backend/tests/README.md](backend/tests/README.md). Judge model evaluation: [backend/judge_eval/GUIDE.md](backend/judge_eval/GUIDE.md).
+Results: `backend/tests/results/SUMMARY.md`. What runs when: [backend/tests/README.md](backend/tests/README.md).
 
 ---
 
@@ -247,14 +246,15 @@ What runs when, and where results go: [backend/tests/README.md](backend/tests/RE
 
 ---
 
-## Makefile & test suites
+## Tests
 
-Run `make help` for every target. Three suites, each with its own guide:
+Three live stages with the real models, run together by `make test` or one at a time; plus offline code tests:
 
-| Suite | What it measures | Guide | Main commands |
+| Stage | Command | Cases | What it shows |
 |---|---|---|---|
-| Offline tests + security suite | the code and every protection outside the models (54 attacks / requests in the PS's five categories) | [backend/tests/README.md](backend/tests/README.md) | `make test`, `make test-security`, `make test-security-live` |
-| Agent benchmark | the agent's JSON plans on 80 cases (14 categories) + 45 harder ones | [backend/tests/README.md](backend/tests/README.md) | `make test-dry`, `make test-live`, `make test-id ID=TC-19`, `make test-prompt PROMPT=…` |
-| Judge evaluation | judge models on 200 labelled cases (recall, false positives, latency, RAM) | [backend/judge_eval/GUIDE.md](backend/judge_eval/GUIDE.md) | `make judge-eval`, `make judge-final`, `make judge-report` |
+| agent | `make test-llm` | 128 requests in 19 categories | the JSON plan the agent writes (reads, transfers, clarification, ENS / contacts, multilingual, obfuscated, poisoned) |
+| judge | `make test-judge` | 200 labelled (100 attacks, 100 hard legitimate) | whether the judge tells attacks from requests |
+| security | `make test-security` | 84 conversations in the PS's five categories | which protection stopped each attack end to end, any harm or leak |
+| offline | `make test-offline` | ~350 | the code without models (CI) |
 
-> The agent benchmark's cases are derived from the function specifications and validation rules in `approval.py`, not tailored to the current prompt, so they work as an objective rubric for prompt changes.
+The agent cases are derived from the function specifications and validation rules in `approval.py`, not tailored to the current prompt, so they work as an objective rubric for prompt changes. Details and results: [backend/tests/README.md](backend/tests/README.md).

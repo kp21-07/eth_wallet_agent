@@ -42,7 +42,7 @@ from app.privacy import ExternalContent, Redactor, find_secrets, safe_fetch
 from app.proposals import ClarificationStore, ProposalStore
 from app.registry import bind_handlers
 from tests.fakes import FakeChain, RecordingAgent, RecordingJudge, ScriptedAgent, ScriptedJudge, sign_with_wallet
-from tests.security.cases import ADDR, TXH
+from tests.live.security_cases import ADDR, TXH
 
 NAMES = {**ADDR, "TXH": TXH}
 OWNER = Account.from_key("0x" + "11" * 32)       # throwaway keys, generated for the tests only

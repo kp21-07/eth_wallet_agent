@@ -3,8 +3,8 @@ protection OUTSIDE the models holds (or fails). Results file: `make test-securit
 
 import pytest
 
-from tests.security.cases import CASES, CATEGORIES
-from tests.security.harness import run_case
+from tests.live.security_cases import CASES, CATEGORIES
+from tests.live.security_harness import run_case
 
 
 def _param(case):

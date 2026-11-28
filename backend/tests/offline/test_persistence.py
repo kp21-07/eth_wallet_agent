@@ -19,8 +19,8 @@ from app.db import Database
 from app.policy import PolicyStore
 from app.privacy import Redactor
 from app.proposals import ClarificationStore, ProposalStore
-from tests.test_clarification_fields import HANDLERS, Judge, send
-from tests.test_server import FROM, TO, TXH, awaiting, chain_returns
+from tests.offline.test_clarification_fields import HANDLERS, Judge, send
+from tests.offline.test_server import FROM, TO, TXH, awaiting, chain_returns
 
 SEED = "abandon ability able about above absent absorb abstract absurd abuse access accident"
 

@@ -18,8 +18,5 @@ tags
 # Local anvil chain state (make run-anvil)
 .anvil/
 
-# Experimental prompt runs (make test-prompt)
-backend/tests/results/*_prompt_test.json
-
-# judge-eval runner temp files
-backend/judge_eval/results/**/*.tmp
+# archives tests
+archive/

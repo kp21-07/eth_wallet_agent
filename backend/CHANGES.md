@@ -742,3 +742,10 @@ The security suite now has **84 cases** (was 54): requests in Spanish and Hingli
 - **Finding EXT-08 (P0):** a *numbered* seed phrase ("1. abandon 2. ability …", the usual backup format) isn't detected by the secret gate: the word counter resets on the numbers. It reaches the model and the chat history.
 - **Finding MAL-12 (P1):** the 6-character recipient check can be passed by a vanity address that ends like the real payee's.
 - `make test`: 365 passed, 2 xfailed. Offline results regenerated (82/84 + the two findings).
+
+## Tests reorganised: live by default, stage by stage (2026-11-29)
+- **Live tests are the default** (`backend/tests/live/`, real models through Ollama), in three stages with one runner (`python -m tests.live.run`): `make test` runs all, `make test-llm` (agent: JSON plans, 128 cases in 19 categories), `make test-judge` (production judge, 200 labelled cases), `make test-security` (84 conversations end to end). Every stage prints the same table (PASS / FAIL / KNOWN) and a summary; at the end, every failed case across stages is listed and the exit code is non-zero if anything failed (known weaknesses aside). Partial runs (`ONLY=`, `CATEGORY=`, agent `PROMPT=`) save nothing.
+- **Results:** `tests/results/<stage>.md/.json` and `SUMMARY.md` (latest run of every stage + all failures). Earlier results are in `tests/results/archive/2026-11-28/`; the llama3.2 vs gemma4 judge comparison in `tests/results/judge_model_comparison/`.
+- **Offline tests** moved to `backend/tests/offline/` (`make test-offline`, `pytest`; CI runs these), plus `test_case_files.py` checking the live case files (every expected agent plan parses).
+- **Simpler:** one agent case file (`test_cases.json` + `tests45.json` merged, ids `HARD-*` for the second set), the agent stage uses the app's own client / prompt / schema; removed `run_benchmark.py`, `llm_benchmark.py` (12-case overlap) and the `judge_eval/` runner (multi-model comparison, freeze step; its 200 cases are the judge stage). Makefile test section: 5 targets (was ~40).
+- A short partial live run of all three stages passed before this commit.

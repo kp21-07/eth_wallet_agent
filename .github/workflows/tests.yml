@@ -1,4 +1,5 @@
-# Offline test suite on every push / pull request: no Ollama, no anvil, no network.
+# Offline tests on every push / pull request (no Ollama, no anvil, no network). The live tests
+# need the models and run on a developer machine: `make test`.
 name: tests
 
 on:
@@ -18,14 +19,5 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: uv sync --locked
-      - name: Offline tests (unit, API, persistence, privacy, security suite)
+      - name: Offline tests (code, API, persistence, privacy, security with scripted models, case files)
         run: uv run pytest -q
-      - name: Security results (offline)
-        run: uv run python -m tests.security.run --mode offline
-      - name: Agent benchmark dry run (expected plans parse)
-        run: uv run python tests/run_benchmark.py --mock
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: security-results
-          path: backend/tests/results/security_offline.*

@@ -9,7 +9,7 @@ import pytest
 from app import server
 from app.interface import EthInterface
 from tests.fakes import FakeChain
-from tests.test_server import TO, TXH, _authorised, awaiting, chain_returns, client, propose  # noqa: F401
+from tests.offline.test_server import TO, TXH, _authorised, awaiting, chain_returns, client, propose  # noqa: F401
 
 FROM = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
 

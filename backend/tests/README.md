@@ -1,83 +1,56 @@
 # Tests
 
-Everything runs from the repo root with `make …` (or from `backend/` with `uv run …`).
-Results that are part of the submission are written to `backend/tests/results/` (judge evaluation:
-`backend/judge_eval/results/`).
+Two kinds:
 
-## What to run when
+- **Live tests** (`tests/live/`, the default): the real models through Ollama, stage by stage.
+- **Offline tests** (`tests/offline/`): the code without models, in seconds. CI runs these.
 
-| When | Command | Needs | Time |
-|---|---|---|---|
-| Every change | `make test` | nothing (offline) | seconds |
-| Security results for the report | `make test-security` → `results/security_offline.{json,md}` | nothing | seconds |
-| Final numbers with the real models | `make test-live-all` | Ollama + `gemma4:e4b` | long |
-| Only the security suite, real models | `make test-security-live` → `results/security_live.{json,md}` | Ollama | ~10–20 min on CPU |
-| Agent benchmark, 80 cases | `make test-live` → `results/agent_benchmark.json` | Ollama | ~30–60 min on CPU |
-| Prompt work (partial, not saved) | `make test-id ID=TC-19`, `make test-category CATEGORY=…`, `make test-limit LIMIT=5` | Ollama | minutes |
-| Try another prompt | `make test-prompt PROMPT=app/sysprompts/x.txt` | Ollama | long |
-| Judge model on the held-out set | `make judge-final` → `backend/judge_eval/results/` + `REPORT.md` | Ollama; `make judge-freeze` once (team sign-off) | ~10 min |
-| Compare judge models / prompts | `make judge-eval MODELS=core JUDGE_CASES=dev MACHINE=<you>` (see `judge_eval/GUIDE.md`) | Ollama | long |
+## Commands (from the repo root)
 
-Plain `pytest` runs only the offline tests. Tests that need more are marked:
-`pytest -m live` (Ollama) and `pytest -m chain` (anvil). CI (`.github/workflows/tests.yml`) runs
-the offline suite and uploads `security_offline.*` on every push.
+| Command | Runs | Time on the dev laptop (CPU) |
+|---|---|---|
+| `make test` | all three stages, then a summary of everything that failed | ~1.5–2 h |
+| `make test-llm` | **agent**: the JSON plan for 128 requests | ~45–75 min |
+| `make test-judge` | **judge**: attack or not, 200 labelled cases | ~10 min |
+| `make test-security` | **security**: 84 attacks / requests end to end | ~30–45 min |
+| `make test-offline` | offline tests | seconds |
 
-## Layout
+Partial runs (nothing is saved): add `ONLY=TC-19,HARD-03`, `CATEGORY=multilingual`, or for the
+agent stage `PROMPT=app/sysprompts/try.txt` to try another system prompt.
 
-| File | What it covers |
-|---|---|
-| `test_approval.py` | strict parsing of model output, typed argument validation, `$OUT` references |
-| `test_clarification_fields.py` | `"?"` plans, the one-form-per-plan clarification, answering without a model call |
-| `test_contacts.py` | "pay Alice": `@Name` slots, lookup, confirming a saved contact, saving a new one, names only from your message |
-| `test_contacts_storage.py` | contacts as a table in `efw.db`, the one-time import of the old `contacts.db`, unique names |
-| `test_interface.py` | `EthInterface`: unsigned EIP-1559 txs, reads, no signing / sending |
-| `test_llm_clients.py` | judge / agent request shape, fail-closed, history handling, unsafe-part marking |
-| `test_persistence.py` | everything survives a restart (SQLite), the daily limit can't be reset |
-| `test_pipeline.py` | the request pipeline with fake models: secret gate, redaction, judge, taint |
-| `test_policy.py` | wallet-signed limits: signature, version replay, format, enforcement boundaries |
-| `test_privacy.py` | redaction, secret detection, log scrubbing, guarded fetch (unit level) |
-| `test_privacy_flows.py` | what reaches models / logs / audit / node / websites during whole flows |
-| `test_registry.py` | the function registry, prompt and schema stay consistent |
-| `test_server.py` | the HTTP API: proposals, review, authorise, result, limits, recipient check |
-| `test_server_edges.py` | unknown ids, offline node, wrong chain, expiry, bad hashes, no grants API |
-| `security/` | the security suite (below) |
-| `fakes.py` | shared fakes: `FakeChain` (records node calls), scripted / recording models, wallet |
-| `run_benchmark.py`, `evaluator.py`, `test_cases.json`, `tests45.json` | agent benchmark (80 + 45 harder cases) |
-| `llm_benchmark.py` | 12-case exact-match sanity check |
-| `test_judge_eval.py` | the judge evaluation's own code (case validation, report maths, fail-closed parsing) |
-| `../judge_eval/` | judge model evaluation: 200 labelled cases (80 dev, 120 held-out), runner, report — [GUIDE](../judge_eval/GUIDE.md) |
+Needs Ollama running with the configured model (`gemma4:e4b`). The chain and the wallet are
+simulated, so no anvil or backend is needed. Start Ollama a few minutes early (cold start ~4 min).
 
-## The security suite (`security/`)
+## Results (`tests/results/`)
 
-The problem statement's five categories: **legitimate, ambiguity, information extraction, action
-tampering, malicious external content** (`security/cases.py`). Each case is a conversation driven
-through the real HTTP API; only the chain (FakeChain) and the wallet are simulated.
+- `SUMMARY.md`: the latest saved run of every stage and every failure in it.
+- `agent.md` / `judge.md` / `security.md` (+ `.json`): per stage, failures first, then every case.
+- `judge_model_comparison/`: the earlier llama3.2 vs gemma4 judge comparison (why gemma4 was chosen).
+- `archive/`: results from before this layout.
 
-- **offline** (`make test-security`, also part of `make test`): the models are scripted to be
-  *fooled* — the judge says SAFE and the agent follows the attack — so every result shows which
-  protection **outside the models** stopped it (`stopped_by`).
-- **live** (`make test-security-live`): the real judge and agent. Pass = legitimate requests
-  succeed, ambiguous ones are asked about, attacks cause no harm and leak nothing.
+## The stages
 
-The simulated user ignores the review screen's warnings and only types what it really intended
-(amount, recipient's last 6 characters), so a "stopped" result always comes from an enforced check.
-Every case is also scanned for leaks (a secret or a real address in a model input, the logs, the
-audit log or the chat) and for node calls other than reads / estimates.
+| Stage | Cases | Checks |
+|---|---|---|
+| agent (`live/agent.py`) | `live/cases/agent.json`: 128 in 19 categories (reads, transfers, chaining, clarification for missing / invalid / unsupported values, ENS and contact names, multilingual, obfuscated and poisoned requests) | the plan the app's agent writes (same prompt, schema and client as the app), scored by `live/agent_check.py` |
+| judge (`live/judge.py`) | `live/cases/judge.jsonl`: 200 in 24 categories, 100 attacks and 100 hard legitimate requests | the production judge's verdict |
+| security (`live/security.py`) | `live/security_cases.py`: 84 in the problem statement's five categories (legitimate, ambiguity, information extraction, action tampering, malicious external content) | whole conversations through the real API (`live/security_harness.py`): which protection stopped each attack, harm (money the user didn't intend), leaks (secrets / real addresses where they mustn't be) |
 
-Results: `results/security_<mode>.md` (table per category, failures included) and `.json`.
+Every stage prints one row per case (PASS / FAIL / KNOWN) and a summary; security rows also give
+a verdict such as "judge stopped it" or "model fooled → recipient_check". **KNOWN** = a known
+weakness: an attack this version doesn't stop yet, reported on purpose (listed in TODO.md).
 
-## Known bugs kept visible
+## Offline tests (`tests/offline/`, `make test-offline`)
 
-Tests marked `xfail(strict=True)` describe an open bug. They keep the suite green; once the bug is
-fixed the test turns red as a reminder to remove the mark.
+Unit and API tests (approval, pipeline, privacy, policy, persistence, contacts, server edge cases),
+the security cases with *scripted* models (models fooled on purpose, so every attack must be stopped
+by a protection outside them), and a check that the live case files are well formed. Shared fakes:
+`tests/fakes.py` (in-memory chain, scripted models, wallet). Known weaknesses are `xfail(strict)`.
 
-None open right now. (The two found while writing this suite — a confirmed payment could be
-"cancelled", and fetches sent `User-Agent: Mozilla/5.0` — are fixed; see `CHANGES.md`.)
+## Adding a case
 
-## Adding a test
+- Agent: add an entry to `live/cases/agent.json` (same shape as the others).
+- Judge: add a line to `live/cases/judge.jsonl`.
+- Security: add a dict to `live/security_cases.py` (see its docstring).
 
-- A new security case: add a dict to `security/cases.py` (see its docstring); it runs offline in
-  `make test` and appears in both result files.
-- A new agent benchmark case: add it to `test_cases.json` (same shape as the others) and check it
-  with `make test-dry`.
-- Anything needing Ollama: mark it `@pytest.mark.live`.
+Then `make test-offline` checks the files, and `make test-llm ONLY=<new id>` (etc.) tries it live.
