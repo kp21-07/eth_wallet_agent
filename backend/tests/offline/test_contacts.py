@@ -12,6 +12,7 @@ from app.contacts import ContactBook, ContactError, normalise_name
 
 ADDR = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
 ADDR2 = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+ADDR3 = "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
 
 
 def send(to, amount="1"):
@@ -132,6 +133,42 @@ def test_hit_can_be_overridden_with_a_typed_address_without_touching_the_contact
     assert book.find_contact("Alice") == ("Alice", ADDR) and done["contacts_saved"] == []
 
 
+def test_wrong_hit_can_be_replaced_with_the_typed_address(book):
+    book.add_contact("Alice", ADDR)
+    res = ask("pay Alice 1 ETH", {"0": send("@Alice")}, book)
+    done = pipeline.complete_clarification("s", res["plan"], {"0.arg_1": ADDR2}, HANDLERS, fields=res["fields"],
+                                           contacts=book, replace_contacts=["0.arg_1"])
+    assert done["status"] == "AWAITING_APPROVAL" and done["proposals"][0]["tx"]["to"] == ADDR2.lower()
+    assert done["proposals"][0]["contact_name"] == "Alice"
+    assert done["contacts_replaced"] == ["Alice"] and done["contacts_used"] == []
+    assert book.find_contact("Alice") == ("Alice", ADDR2)
+    # next time the new address is the hit
+    assert ask("pay alice 2 ETH", {"0": send("@alice", "2")}, book)["fields"][0]["contact"]["address"] == ADDR2
+
+
+def test_replace_is_refused_if_the_contact_changed_meanwhile(book):
+    book.add_contact("Alice", ADDR)
+    res = ask("pay Alice 1 ETH", {"0": send("@Alice")}, book)
+    book.delete_contact("Alice")
+    book.add_contact("Alice", ADDR2)  # changed elsewhere after the question was shown
+    done = pipeline.complete_clarification("s", res["plan"], {"0.arg_1": ADDR3}, HANDLERS, fields=res["fields"],
+                                           contacts=book, replace_contacts=["0.arg_1"])
+    assert done["contacts_replaced"] == [] and "changed meanwhile" in done["contacts_not_saved"][0]
+    assert book.find_contact("Alice") == ("Alice", ADDR2)
+
+
+def test_replace_needs_a_valid_address_and_a_found_contact(book):
+    book.add_contact("Alice", ADDR)
+    res = ask("pay Alice 1 ETH", {"0": send("@Alice")}, book)
+    with pytest.raises(ValidationError):
+        pipeline.complete_clarification("s", res["plan"], {"0.arg_1": "0x12"}, HANDLERS, fields=res["fields"],
+                                        contacts=book, replace_contacts=["0.arg_1"])
+    assert book.find_contact("Alice") == ("Alice", ADDR)
+    with pytest.raises(ValidationError, match="unknown contact field"):
+        pipeline.complete_clarification("s", res["plan"], {"0.arg_1": ADDR2}, HANDLERS, fields=res["fields"],
+                                        contacts=book, replace_contacts=["0.arg_2"])
+
+
 # ── pipeline: miss ──────────────────────────────────────────────────────────
 
 def test_miss_asks_for_the_address_and_saves_it(book):
@@ -233,6 +270,103 @@ def test_api_miss_saves_the_contact(client, book):
     assert any("new contact 'bob' saved" in e["text"] for e in client.get("/api/audit-log").json())
 
 
+def test_api_wrong_hit_replaced(client, book):
+    book.add_contact("Alice", ADDR)
+    [msg] = client.post("/api/sessions/s1/messages", json={"text": "pay alice 1 ETH"}).json()["replies"]
+    r = client.post(f"/api/clarifications/{msg['id']}/answer",
+                    json={"values": {"0.arg_1": ADDR2, "0.arg_2": "1"}, "replace_contacts": ["0.arg_1"]})
+    info, prop = r.json()["replies"]
+    assert info == {"type": "info", "text": "updated address in your contacts: Alice"}
+    assert prop["contact"] == "Alice" and book.find_contact("Alice") == ("Alice", ADDR2)
+    assert client.get("/api/sessions/s1/messages").json()[1]["replaced_contacts"] == ["Alice"]
+    assert any("contact 'Alice' given a new address" in e["text"] for e in client.get("/api/audit-log").json())
+
+
 def test_prompt_teaches_contact_rule():
     from app.agent import SYSTEM_PROMPT
     assert "CONTACT NAMES" in SYSTEM_PROMPT and '"arg_1":"@alice"' in SYSTEM_PROMPT
+
+
+# ── Address book API (permissions page) ─────────────────────────────────────
+
+def test_address_book_crud(client, book):
+    assert client.get("/api/contacts").json() == {"contacts": []}
+    r = client.post("/api/contacts", json={"name": "Alice", "address": ADDR.lower()})
+    assert r.status_code == 200 and r.json()["name"] == "Alice" and r.json()["address"] == ADDR
+    added = r.json()["added_at"]
+    assert isinstance(added, float)
+    r = client.post("/api/contacts", json={"name": "alice", "address": ADDR2})
+    assert r.status_code == 400 and "already exists" in r.json()["detail"]
+    assert client.post("/api/contacts", json={"name": "Bob", "address": "0x123"}).status_code == 400
+    assert client.post("/api/contacts", json={"name": "0xBob", "address": ADDR2}).status_code == 400
+
+    r = client.put("/api/contacts/Alice", json={"name": "Alice B", "address": ADDR2})
+    assert r.json() == {"name": "Alice B", "address": ADDR2, "added_at": added}  # date kept
+    assert book.find_contact("Alice") is None and book.find_contact("alice b") == ("Alice B", ADDR2)
+    assert client.put("/api/contacts/Nobody", json={"name": "X", "address": ADDR}).status_code == 404
+    book.add_contact("Carol", ADDR)
+    r = client.put("/api/contacts/Carol", json={"name": "alice b", "address": ADDR})
+    assert r.status_code == 400 and book.find_contact("Carol") == ("Carol", ADDR)
+
+    assert [(c["name"], c["address"]) for c in client.get("/api/contacts").json()["contacts"]] == [
+        ("Alice B", ADDR2), ("Carol", ADDR)]
+    assert client.delete("/api/contacts/Carol").json() == {"ok": True}
+    assert client.delete("/api/contacts/Carol").status_code == 404
+    log = [e["text"] for e in client.get("/api/audit-log").json()]
+    assert any("'Alice' added" in t for t in log) and any("now 'Alice B'" in t for t in log)
+    assert any("'Carol' removed" in t for t in log)
+    assert not any(ADDR in t or ADDR2 in t for t in log)  # names only
+
+
+def test_address_book_and_chat_share_one_book(client, book):
+    # Saved in the address book -> "pay alice" finds it.
+    client.post("/api/contacts", json={"name": "Alice", "address": ADDR})
+    [msg] = client.post("/api/sessions/s1/messages", json={"text": "pay alice 1 ETH"}).json()["replies"]
+    assert msg["fields"][0]["contact"] == {"name": "Alice", "status": "found", "address": ADDR}
+    # Saved from a chat form -> listed in the address book.
+    [msg] = client.post("/api/sessions/s1/messages", json={"text": "pay bob 1 ETH"}).json()["replies"]
+    client.post(f"/api/clarifications/{msg['id']}/answer",
+                json={"values": {"0.arg_1": ADDR2, "0.arg_2": "1"}, "save_contacts": ["0.arg_1"]})
+    assert ("bob", ADDR2) in [(c["name"], c["address"]) for c in client.get("/api/contacts").json()["contacts"]]
+
+
+def _limits(**changes):
+    from app.policy import DEFAULT_LIMITS
+    return {**DEFAULT_LIMITS, **changes}
+
+
+def _authorise(client, prop):
+    return client.post(f"/api/proposals/{prop['id']}/authorise", json={"typed_amount": "1", "recipient_suffix": ""})
+
+
+def test_only_address_book_allows_contact_and_refuses_after_removal(client, book, monkeypatch):
+    from app.policy import PolicyStore
+    pol = PolicyStore(owner=server.Config.active_wallet)
+    pol.limits = _limits(per_tx_max_eth="5", daily_max_eth="5", only_address_book=True)
+    monkeypatch.setattr(server, "policy", pol)
+    book.add_contact("Alice", ADDR)
+    [msg] = client.post("/api/sessions/s1/messages", json={"text": "pay alice 1 ETH"}).json()["replies"]
+    [prop] = client.post(f"/api/clarifications/{msg['id']}/answer",
+                         json={"values": {"0.arg_1": ADDR, "0.arg_2": "1"},
+                               "confirmed_contacts": ["0.arg_1"]}).json()["replies"]
+    row = next(c for c in prop["checks"] if "address book" in c["name"])
+    assert row == {"name": "recipient is in your address book (Alice)", "ok": True}
+    # Removed from the address book before signing -> review warns, authorise refuses.
+    client.delete("/api/contacts/Alice")
+    review = client.get(f"/api/proposals/{prop['id']}/review").json()
+    assert any("not a saved contact" in m for m in review["mismatches"])
+    r = _authorise(client, prop)
+    assert r.status_code == 403 and "not a saved contact" in r.json()["detail"]
+
+
+def test_only_address_book_refuses_a_typed_address(client, book, monkeypatch):
+    from app.policy import PolicyStore
+    pol = PolicyStore(owner=server.Config.active_wallet)
+    pol.limits = _limits(per_tx_max_eth="5", daily_max_eth="5", only_address_book=True)
+    monkeypatch.setattr(server, "policy", pol)
+    book.add_contact("Alice", ADDR)
+    [msg] = client.post("/api/sessions/s1/messages", json={"text": "pay bob 1 ETH"}).json()["replies"]
+    [prop] = client.post(f"/api/clarifications/{msg['id']}/answer",
+                         json={"values": {"0.arg_1": ADDR2, "0.arg_2": "1"}}).json()["replies"]  # not saved
+    assert any(not c["ok"] and "not a saved contact" in c["name"] for c in prop["checks"])
+    assert _authorise(client, prop).status_code == 403

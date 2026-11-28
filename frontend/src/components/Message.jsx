@@ -77,7 +77,8 @@ export function formatSize(bytes) {
 //     asked again. Only the newest form can be answered: older ones show as closed.
 //     A field with "contact" is a person the user named ("pay Alice"):
 //       found -> a confirm box showing the contact's name AND full address; the user must
-//                confirm it (or choose to type a different address) before continuing.
+//                confirm it before continuing. "no, that's not the right address" opens a box
+//                for the right address + [ ] replace Alice's saved address with this one.
 //       new   -> "Alice's address · not in your contacts" + [x] save as contact "Alice".
 //
 //  2. with "options" -> numbered buttons; clicking N sends "N" as a chat message.
@@ -124,6 +125,7 @@ function FieldsForm({ message, superseded, onFill }) {
   // Contacts (see the comment above ClarifyMessage). Keyed by field key.
   const [confirmed, setConfirmed] = useState({}); // found contact confirmed by the user
   const [override, setOverride] = useState({}); // found contact, but the user types another address
+  const [replace, setReplace] = useState({}); // ...and wants it saved over the contact's address
   const [save, setSave] = useState(() => {
     const start = {};
     for (const field of message.fields) if (field.contact?.status === "new") start[field.key] = true;
@@ -168,6 +170,9 @@ function FieldsForm({ message, superseded, onFill }) {
       await onFill(message, trimmed, {
         confirmed_contacts: contactFields.filter((f) => isSavedContact(f) && confirmed[f.key]).map((f) => f.key),
         save_contacts: contactFields.filter((f) => f.contact.status === "new" && save[f.key]).map((f) => f.key),
+        replace_contacts: contactFields
+          .filter((f) => f.contact.status === "found" && override[f.key] && replace[f.key])
+          .map((f) => f.key),
       });
     } catch (e) {
       setError(e.message); // e.g. "Recipient address: Invalid Ethereum address" — fix and retry
@@ -200,12 +205,14 @@ function FieldsForm({ message, superseded, onFill }) {
     const problem = !locked && typed ? problemWith(field) : null; // don't nag on empty boxes
     const contact = field.contact;
     const isNew = contact?.status === "new";
+    const isWrong = contact?.status === "found"; // the user said the saved address is wrong
     const label = isNew
       ? contact.name + "'s address"
-      : contact
-        ? field.label + " (instead of " + contact.name + "'s saved address)"
+      : isWrong
+        ? contact.name + "'s correct address"
         : field.label;
     const wasSaved = answered && (message.saved_contacts || []).includes(contact?.name);
+    const wasReplaced = answered && (message.replaced_contacts || []).includes(contact?.name);
     return (
       <label key={field.key} className="flex flex-col gap-1">
         <span className="text-xs text-muted">
@@ -239,9 +246,28 @@ function FieldsForm({ message, superseded, onFill }) {
             save as contact “{contact.name}”
           </span>
         )}
+        {isWrong && !answered && (
+          <span className="text-xs text-muted wrap-anywhere">saved address: {contact.address}</span>
+        )}
+        {isWrong && !answered && (
+          <span className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={!!replace[field.key]}
+              onChange={(event) => setReplace({ ...replace, [field.key]: event.target.checked })}
+              disabled={locked}
+            />
+            replace {contact.name}'s saved address with this one
+          </span>
+        )}
         {wasSaved && (
           <span className="flex items-center gap-2 text-xs text-green">
             <CheckIcon /> saved as contact “{contact.name}”
+          </span>
+        )}
+        {wasReplaced && (
+          <span className="flex items-center gap-2 text-xs text-green">
+            <CheckIcon /> {contact.name}'s saved address replaced
           </span>
         )}
       </label>
@@ -306,7 +332,7 @@ function FieldsForm({ message, superseded, onFill }) {
 //   ┌ confirm contact ─────────────────────────────┐
 //   │ Alice                                        │
 //   │ 0x70997970C51812dc3A010C7d01b50e0d17dc79C8   │
-//   │ [yes, this is Alice]  [use a different address] │
+//   │ [yes, this is Alice]  [no, that's not the right address] │
 //   └──────────────────────────────────────────────┘
 // The FULL address is shown (never shortened) so the user can compare it character by character.
 function ContactConfirm({ field, confirmed, locked, onConfirm, onOverride }) {
@@ -343,7 +369,7 @@ function ContactConfirm({ field, confirmed, locked, onConfirm, onOverride }) {
               yes, this is {name}
             </button>
             <button type="button" onClick={onOverride} className="rounded border border-line px-3 py-1 hover:border-muted">
-              use a different address
+              no, that's not the right address
             </button>
           </div>
         )

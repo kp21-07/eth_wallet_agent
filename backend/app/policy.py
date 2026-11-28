@@ -5,9 +5,12 @@ version = current + 1 so an old one can't be replayed. Limits come only from the
 Enforced in server.py at proposal time, on the review screen and at authorise (the real gate).
 Saved as message + signature and re-verified on load.
 
+only_address_book: a payment is allowed only if its recipient address is a saved contact
+(app/contacts.py), looked up again at every check, so removing a contact blocks a pending payment.
+
 Not implemented yet:
-  * only_address_book: no address book exists, so it blocks every payment (fail closed)
-  * block_unlimited_approvals: stored only; there is no ERC-20 approve() action
+  * block_unlimited_approvals: stored only (kept so saved signed policies stay valid); there is
+    no ERC-20 approve() action, and the permissions page shows it disabled
   * standing permissions ("grants"): not built, see TODO.md (P1)
 """
 
@@ -18,6 +21,7 @@ import os
 import re
 import tempfile
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 
@@ -159,8 +163,11 @@ class PolicyStore:
 
     # Returns proposal-check rows ({"name", "ok"}): a failed limit shows as a red row on the card.
     # spent_wei = value already committed in the spending window.
+    # contact_for(address) -> saved contact name or None; without it (or a recipient) the
+    # address-book rule fails closed.
 
-    def check(self, value_wei: int, spent_wei: int) -> list[dict]:
+    def check(self, value_wei: int, spent_wei: int, recipient: str | None = None,
+              contact_for: Callable[[str], str | None] | None = None) -> list[dict]:
         with self._lock:
             limits, version = dict(self.limits), self.version
         per_tx, daily = eth_to_wei(limits["per_tx_max_eth"]), eth_to_wei(limits["daily_max_eth"])
@@ -172,9 +179,11 @@ class PolicyStore:
              "ok": spent_wei + value_wei <= daily},
         ]
         if limits["only_address_book"]:
-            # Fail closed: this restriction can't be checked yet.
-            checks.append({"name": "only address-book recipients — no address book yet, "
-                                   "turn this setting off to pay anyone", "ok": False})
+            name = contact_for(recipient) if recipient and contact_for else None
+            checks.append({"name": f"recipient is in your address book ({name})" if name else
+                                   "only address-book recipients — this address is not a saved contact; "
+                                   "add it on the permissions page or turn this setting off",
+                           "ok": name is not None})
         return checks
 
     def requires_typed_confirm(self, value_wei: int) -> bool:

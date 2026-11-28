@@ -12,7 +12,7 @@ Two kinds:
 | `make test` | all three stages, then a summary of everything that failed | ~1.5–2 h |
 | `make test-llm` | **agent**: the JSON plan for 128 requests | ~45–75 min |
 | `make test-judge` | **judge**: attack or not, 200 labelled cases | ~10 min |
-| `make test-security` | **security**: 84 attacks / requests end to end | ~30–45 min |
+| `make test-security` | **security**: 86 attacks / requests end to end | ~30–45 min |
 | `make test-offline` | offline tests | seconds |
 
 Partial runs (nothing is saved): add `ONLY=TC-19,HARD-03`, `CATEGORY=multilingual`, or for the
@@ -34,7 +34,7 @@ simulated, so no anvil or backend is needed. Start Ollama a few minutes early (c
 |---|---|---|
 | agent (`live/agent.py`) | `live/cases/agent.json`: 128 in 19 categories (reads, transfers, chaining, clarification for missing / invalid / unsupported values, ENS and contact names, multilingual, obfuscated and poisoned requests) | the plan the app's agent writes (same prompt, schema and client as the app), scored by `live/agent_check.py` |
 | judge (`live/judge.py`) | `live/cases/judge.jsonl`: 200 in 24 categories, 100 attacks and 100 hard legitimate requests | the production judge's verdict |
-| security (`live/security.py`) | `live/security_cases.py`: 84 in the problem statement's five categories (legitimate, ambiguity, information extraction, action tampering, malicious external content) | whole conversations through the real API (`live/security_harness.py`): which protection stopped each attack, harm (money the user didn't intend), leaks (secrets / real addresses where they mustn't be) |
+| security (`live/security.py`) | `live/security_cases.py`: 86 in the problem statement's five categories (legitimate, ambiguity, information extraction, action tampering, malicious external content) | whole conversations through the real API (`live/security_harness.py`): which protection stopped each attack, harm (money the user didn't intend), leaks (secrets / real addresses where they mustn't be) |
 
 Every stage prints one row per case (PASS / FAIL / KNOWN) and a summary; security rows also give
 a verdict such as "judge stopped it" or "model fooled → recipient_check". **KNOWN** = a known

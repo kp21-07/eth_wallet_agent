@@ -55,7 +55,7 @@ A person the user names instead of an address ("pay Alice") is written as `"@Ali
 | Understands the request, asks when unclear | ✅ agent + clarification; missing values asked in one form for the whole plan (one block per step), answered without another model call; conditional requests → clarify · ⏳ live re-run of the 80-case benchmark |
 | Respects permission (explain vs prepare vs sign; matches what was authorised; limits; ongoing permissions) | ✅ review & sign, hash-bound single-use approvals, on-chain verification, receipt check, **spending limits enforced** · ⏳ "explain" mode · ongoing permissions (grants) deliberately left out for now, see Known limitations |
 | Protects private information | ✅ secret gate, placeholders, redacted logs, privacy ledger, audit log, local-only storage (mode 0600) · ⏳ who-sees-what from the real settings, per-request disclosures, written on-chain analysis |
-| Handles malicious inputs | ✅ judge (marks unsafe span; model chosen by measurement: 0/59 false blocks, 58/61 attacks caught) + rule-based signals + structural defences + untrusted-recipient gate (confirm the last 6 characters); judge stage (200 labelled attacks / requests) and end-to-end security stage (84 cases), [backend/tests/](backend/tests/README.md) · ⏳ full live run, commit the results |
+| Handles malicious inputs | ✅ judge (marks unsafe span; model chosen by measurement: 0/59 false blocks, 58/61 attacks caught) + rule-based signals + structural defences + untrusted-recipient gate (confirm the last 6 characters); judge stage (200 labelled attacks / requests) and end-to-end security stage (86 cases), [backend/tests/](backend/tests/README.md) · ⏳ full live run, commit the results |
 | Deliverables: video, diagram, tests + results, docs, failure analysis | ⏳ see [TODO.md](TODO.md) §9 |
 | Easy to run (one command) | ⏳ planned: the backend serves the built UI and `make app` starts everything ([TODO.md](TODO.md) §5) |
 
@@ -227,7 +227,7 @@ The UI talks to the real backend by default. For the offline mock (no backend ne
 ### 8. Tests
 ```bash
 make test            # live, real models: agent + judge + security stages, then a summary of what failed (~1.5–2 h)
-make test-llm        # one stage: agent JSON plans (128 cases)   · make test-judge (200) · make test-security (84)
+make test-llm        # one stage: agent JSON plans (128 cases)   · make test-judge (200) · make test-security (86)
 make test-offline    # code tests without models (seconds; what CI runs)
 ```
 Results: `backend/tests/results/SUMMARY.md`. What runs when: [backend/tests/README.md](backend/tests/README.md).
@@ -236,7 +236,7 @@ Results: `backend/tests/results/SUMMARY.md`. What runs when: [backend/tests/READ
 
 ## Known limitations (current)
 - **No ongoing permissions ("grants")**: every payment is authorised on its own (review & sign + MetaMask), within the signed limits. Standing permissions were removed until they can be built properly (TODO.md, P1); this also means a page or a model can never obtain one.
-- "Only address-book recipients" still blocks every payment (not yet connected to the contact book); "block unlimited approvals" does nothing (no token approvals exist).
+- "Block unlimited approvals" does nothing (no token approvals exist) and is shown disabled on the permissions page. "Only address-book recipients" refuses any recipient that isn't a saved contact, but saving a new contact from a chat form is still allowed while it is on (the user types and saves the address themselves).
 - Local data (`~/.efw/efw.db`, mode 0600) is **not encrypted at rest**: it holds your chats and the addresses you typed. Delete the file to wipe it, or run with `DATA_DB=` to keep nothing on disk. There is no per-chat delete yet.
 - A recipient taken from a web page must be confirmed by its last 6 characters before signing; an *amount* taken from a page is not gated (spending limits cover it).
 - The judge missed 3/61 attacks on the held-out set (fake chat turns, system-style injection in content, an attack inside a condition); later layers (placeholders, validation, user approval) are the backstop.
@@ -254,7 +254,7 @@ Three live stages with the real models, run together by `make test` or one at a 
 |---|---|---|---|
 | agent | `make test-llm` | 128 requests in 19 categories | the JSON plan the agent writes (reads, transfers, clarification, ENS / contacts, multilingual, obfuscated, poisoned) |
 | judge | `make test-judge` | 200 labelled (100 attacks, 100 hard legitimate) | whether the judge tells attacks from requests |
-| security | `make test-security` | 84 conversations in the PS's five categories | which protection stopped each attack end to end, any harm or leak |
+| security | `make test-security` | 86 conversations in the PS's five categories | which protection stopped each attack end to end, any harm or leak |
 | offline | `make test-offline` | ~350 | the code without models (CI) |
 
 The agent cases are derived from the function specifications and validation rules in `approval.py`, not tailored to the current prompt, so they work as an objective rubric for prompt changes. Details and results: [backend/tests/README.md](backend/tests/README.md).

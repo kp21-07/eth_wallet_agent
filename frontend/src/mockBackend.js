@@ -39,8 +39,8 @@ const openClarifications = {};
 
 // The user's address book (edited on the permissions page).
 let contacts = [
-  { name: "Alice", address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" },
-  { name: "ravi.eth", address: "0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D" },
+  { name: "Alice", address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", added_at: 1764316800 },
+  { name: "ravi.eth", address: "0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D", added_at: null },
 ];
 
 // The contact name for an address, or undefined if it isn't saved.
@@ -395,14 +395,14 @@ export function getContacts() {
 }
 
 export async function addContact(name, address) {
-  const contact = checkContact(name, address);
+  const contact = { ...checkContact(name, address), added_at: Date.now() / 1000 };
   contacts.push(contact);
   return later(contact);
 }
 
 export async function updateContact(oldName, name, address) {
   const index = findContactIndex(oldName);
-  const contact = checkContact(name, address, oldName);
+  const contact = { ...checkContact(name, address, oldName), added_at: contacts[index].added_at };
   contacts[index] = contact;
   return later(contact);
 }

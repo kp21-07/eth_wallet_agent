@@ -6,7 +6,7 @@ import { XIcon } from "./Icons.jsx";
 //
 //   ADDRESS BOOK
 //   ┌──────────────────────────────────────────────────────┐
-//   │ Alice      0x70997970C51812dc3A010C7d01b50e0d17dc79C8   edit  remove │
+//   │ Alice      0x70997970C51812dc3A010C7d01b50e0d17dc79C8  added 28/11/2026  edit  remove │
 //   │ ravi.eth   0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D   edit  remove │
 //   │ [ name ] [ 0x… address ]                          [add] │
 //   └──────────────────────────────────────────────────────┘
@@ -97,6 +97,9 @@ function ContactRow({ contact, onEdit, onRemove }) {
         {contact.name}
       </span>
       <span className="min-w-0 flex-1 break-all text-muted select-all">{contact.address}</span>
+      <span className="shrink-0 text-xs text-muted" title="when this contact was saved">
+        {contact.added_at ? "added " + new Date(contact.added_at * 1000).toLocaleDateString() : ""}
+      </span>
 
       {confirming ? (
         <span className="flex items-center gap-3">
