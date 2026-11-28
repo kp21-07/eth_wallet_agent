@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { getMessages, sendMessage, cancelProposal, getWallet, answerClarification } from "../api.js";
+import {
+  getMessages,
+  sendMessage,
+  cancelProposal,
+  getWallet,
+  answerClarification,
+  UPLOAD_TYPES,
+  UPLOAD_MAX_BYTES,
+} from "../api.js";
 import { COMMANDS } from "../commands.js";
-import Message from "./Message.jsx";
+import { PaperclipIcon, XIcon } from "./Icons.jsx";
+import Message, { formatSize } from "./Message.jsx";
 import ReviewSign from "./ReviewSign.jsx";
 
 // The main chat area for one session.
@@ -13,8 +22,12 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   const [waiting, setWaiting] = useState(false); // true while backend is thinking
   const [reviewingId, setReviewingId] = useState(null); // proposal open in review & sign
   const [menuIndex, setMenuIndex] = useState(0); // highlighted row in the command menu
+  const [file, setFile] = useState(null); // attached file (one per message), sent with the next message
+  const [fileError, setFileError] = useState(null);
+  const [dragging, setDragging] = useState(false); // a file is being dragged over the chat
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   // Load this session's history when it opens.
   useEffect(() => {
@@ -39,6 +52,31 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   const menuOpen = input.startsWith("/") && !input.includes(" ");
   const menuItems = menuOpen ? COMMANDS.filter((c) => c.name.startsWith(input.toLowerCase())) : [];
 
+  // Attach a file (from the button or a drop). Checked here for a quick message;
+  // the backend checks type and size again.
+  function attach(picked) {
+    if (!picked) return;
+    const ext = "." + picked.name.split(".").pop().toLowerCase();
+    if (!picked.name.includes(".") || !UPLOAD_TYPES.includes(ext)) {
+      setFileError(picked.name + ": unsupported file type (allowed: " + UPLOAD_TYPES.join(" ") + ")");
+    } else if (picked.size > UPLOAD_MAX_BYTES) {
+      setFileError(picked.name + ": larger than " + UPLOAD_MAX_BYTES / 1_000_000 + " MB");
+    } else {
+      setFile(picked);
+      setFileError(null);
+    }
+    inputRef.current?.focus();
+  }
+
+  function handleDrop(event) {
+    event.preventDefault();
+    setDragging(false);
+    if (waiting) return;
+    const dropped = event.dataTransfer.files;
+    if (dropped.length > 1) setFileError("one file per message");
+    else attach(dropped[0]);
+  }
+
   // Send text to the backend (or run it as a command) and show the replies.
   async function send(text) {
     text = text.trim();
@@ -51,11 +89,16 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     }
 
     // Show the user's message right away.
-    setMessages((old) => [...old, { type: "user", text: text }]);
+    const sent = file;
+    const shown = { type: "user", text: text };
+    if (sent) shown.attachment = { name: sent.name, size: sent.size };
+    setMessages((old) => [...old, shown]);
+    setFile(null);
+    setFileError(null);
     setWaiting(true);
 
     try {
-      const result = await sendMessage(sessionId, text);
+      const result = await sendMessage(sessionId, text, sent);
       setMessages((old) => [...old, ...result.replies]);
     } catch (error) {
       setMessages((old) => [...old, { type: "error", text: error.message }]);
@@ -213,7 +256,24 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   );
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col">
+    <main
+      className="relative flex min-w-0 flex-1 flex-col"
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault(); // allows dropping here
+        setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false);
+      }}
+      onDrop={handleDrop}
+    >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-3 z-10 flex items-center justify-center rounded border-2 border-dashed border-muted bg-bg/80 text-muted">
+          drop a file to attach it · {UPLOAD_TYPES.join(" ")} · up to {UPLOAD_MAX_BYTES / 1_000_000} MB · read as
+          untrusted content
+        </div>
+      )}
       {/* Message list */}
       <div className="flex-1 overflow-y-auto px-6 py-8">
         <div className="mx-auto flex max-w-3xl flex-col gap-5">
@@ -264,6 +324,28 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
           </ul>
         )}
 
+        {/* Attached file (sent with the next message) or why it couldn't be attached */}
+        {(file || fileError) && (
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+            {file && (
+              <span className="flex items-center gap-1.5 rounded border border-line bg-panel px-2 py-1">
+                <PaperclipIcon />
+                <span className="max-w-64 truncate">{file.name}</span>
+                <span className="text-muted">{formatSize(file.size)} · untrusted</span>
+                <button
+                  type="button"
+                  onClick={() => setFile(null)}
+                  aria-label={"remove " + file.name}
+                  className="text-muted hover:text-text"
+                >
+                  <XIcon />
+                </button>
+              </span>
+            )}
+            {fileError && <span className="text-red">{fileError}</span>}
+          </div>
+        )}
+
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -282,11 +364,31 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
               setMenuIndex(0);
             }}
             onKeyDown={handleKeyDown}
-            placeholder="what do you want to do?"
+            placeholder={file ? "what should I do with " + file.name + "?" : "what do you want to do?"}
             disabled={waiting}
             autoFocus
             className="max-h-48 min-w-0 flex-1 resize-none bg-transparent outline-none wrap-anywhere placeholder:text-muted"
           />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={UPLOAD_TYPES.join(",")}
+            className="hidden"
+            onChange={(event) => {
+              attach(event.target.files[0]);
+              event.target.value = ""; // so picking the same file again still fires
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={waiting}
+            title="attach a file (.txt .md .csv .json .html .pdf, up to 1 MB)"
+            aria-label="attach a file"
+            className="shrink-0 text-muted hover:text-text disabled:opacity-40"
+          >
+            <PaperclipIcon />
+          </button>
           <button
             type="button"
             onClick={() => {

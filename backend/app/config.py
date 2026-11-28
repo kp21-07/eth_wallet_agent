@@ -61,6 +61,8 @@ class _Config:
     # Local demos only (e.g. localhost:8090 for demo/invoice.html): these host[:port] pairs
     # skip the private-address block.
     fetch_allow_hosts: tuple = tuple(h for h in _env("FETCH_ALLOW_HOSTS", "").split(",") if h)
+    # Uploaded files (one per message, untrusted like a web page; cut to fetch_max_chars).
+    upload_max_bytes: int = int(_env("UPLOAD_MAX_BYTES", str(1_000_000)))
 
 
 Config = _Config()

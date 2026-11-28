@@ -169,7 +169,7 @@ def _run_pipeline(
     session_id: str,
     handlers: dict[int, Callable],
     *,
-    attachments: list[str] | None = None,
+    attachments: list[str | ExternalContent] | None = None,
     approve_fn: ApproveFn | None = None,
     judge: LocalJudgeLLM | None = None,
     agent_fn: Callable[..., str | None] = agent.model,
@@ -190,7 +190,7 @@ def _run_pipeline(
     # <----- [ 1. Secret gate ] ----->
     # Before anything is logged, fetched or shown to a model.
     steps.begin("secrets", "scanning for private keys / seed phrases")
-    kinds = find_secrets(text) + [k for a in attachments or [] for k in find_secrets(a)]
+    kinds = find_secrets(text) + [k for a in attachments or [] if isinstance(a, str) for k in find_secrets(a)]
     if kinds:
         steps.fail("secrets", "BLOCKED: %s — nothing sent to any model", ", ".join(sorted(set(kinds))))
         trace["secret_gate"] = sorted(set(kinds))
@@ -220,7 +220,9 @@ def _run_pipeline(
         external.append(content)
     for i, att in enumerate(attachments or []):
         try:
-            if isinstance(att, str) and os.path.exists(att):
+            if isinstance(att, ExternalContent):  # an uploaded file, already turned into text
+                snippet, source_name = att.text, att.source
+            elif isinstance(att, str) and os.path.exists(att):
                 snippet = read_local_file(att)
                 source_name = f"attachment:{os.path.basename(att)}"
             else:

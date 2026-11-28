@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckIcon, XIcon, AlertIcon, ShieldIcon, EnterIcon } from "./Icons.jsx";
+import { CheckIcon, XIcon, AlertIcon, ShieldIcon, EnterIcon, PaperclipIcon } from "./Icons.jsx";
 
 // Draws one chat message. Picks the right look based on message.type.
 // The message shapes are documented at the top of src/api.js.
@@ -48,8 +48,21 @@ function UserMessage({ message }) {
     <div className="whitespace-pre-wrap wrap-anywhere">
       <span className="text-green">you ❯ </span>
       {message.text}
+      {message.attachment && (
+        <div className="mt-1 text-xs text-muted">
+          <PaperclipIcon /> {message.attachment.name} · {formatSize(message.attachment.size)} · read as untrusted,
+          not stored
+        </div>
+      )}
     </div>
   );
+}
+
+export function formatSize(bytes) {
+  if (bytes == null) return "";
+  if (bytes < 1000) return bytes + " B";
+  if (bytes < 1_000_000) return Math.round(bytes / 1000) + " KB";
+  return (bytes / 1_000_000).toFixed(1) + " MB";
 }
 
 // Three kinds of clarification (shapes in src/api.js):
@@ -564,6 +577,11 @@ function UntrustedMessage({ message }) {
             </span>
           </div>
         ))}
+        {message.not_kept && (
+          <div className="mt-1 text-xs text-muted">
+            content not kept after the request{message.lines.length > 0 ? " (only the flagged lines)" : ""}
+          </div>
+        )}
       </div>
 
       {blocked.length > 0 && (

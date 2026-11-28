@@ -120,7 +120,7 @@ function makeProposal({ amount, to, toAddress, modelTo, isNew, tainted }) {
   return proposal;
 }
 
-export function sendMessage(sessionId, text) {
+export function sendMessage(sessionId, text, file = null) {
   const lower = text.toLowerCase().trim();
   let replies;
 
@@ -129,8 +129,8 @@ export function sendMessage(sessionId, text) {
   const amountMatch = lower.match(/(\d+(?:\.\d+)?)\s*eth/) || lower.match(/^(\d+(?:\.\d+)?)$/);
   const isPayment = /\b(pay|send|transfer)\b/.test(lower);
 
-  if (lower.includes("invoice")) {
-    replies = invoiceDemo();
+  if (file || lower.includes("invoice")) {
+    replies = invoiceDemo(); // an uploaded file is untrusted content, like the invoice page
   } else if (isPayment) {
     const address = addressMatch && addressMatch[0];
     const amount = amountMatch && amountMatch[1];
@@ -152,7 +152,9 @@ export function sendMessage(sessionId, text) {
 
   // Keep history so switching sessions and back still shows the chat.
   if (!history[sessionId]) history[sessionId] = [];
-  history[sessionId].push({ type: "user", text: text }, ...replies);
+  const userMessage = { type: "user", text: text };
+  if (file) userMessage.attachment = { name: file.name, size: file.size };
+  history[sessionId].push(userMessage, ...replies);
 
   return later({ replies: replies });
 }

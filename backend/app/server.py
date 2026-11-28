@@ -9,6 +9,8 @@ them when the user authorises, and verifies the tx the wallet broadcast against 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import os
 import logging
@@ -26,6 +28,7 @@ from web3 import HTTPProvider, Web3
 from web3.exceptions import TransactionNotFound
 
 from . import agent, pipeline
+from .attachments import AttachmentError, extract as extract_attachment
 from .audit import AuditLog
 from .approval import ValidationError, parse_eth_amount, wei_to_eth
 from .config import Config
@@ -35,7 +38,7 @@ from .interface import EthInterface
 from .judge import INJECTION_SIGNALS, LocalJudgeLLM, _span_regex
 from .pipeline import complete_clarification, run_pipeline
 from .policy import PolicyError, PolicyStore
-from .privacy import RedactionError, Redactor, find_secrets, get_logger
+from .privacy import ExternalContent, RedactionError, Redactor, find_secrets, get_logger
 from .proposals import ClarificationStore, ProposalError, ProposalStore, action_hash
 from .registry import bind_handlers
 
@@ -194,6 +197,14 @@ def _session(sid: str) -> dict:
     return sessions[sid]
 
 
+def _for_disk(message: dict) -> dict:
+    """Web pages and uploaded files are never stored: their box keeps only the lines the
+    safety check flagged (the evidence of an attack). The UI says the rest wasn't kept."""
+    if message.get("type") != "untrusted":
+        return message
+    return {**message, "lines": [ln for ln in message["lines"] if ln["flagged"]], "not_kept": True}
+
+
 def _save_session(sid: str) -> None:
     """Save one session: messages, its placeholder map and the agent's redacted history
     (the last two live in pipeline.py / agent.py under the same session id)."""
@@ -201,7 +212,7 @@ def _save_session(sid: str) -> None:
     if s is None or not db.enabled:
         return
     ps = pipeline.sessions.get(sid)
-    db.save_session(sid, s["seq"], s["title"], s["created_at"], s["messages"],
+    db.save_session(sid, s["seq"], s["title"], s["created_at"], [_for_disk(m) for m in s["messages"]],
                     ps.redactor.to_dict() if ps else {}, [list(t) for t in agent.history.get(sid, [])])
 
 
@@ -237,8 +248,14 @@ if not sessions:
 # ║                         REQUEST BODIES                        ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
+class AttachmentIn(BaseModel):
+    name: str
+    data: str  # base64 of the file's bytes
+
+
 class UserMessageRequest(BaseModel):
     text: str
+    attachment: AttachmentIn | None = None  # one uploaded file, untrusted like a web page
 
 
 class AuthoriseRequest(BaseModel):
@@ -305,7 +322,7 @@ def _untrusted_message(item: dict, judge_verdict: dict | None, blocked: bool) ->
         flagged = [ln for ln in lines if INJECTION_HINT_RE.search(ln) or _signal_kinds(ln)]
     msg = {
         "type": "untrusted",
-        "source": item["source"].replace("web:", "web page · ", 1),
+        "source": item["source"].replace("web:", "web page · ", 1).replace("file:", "file · ", 1),
         "lines": [{"text": ln, "flagged": ln in flagged} for ln in lines],
         "blocked": [],
     }
@@ -477,6 +494,7 @@ def post_message(sid: str, payload: UserMessageRequest):
     text = payload.text.strip()
     if not text:
         raise HTTPException(400, "empty message")
+    upload = _read_attachment(payload.attachment) if payload.attachment else None
 
     # Store the message before the slow pipeline runs, so it survives a session switch or a
     # restart. The secret check runs first: a key or seed phrase is never kept.
@@ -485,6 +503,8 @@ def post_message(sid: str, payload: UserMessageRequest):
         log.info("[clarification %s] closed: the user sent a new message", c.id)
     withheld = bool(find_secrets(text))
     user_message = {"type": "user", "text": "[withheld: looked like a key or seed phrase]" if withheld else text}
+    if upload:  # only the name and size are kept, never the file
+        user_message["attachment"] = {"name": upload[0].source.removeprefix("file:"), "size": upload[1]}
     session["messages"].append(user_message)
     _save_session(sid)
 
@@ -492,7 +512,8 @@ def post_message(sid: str, payload: UserMessageRequest):
         log.info("[%s] waiting: another request is using the local models", sid)
     try:
         with pipeline_lock:
-            result = run_pipeline(text, sid, handlers, judge=judge, contacts=contacts)  # no approve_fn: UI approves
+            result = run_pipeline(text, sid, handlers, judge=judge, contacts=contacts,  # no approve_fn: UI approves
+                                  attachments=[upload[0]] if upload else None)
     except Exception:
         session["messages"].append({"type": "error", "text": "internal error while processing this request"})
         _save_session(sid)
@@ -510,6 +531,24 @@ def post_message(sid: str, payload: UserMessageRequest):
     log.info("[%s] → sent %d reply message(s) to the UI: %s", result["trace"].get("request_id", sid),
              len(replies), ", ".join(r["type"] for r in replies))
     return {"replies": replies}
+
+
+def _read_attachment(att: AttachmentIn) -> tuple[ExternalContent, int]:
+    """Decode and extract one uploaded file (in memory only). 413 if too big, 400 if unusable."""
+    if len(att.data) > Config.upload_max_bytes * 4 // 3 + 8:  # base64 is 4/3 the size
+        raise HTTPException(413, f"file larger than {Config.upload_max_bytes // 1_000_000} MB")
+    try:
+        data = base64.b64decode(att.data, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(400, "attachment is not valid base64") from None
+    try:
+        content = extract_attachment(att.name, data)
+    except AttachmentError as e:
+        raise HTTPException(413 if "larger than" in str(e) else 400, str(e)) from None
+    # The file name can be personal, so only its type goes to the log.
+    log.info("attachment (%s): %d bytes → %d chars of text (untrusted, not stored)",
+             os.path.splitext(content.source)[1] or "?", len(data), len(content.text))
+    return content, len(data)
 
 
 # ╔═══════════════════════════════════════════════════════════════╗

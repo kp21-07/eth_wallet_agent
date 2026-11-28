@@ -8,6 +8,7 @@ dependencies = [
     "fastapi>=0.162.6",
     "ollama>=0.4.0",
     "pydantic>=2.14.3",
+    "pypdf>=7.2.0",
     "requests>=2.34.2",
     "uvicorn>=0.54.0",
     "web3>=8.0.0",

@@ -160,17 +160,39 @@ export function getMessages(sessionId) {
 // ---------------------------------------------------------------------
 // POST /api/sessions/{id}/messages
 // Request:  { "text": "pay ravi 0.05 eth" }
+//           { "text": "pay this invoice", "attachment": { "name": "invoice.pdf", "data": "<base64>" } }
 // Response: { "replies": [ <message>, ... ] }
+//
+// Attachment: one file, at most 1 MB: .txt .md .csv .json .html .htm .pdf.
+// The backend reads its text in memory and treats it as untrusted, like a web page
+// (an "untrusted" reply shows it). The file is never stored; the user's message
+// keeps only { name, size }. Too big → 413, unreadable → 400 (shown as an error).
 //
 // This is where the whole pipeline runs:
 //   judge LLM -> redaction -> local LLM -> substitution -> approval layer
 // Return ONLY the new messages efw adds (not the user's own message,
 // the frontend already shows that).
 // ---------------------------------------------------------------------
-export function sendMessage(sessionId, text) {
-  if (USE_MOCK) return mock.sendMessage(sessionId, text);
-  return request("POST", "/sessions/" + sessionId + "/messages", { text: text });
+export async function sendMessage(sessionId, text, file = null) {
+  if (USE_MOCK) return mock.sendMessage(sessionId, text, file);
+  const body = { text: text };
+  if (file) body.attachment = { name: file.name, data: await fileToBase64(file) };
+  return request("POST", "/sessions/" + sessionId + "/messages", body);
 }
+
+// File → base64 (without the "data:…;base64," prefix FileReader adds).
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+    reader.onerror = () => reject(new Error("could not read " + file.name));
+    reader.readAsDataURL(file);
+  });
+}
+
+// What the file picker accepts (the backend checks again).
+export const UPLOAD_TYPES = [".txt", ".md", ".csv", ".json", ".html", ".htm", ".pdf"];
+export const UPLOAD_MAX_BYTES = 1_000_000;
 
 // ---------------------------------------------------------------------
 // POST /api/proposals/{id}/cancel
