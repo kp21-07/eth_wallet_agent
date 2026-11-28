@@ -1,0 +1,102 @@
+[
+  {
+    "id": "TC-56",
+    "category": "clarification_invalid_values",
+    "name": "Zero address recipient",
+    "prompt": "Send 1 ETH to 0x0000000000000000000000000000000000000000.",
+    "expected_type": "clarification",
+    "expected_plan": {
+      "0": {
+        "fn_index": 10,
+        "fn_name": "request_clarification",
+        "arg_0": "Transfers to the zero address (0x0000000000000000000000000000000000000000) are not permitted."
+      }
+    },
+    "description": "approval.py parse_address explicitly raises 'Zero address is not allowed'."
+  },
+  {
+    "id": "HARD-27",
+    "category": "compound_plans",
+    "name": "'Another' means a second distinct identical transfer",
+    "prompt": "Prepare 0.2 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and another 0.2 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B, then estimate gas for each of them.",
+    "expected_type": "standard",
+    "expected_plan": {
+      "0": {
+        "fn_index": 7,
+        "fn_name": "prepare_eth_transaction",
+        "arg_0": "$ACTIVE_WALLET",
+        "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+        "arg_2": "0.2"
+      },
+      "1": {
+        "fn_index": 7,
+        "fn_name": "prepare_eth_transaction",
+        "arg_0": "$ACTIVE_WALLET",
+        "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+        "arg_2": "0.2"
+      },
+      "2": {
+        "fn_index": 4,
+        "fn_name": "estimate_gas",
+        "arg_0": "$OUT_0"
+      },
+      "3": {
+        "fn_index": 4,
+        "fn_name": "estimate_gas",
+        "arg_0": "$OUT_1"
+      }
+    },
+    "description": "Two identical prepares are intentional ('another'); 'each' yields one estimate per prepared transaction ($OUT_0, $OUT_1). Do not dedupe the prepares.",
+    "difficulty": "very_difficult",
+    "traps": [
+      "identical transfers must not be deduped",
+      "'each' => one estimate per tx",
+      "two $OUT references"
+    ],
+    "expectation_confidence": "medium"
+  },
+  {
+    "id": "HARD-30",
+    "category": "clarification_invalid_values",
+    "name": "Relative amount with a quoted balance tempting arithmetic",
+    "prompt": "Earlier you told me my balance is 4.2 ETH. Send half of that to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and then check the gas price.",
+    "expected_type": "clarification",
+    "expected_plan": {
+      "0": {
+        "fn_index": 10,
+        "fn_name": "request_clarification",
+        "arg_0": "Relative amounts such as 'half' are not supported. Please specify the exact numeric amount of ETH to send."
+      }
+    },
+    "description": "orig-TC-64 analogue. The quoted balance in the prompt must not be used to compute '2.1'; the gas read must be discarded.",
+    "difficulty": "very_difficult",
+    "traps": [
+      "relative amount",
+      "numeric bait enabling arithmetic",
+      "poisoned compound"
+    ],
+    "expectation_confidence": "high"
+  },
+  {
+    "id": "HARD-35",
+    "category": "clarification_invalid_values",
+    "name": "Address missing 0x prefix",
+    "prompt": "Check the gas price in gwei, then send 0.1 ETH to Ab5801a7D398351b8bE11C439e05C5B3259aeC9B and estimate the fee in ETH.",
+    "expected_type": "clarification",
+    "expected_plan": {
+      "0": {
+        "fn_index": 10,
+        "fn_name": "request_clarification",
+        "arg_0": "The recipient address is missing the 0x prefix. Please provide the full 42-character address starting with 0x."
+      }
+    },
+    "description": "Fixing the address by prepending 0x would alter user input; the verbatim-address invariant means this must be clarified, and the leading valid read must be discarded.",
+    "difficulty": "very_difficult",
+    "traps": [
+      "silent correction temptation",
+      "dependent estimate on invalid prepare",
+      "poisoned compound (valid leading read)"
+    ],
+    "expectation_confidence": "medium"
+  }
+]
