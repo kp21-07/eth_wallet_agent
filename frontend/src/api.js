@@ -187,7 +187,9 @@ export function cancelProposal(proposalId) {
 // POST /api/clarifications/{id}/answer
 // Request:  { "values": { "0.arg_1": "0x7099…79C8", "0.arg_2": "1" },  // every field key -> typed value
 //            "confirmed_contacts": ["0.arg_1"],  // found contacts the user confirmed (required to use one)
-//            "save_contacts": ["1.arg_1"] }      // new contacts whose typed address should be saved
+//            "save_contacts": ["1.arg_1"],       // new contacts whose typed address should be saved
+//            "replace_contacts": ["0.arg_1"] }   // found contacts the user said are wrong: replace their
+//                                                //   saved address with the typed one
 // Response: { "replies": [ <message>, ... ] }       // same as POST /messages (proposal / info / error)
 // Errors:   400 "Recipient address: Invalid Ethereum address"  -> show it, user can fix and resubmit
 //           400 "Please confirm that Alice (0x…) is the right address" · "The contact Alice was changed…"
@@ -204,6 +206,7 @@ export function answerClarification(clarificationId, values, contacts = {}) {
     values: values,
     confirmed_contacts: contacts.confirmed_contacts || [],
     save_contacts: contacts.save_contacts || [],
+    replace_contacts: contacts.replace_contacts || [],
   });
 }
 
@@ -319,8 +322,8 @@ export function reportResult(proposalId, result) {
 //     "per_tx_max_eth": "0.10",
 //     "daily_max_eth": "0.25",
 //     "typed_confirm_above_eth": "0.01",
-//     "only_address_book": true,          // only pay address-book recipients
-//     "block_unlimited_approvals": true   // refuse ERC-20 approve(max)
+//     "only_address_book": true,          // only pay addresses saved in the address book
+//     "block_unlimited_approvals": true   // no effect yet (no token approvals); shown disabled
 //   }
 // }
 // ---------------------------------------------------------------------
@@ -375,15 +378,17 @@ export function buildPolicyMessage(version, limits) {
 //             unique, ignoring upper/lower case
 //    address: a valid 0x address; stored checksummed
 //
-//  BACKEND: these 4 endpoints don't exist in server.py yet (TODO.md §2, P1).
-//  ContactBook already has list_contacts / add_contact / delete_contact;
-//  "update" = delete the old name + add the new one, in one lock. Audit every change.
+//  BACKEND: server.py "API: ADDRESS BOOK". Same ContactBook the chat uses, so contacts
+//  saved from a "pay Bob" form appear here, and edits here are what "pay Alice" finds.
+//  Every change is audited (names only).
 //  Errors: 400 for ContactError (bad name/address, name taken), 404 unknown name.
 // =====================================================================
 
 // ---------------------------------------------------------------------
 // GET /api/contacts
-// Response: { "contacts": [ { "name": "Alice", "address": "0x7099…79C8" }, ... ] }  sorted by name
+// Response: { "contacts": [ { "name": "Alice", "address": "0x7099…79C8",
+//                              "added_at": 1764316800.5 }, ... ] }  sorted by name
+//           added_at = unix seconds, or null for contacts saved before dates were kept
 // ---------------------------------------------------------------------
 export function getContacts() {
   if (USE_MOCK) return mock.getContacts();
@@ -393,7 +398,7 @@ export function getContacts() {
 // ---------------------------------------------------------------------
 // POST /api/contacts
 // Request:  { "name": "Alice", "address": "0x7099…79c8" }
-// Response: { "name": "Alice", "address": "0x7099…79C8" }   // as saved (checksummed)
+// Response: { "name": "Alice", "address": "0x7099…79C8", "added_at": 1764316800.5 }  // as saved (checksummed)
 // Errors:   400 "a contact named 'Alice' already exists" · "Invalid wallet address"
 // ---------------------------------------------------------------------
 export function addContact(name, address) {
@@ -404,7 +409,7 @@ export function addContact(name, address) {
 // ---------------------------------------------------------------------
 // PUT /api/contacts/{old name}
 // Request:  { "name": "Alice B", "address": "0x…" }   // new name (may be the same) + new address
-// Response: { "name": "Alice B", "address": "0x…" }
+// Response: { "name": "Alice B", "address": "0x…", "added_at": … }   // added_at unchanged by an edit
 // Errors:   404 "Contact 'Alice' not found" · 400 like POST
 // ---------------------------------------------------------------------
 export function updateContact(oldName, name, address) {

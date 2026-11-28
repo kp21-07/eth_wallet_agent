@@ -29,7 +29,7 @@ from . import agent, pipeline
 from .audit import AuditLog
 from .approval import ValidationError, parse_eth_amount, wei_to_eth
 from .config import Config
-from .contacts import ContactBook
+from .contacts import ContactBook, ContactError
 from .db import Database
 from .interface import EthInterface
 from .judge import INJECTION_SIGNALS, LocalJudgeLLM, _span_regex
@@ -71,6 +71,12 @@ if policy.load_error:
     log.warning("%s", policy.load_error)
     audit_log.add("BLOCKED", "policy", policy.load_error)
 SPEND_WINDOW = 24 * 3600  # "max per day" is a rolling 24 h window
+
+
+def _policy_checks(tx: dict, spent_wei: int) -> list[dict]:
+    """Limit rows for this tx; the address-book rule reads the contact book as it is now."""
+    return policy.check(int(tx["value"], 16), spent_wei, recipient=tx["to"],
+                        contact_for=lambda address: contacts.name_for_address(address))
 
 
 def _spent_today(exclude: str | None = None) -> int:
@@ -259,6 +265,7 @@ class ClarificationAnswer(BaseModel):
     values: dict[str, str]  # field key ("0.arg_1") -> what the user typed
     confirmed_contacts: list[str] = []  # keys of saved contacts the user confirmed (name + address shown)
     save_contacts: list[str] = []       # keys of new contacts whose typed address should be saved
+    replace_contacts: list[str] = []    # keys of saved contacts the user said are wrong: replace with the typed address
 
 
 class ResultRequest(BaseModel):
@@ -350,7 +357,7 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
     ]
     # Limits as check rows, so a payment that will be refused shows on the card.
     # Display only: authorise_proposal is the actual gate.
-    checks += policy.check(value, _spent_today())
+    checks += _policy_checks(tx, _spent_today())
     warning = ("recipient address came from " + source[len("external:"):] +
                " — confirm it with the recipient through another channel") if from_external else None
 
@@ -552,7 +559,7 @@ def review_proposal(pid: str):
     if p.expired:
         mismatches.append("proposal expired")
     # Limits may have changed since the proposal was made: show why signing would be refused.
-    mismatches += ["spending limit: " + c["name"] for c in policy.check(value, _spent_today(exclude=pid))
+    mismatches += ["spending limit: " + c["name"] for c in _policy_checks(tx, _spent_today(exclude=pid))
                    if not c["ok"]]
 
     tainted_source = p.message.get("tainted_source")
@@ -613,7 +620,7 @@ def authorise_proposal(pid: str, payload: AuthoriseRequest):
 
     # Spending-limit gate. Runs inside the store lock so the daily total can't be raced.
     def within_limits(prop, spent_wei):
-        failed = [c["name"] for c in policy.check(int(prop.tx["value"], 16), spent_wei) if not c["ok"]]
+        failed = [c["name"] for c in _policy_checks(prop.tx, spent_wei) if not c["ok"]]
         if failed:
             raise ProposalError("blocked by your spending limits: " + "; ".join(failed), 403)
 
@@ -784,6 +791,58 @@ def save_policy(payload: PolicyRequest):
 
 
 # ╔═══════════════════════════════════════════════════════════════╗
+# ║                       API: ADDRESS BOOK                       ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
+# The same ContactBook the pipeline uses for "pay Alice", so a contact saved from a chat form
+# shows up here and an edit here is what the next "pay Alice" finds. Logs get names only.
+
+class ContactRequest(BaseModel):
+    name: str
+    address: str
+
+
+def _contact_error(e: ContactError) -> HTTPException:
+    return HTTPException(404 if "not found" in str(e) else 400, str(e))
+
+
+@app.get("/api/contacts")
+def get_contacts():
+    return {"contacts": contacts.list_entries()}
+
+
+@app.post("/api/contacts")
+def add_contact(payload: ContactRequest):
+    try:
+        name, address = contacts.add_contact(payload.name, payload.address.strip())
+    except ContactError as e:
+        raise _contact_error(e)
+    audit_log.add("POLICY", "contacts", f"contact '{name}' added in the address book", "user")
+    return next(c for c in contacts.list_entries() if c["name"] == name)
+
+
+@app.put("/api/contacts/{old_name}")
+def update_contact(old_name: str, payload: ContactRequest):
+    try:
+        name, address = contacts.update_contact(old_name, payload.name, payload.address.strip())
+    except ContactError as e:
+        raise _contact_error(e)
+    label = f"'{old_name}'" if name == old_name else f"'{old_name}' (now '{name}')"
+    audit_log.add("POLICY", "contacts", f"contact {label} edited in the address book", "user")
+    return next(c for c in contacts.list_entries() if c["name"] == name)
+
+
+@app.delete("/api/contacts/{name}")
+def delete_contact(name: str):
+    try:
+        contacts.delete_contact(name)
+    except ContactError as e:
+        raise _contact_error(e)
+    audit_log.add("POLICY", "contacts", f"contact '{name}' removed from the address book", "user")
+    return {"ok": True}
+
+
+# ╔═══════════════════════════════════════════════════════════════╗
 # ║                          API: PRIVACY                         ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
@@ -841,7 +900,8 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
             result = complete_clarification(c.session_id, c.plan, payload.values, handlers, tainted=c.tainted,
                                             fields=c.fields, contacts=contacts,
                                             confirmed_contacts=payload.confirmed_contacts,
-                                            save_contacts=payload.save_contacts)
+                                            save_contacts=payload.save_contacts,
+                                            replace_contacts=payload.replace_contacts)
         except (ValidationError, RedactionError) as e:
             clarifications.reopen(c)  # let the user correct the value
             raise HTTPException(400, str(e))
@@ -851,6 +911,7 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
     c.message["values"] = dict(payload.values)  # so a reloaded chat shows what was entered
     c.message["confirmed_contacts"] = list(payload.confirmed_contacts)
     c.message["saved_contacts"] = list(result.get("contacts_saved", []))
+    c.message["replaced_contacts"] = list(result.get("contacts_replaced", []))
     clarifications.done(c)  # saves the clarification and the session
     labels = [f["label"] for f in c.fields if f["key"] in payload.values]
     audit_log.add("CLARIFIED", c.id, "user filled in: " + ", ".join(labels), "user")
@@ -858,10 +919,14 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
         audit_log.add("VALIDATED", c.id, f"saved contact '{name}' confirmed by the user", "user")
     for name in result.get("contacts_saved", []):
         audit_log.add("POLICY", c.id, f"new contact '{name}' saved to the local contact book", "user")
+    for name in result.get("contacts_replaced", []):
+        audit_log.add("POLICY", c.id, f"contact '{name}' given a new address by the user", "user")
     _audit_result(c.session_id, result)
     replies = []
     if result.get("contacts_saved"):
         replies.append({"type": "info", "text": "saved to your contacts: " + ", ".join(result["contacts_saved"])})
+    if result.get("contacts_replaced"):
+        replies.append({"type": "info", "text": "updated address in your contacts: " + ", ".join(result["contacts_replaced"])})
     replies += [{"type": "error", "text": f"contact not saved — {e}"} for e in result.get("contacts_not_saved", [])]
     replies += _replies_for(c.session_id, result)
     session["messages"] += replies

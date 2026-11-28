@@ -114,3 +114,18 @@ def test_import_ignores_a_missing_file_and_the_book_itself(tmp_path, efw):
     assert book.import_legacy(str(tmp_path / "nope.db")) == 0
     assert book.import_legacy("") == 0
     assert book.import_legacy(efw) == 0 and os.path.exists(efw)   # never renames its own file
+
+
+def test_old_book_without_dates_gets_the_column(tmp_path):
+    path = str(tmp_path / "old.db")
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE contacts (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "name TEXT NOT NULL COLLATE NOCASE UNIQUE, wallet_address TEXT NOT NULL)")
+    old.execute("INSERT INTO contacts (name, wallet_address) VALUES (?, ?)", ("Alice", ALICE))
+    old.commit()
+    old.close()
+    book = ContactBook(path)
+    book.add_contact("Bob", BOB)
+    entries = {e["name"]: e["added_at"] for e in book.list_entries()}
+    assert entries["Alice"] is None and isinstance(entries["Bob"], float)
+    assert book.name_for_address(BOB.lower()) == "Bob" and book.name_for_address("0x123") is None

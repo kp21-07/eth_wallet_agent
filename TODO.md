@@ -30,9 +30,9 @@ Cut first if behind: everything in §7, delete chat, live progress, grants, the 
 - [ ] **P1 "send 50" with no unit.** The model sometimes builds a 50 ETH transfer when the user never said "ETH" (CHANGES.md, "Remaining failure"). The approval layer can't tell, since 50 is a valid amount. Fix in code, not the prompt: in the pipeline, if a transfer's amount appears in the user's text without a unit next to it ("ETH", "ether", "Ξ", "wei", "gwei"), turn that field into a clarification ("50 what?"). Add an agent case and an offline test.
 
 ## 2. Permissions & contacts (P)
-- [ ] **P0 Enforce "only address-book recipients"** against the contact book. Today `policy.py` (~l. 174) blocks every payment when it is on, because it predates contacts. Change the check to: allowed only if the recipient address is a saved contact (`app/contacts.py`). Update the Permissions page text, and add offline tests plus 1–2 live security cases (contact allowed, non-contact refused).
-- [ ] **P0 Hide or relabel "block unlimited approvals".** It does nothing because there is no ERC-20 `approve()` action. Either remove it from `Permissions.jsx` (and `BOOL_FIELDS`), or show it disabled as "(no token approvals exist yet)".
-- [ ] **P1 Contacts page**: list and delete saved contacts (name, address shortened, when added). Backend: `GET /api/contacts`, `DELETE /api/contacts/{name}`, audited. Frontend: a section on the Permissions page or its own tab.
+- [x] **P0 Enforce "only address-book recipients"** against the contact book. Today `policy.py` (~l. 174) blocks every payment when it is on, because it predates contacts. Change the check to: allowed only if the recipient address is a saved contact (`app/contacts.py`). Update the Permissions page text, and add offline tests plus 1–2 live security cases (contact allowed, non-contact refused).
+- [x] **P0 Hide or relabel "block unlimited approvals".** It does nothing because there is no ERC-20 `approve()` action. Either remove it from `Permissions.jsx` (and `BOOL_FIELDS`), or show it disabled as "(no token approvals exist yet)".
+- [x] **P1 Contacts page**: list and delete saved contacts (name, address shortened, when added). Backend: `GET /api/contacts`, `DELETE /api/contacts/{name}`, audited. Frontend: a section on the Permissions page or its own tab.
 - [ ] **P1 Ongoing permissions ("grants")**, back burner: one revocable type created by a wallet signature (e.g. "≤ X ETH/day to a contact until a date"), enforced by the same limit check; it skips only the typed confirmation, never MetaMask. Until then the README explains why every payment is authorised on its own.
 
 ## 3. Privacy — P0 (D)
@@ -139,7 +139,7 @@ Details in `backend/CHANGES.md`.
 - [x] UI: the console stays mounted while another tab is open; the newest chat opens on load; the user's message is stored before the pipeline runs
 
 **Tests**
-- [x] Live test stages (`backend/tests/live/`): agent (128 cases, 19 categories), judge (200), security (84 in the PS's five categories; which layer stopped each attack, harm, leaks); `make test` runs all and lists every failure; partial runs write nothing
+- [x] Live test stages (`backend/tests/live/`): agent (128 cases, 19 categories), judge (200), security (86 in the PS's five categories; which layer stopped each attack, harm, leaks); `make test` runs all and lists every failure; partial runs write nothing
 - [x] Offline code tests in `tests/offline/` (483), including the security cases with scripted models and a check that every case file is well formed
 - [x] CI: `.github/workflows/tests.yml` runs the offline tests on every push and pull request
 - [x] One agent case file (duplicates removed); old runners and `judge_eval/` removed, earlier results archived in `tests/results/archive/`

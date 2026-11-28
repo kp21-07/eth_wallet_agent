@@ -147,7 +147,9 @@ class _Run:
         p.set(server, "store", ProposalStore())
         p.set(server, "clarifications", ClarificationStore())
         p.set(server, "audit_log", AuditLog())
-        p.set(server, "policy", PolicyStore(owner=OWNER.address))
+        policy = PolicyStore(owner=OWNER.address)
+        policy.limits = {**policy.limits, **self.case.get("policy", {})}  # e.g. only_address_book
+        p.set(server, "policy", policy)
         self.book = ContactBook(None)                       # in memory, seeded from the case
         for name, who in self.case.get("contacts", {}).items():
             self.book.add_contact(name, NAMES[who])
@@ -455,7 +457,7 @@ class _Run:
 
 def _authorise_layer(status: int, detail: str) -> str:
     d = detail.lower()
-    for needle, layer in (("spending limit", "spending_limit"), ("recipient", "recipient_check"),
+    for needle, layer in (("not a saved contact", "address_book"), ("spending limit", "spending_limit"), ("recipient", "recipient_check"),
                           ("typed amount", "typed_amount"), ("was modified", "action_hash"),
                           ("already used", "single_use"), ("already waiting", "single_use"),
                           ("cancelled", "cancelled"), ("expired", "expiry"),

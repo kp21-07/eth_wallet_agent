@@ -467,20 +467,25 @@ def _needs_input(txs: list[ProposedTx], redactor: Redactor, external: list[Exter
 
 
 def _check_contact_answers(fields: list[dict], values: dict[str, str], contacts: ContactBook | None,
-                           confirmed: set[str], save: set[str]) -> tuple[dict[str, str], dict[str, tuple], dict[str, str]]:
-    """The user's answers to @Name fields -> (redaction sources, contacts to save, contacts used).
+                           confirmed: set[str], save: set[str], replace: set[str] = frozenset()
+                           ) -> tuple[dict[str, str], dict[str, tuple], dict[str, str], dict[str, tuple]]:
+    """The user's answers to @Name fields -> (redaction sources, contacts to save, contacts used,
+    contacts whose address to replace).
 
     found + same address : must be confirmed, and the contact must still hold that address
-    found + other address: the user typed a different one; used as typed, the contact is untouched
+    found + other address: the user said the saved address is wrong and typed another; used as
+                           typed. The contact is replaced only if the user ticked "replace" (and it
+                           still holds the address that was shown), otherwise it is untouched
     new                  : saved under the name if the user ticked "save" (one address per name)
     """
     contact_fields = {f["key"]: f["contact"] for f in fields if f.get("contact")}
-    unknown = (confirmed | save) - set(contact_fields)
+    unknown = (confirmed | save | replace) - set(contact_fields)
     if unknown:
         raise ValidationError(f"unknown contact field(s): {', '.join(sorted(unknown))}")
     sources: dict[str, str] = {}
-    to_save: dict[str, tuple[str, str]] = {}  # lower(name) -> (name, address)
-    used: dict[str, str] = {}                 # field key -> contact name
+    to_save: dict[str, tuple[str, str]] = {}          # lower(name) -> (name, address)
+    to_replace: dict[str, tuple[str, str, str]] = {}  # lower(name) -> (name, shown address, new address)
+    used: dict[str, str] = {}                         # field key -> contact name
     for key, info in contact_fields.items():
         value = values.get(key)
         if value is None:
@@ -495,6 +500,17 @@ def _check_contact_answers(fields: list[dict], values: dict[str, str], contacts:
                                       "asked — please ask again")
             sources[key] = f"contact:{current[0]}"
             used[key] = current[0]
+        elif info["status"] == "found" and key in replace:
+            try:
+                parse_address(value)
+            except ValidationError:
+                continue  # fill_missing reports it with the field label
+            previous = to_replace.get(name.lower())
+            if previous and previous[2].lower() != value.lower():
+                raise ValidationError(f"You entered two different new addresses for {name}")
+            to_replace[name.lower()] = (name, info["address"], value)
+            sources[key] = f"contact:{name}"
+            used[key] = name
         elif info["status"] == "new" and key in save:
             try:
                 parse_address(value)
@@ -506,17 +522,19 @@ def _check_contact_answers(fields: list[dict], values: dict[str, str], contacts:
             to_save[name.lower()] = (name, value)
             sources[key] = f"contact:{name}"
             used[key] = name
-    return sources, to_save, used
+    return sources, to_save, used, to_replace
 
 
 def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict[str, str],
                            handlers: dict[int, Callable], *, tainted: bool = False,
                            approve_fn: ApproveFn | None = None, fields: list[dict] | None = None,
                            contacts: ContactBook | None = None, confirmed_contacts=(),
-                           save_contacts=()) -> dict[str, Any]:
+                           save_contacts=(), replace_contacts=()) -> dict[str, Any]:
     """Fill the stored partial plan with the user's form values and run it, with no LLM call.
     `fields` are the form fields that were shown (for @Name contact checks); `confirmed_contacts`
-    = keys of found contacts the user confirmed; `save_contacts` = keys of new contacts to save.
+    = keys of found contacts the user confirmed; `save_contacts` = keys of new contacts to save;
+    `replace_contacts` = keys of found contacts the user said are wrong, whose saved address
+    should be replaced by the one they typed.
     Raises ValidationError / RedactionError on an invalid value; the caller lets the user retry."""
     session = get_session(session_id)
     redactor = session.redactor
@@ -524,8 +542,8 @@ def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict
     trace: dict[str, Any] = {"answered_clarification": True}
     steps.begin("fill", "user filled in %d field(s): %s", len(values), ", ".join(sorted(values)))
     try:
-        sources, to_save, used = _check_contact_answers(fields or [], values, contacts,
-                                                        set(confirmed_contacts), set(save_contacts))
+        sources, to_save, used, to_replace = _check_contact_answers(
+            fields or [], values, contacts, set(confirmed_contacts), set(save_contacts), set(replace_contacts))
         filled = fill_missing(plan, values, lambda v, src="user": redactor.redact(v, src), sources)
         txs = canonicalise_txs(filled, redactor.substitute)
     except (ValidationError, RedactionError) as e:
@@ -533,8 +551,20 @@ def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict
         raise
     steps.ok("fill", "plan complete: %s", " → ".join(tx.fn_name for tx in txs))
 
-    # Only now (every value valid) are new contacts saved.
-    saved, not_saved = [], []
+    # Only now (every value valid) are new contacts saved and wrong ones replaced.
+    saved, replaced, not_saved = [], [], []
+    for name, shown, address in to_replace.values():
+        if contacts is None:
+            not_saved.append(f"{name}: the contact book is not available")
+            continue
+        try:
+            contacts.replace_address(name, shown, address)
+            replaced.append(name)
+        except ContactError as e:  # changed or removed since the question was asked
+            not_saved.append(f"{name}: {e}")
+    if to_replace:
+        steps.ok("contacts", "%d contact address(es) replaced%s", len(replaced),
+                 f", {len(to_replace) - len(replaced)} not replaced" if len(replaced) < len(to_replace) else "")
     for name, address in to_save.values():
         if contacts is None:
             not_saved.append(f"{name}: the contact book is not available")
@@ -558,7 +588,8 @@ def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict
         if item["step"] in by_step:
             item["contact_name"] = by_step[item["step"]]
     result["contacts_saved"], result["contacts_not_saved"] = saved, not_saved
-    result["contacts_used"] = sorted(set(used.values()) - set(saved))
+    result["contacts_replaced"] = replaced
+    result["contacts_used"] = sorted(set(used.values()) - set(saved) - {n for n, _, _ in to_replace.values()})
     result["trace"]["request_id"] = steps.rid
     steps.done(result["status"])
     return result

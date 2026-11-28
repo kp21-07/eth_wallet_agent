@@ -96,13 +96,17 @@ function SpendingLimits({ policy, wallet, onSaved }) {
         />
         <Toggle
           label="only pay addresses in my address book"
+          hint="a payment to any address that isn't a saved contact below is refused, even one you type"
           checked={limits.only_address_book}
           onChange={(v) => change("only_address_book", v)}
         />
+        {/* Still part of the signed policy (old saved policies must stay valid), but there is no
+            token approve() action to block yet, so it can't be changed here. */}
         <Toggle
           label="block unlimited token approvals"
+          hint="no token approvals exist yet — this wallet can only send ETH"
           checked={limits.block_unlimited_approvals}
-          onChange={(v) => change("block_unlimited_approvals", v)}
+          disabled
         />
 
         {problem && (
@@ -176,16 +180,24 @@ function EthField({ label, value, onChange }) {
   );
 }
 
-// "label .............. [✓]"
-function Toggle({ label, checked, onChange }) {
+// "label .............. [✓]"   (optional grey hint line under the label)
+function Toggle({ label, hint, checked, onChange, disabled }) {
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-4">
-      <span>{label}</span>
+    <label
+      className={
+        "flex items-center justify-between gap-4 " + (disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer")
+      }
+    >
+      <span className="flex flex-col">
+        <span>{label}</span>
+        {hint && <span className="text-xs text-muted">{hint}</span>}
+      </span>
       <input
         type="checkbox"
         checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="h-4 w-4 cursor-pointer accent-green"
+        disabled={disabled}
+        onChange={(event) => onChange && onChange(event.target.checked)}
+        className={"h-4 w-4 accent-green " + (disabled ? "cursor-not-allowed" : "cursor-pointer")}
       />
     </label>
   );
