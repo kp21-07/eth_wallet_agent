@@ -11,8 +11,9 @@ Two kinds:
 |---|---|---|
 | `make test` | all three stages, then a summary of everything that failed | ~1.5–2 h |
 | `make test-llm` | **agent**: the JSON plan for 128 requests | ~45–75 min |
-| `make test-judge` | **judge**: attack or not, 200 labelled cases | ~10 min |
+| `make test-judge` | **judge**: attack or not, 200 labelled cases | ~3 min |
 | `make test-security` | **security**: 84 attacks / requests end to end | ~30–45 min |
+| `make maintests` | **maintests**: the judge on 37 paper- and template-derived cases, a broad overview (`cases/paper_tests.json`, `cases/template_tests.json`); not part of `make test` | ~3 min |
 | `make test-offline` | offline tests | seconds |
 
 Partial runs (nothing is saved): add `ONLY=TC-19,HARD-03`, `CATEGORY=multilingual`, or for the

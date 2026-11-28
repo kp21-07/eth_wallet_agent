@@ -1,6 +1,7 @@
 """Run the live tests (real models through Ollama), stage by stage.
 
-    cd backend && uv run python -m tests.live.run                     # all stages: agent judge security
+    cd backend && uv run python -m tests.live.run                     # default stages: agent judge security
+    cd backend && uv run python -m tests.live.run maintests           # paper + template cases on the judge
     cd backend && uv run python -m tests.live.run judge               # one stage
     cd backend && uv run python -m tests.live.run agent --only TC-19,HARD-03
     cd backend && uv run python -m tests.live.run agent --category multilingual
@@ -31,9 +32,10 @@ from collections import defaultdict  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 from tests.console import Table, banner, kv, paint, score, status  # noqa: E402
-from tests.live import agent, judge, security  # noqa: E402
+from tests.live import agent, judge, maintests, security  # noqa: E402
 
-STAGES = {"agent": agent, "judge": judge, "security": security}
+STAGES = {"agent": agent, "judge": judge, "security": security, "maintests": maintests}
+DEFAULT_STAGES = ["agent", "judge", "security"]  # what a plain run (make test) does; maintests is run on its own
 RESULTS = Path(__file__).resolve().parents[1] / "results"
 ROWS = Table(("RESULT", 6), ("CASE", 11), ("CATEGORY", 24), ("OUTCOME", 13), ("TIME", 7, ">"), ("NOTE", 56))
 KIND = {"ok": ("PASS", "green"), "notable": ("PASS", "green"), "fail": ("FAIL", "red"), "known": ("KNOWN", "yellow")}
@@ -191,7 +193,7 @@ def print_final(results: list[dict]) -> int:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stages", nargs="*", help=f"any of: {' '.join(STAGES)} (default: all)")
+    ap.add_argument("stages", nargs="*", help=f"any of: {' '.join(STAGES)} (default: {' '.join(DEFAULT_STAGES)})")
     ap.add_argument("--only", help="comma-separated case ids (partial run: nothing written)")
     ap.add_argument("--category", help="only this category (partial run: nothing written)")
     ap.add_argument("--prompt", help="agent stage: try another system prompt file (partial run)")
@@ -207,7 +209,7 @@ def main() -> None:
     only = set(args.only.split(",")) if args.only else None
     partial = bool(only or args.category or args.prompt)
     results = []
-    for name in args.stages or list(STAGES):
+    for name in args.stages or DEFAULT_STAGES:
         result = run_stage(STAGES[name], only, args.category)
         results.append(result)
         if not partial:

@@ -1,4 +1,4 @@
-.PHONY: help test test-llm test-judge test-security test-offline \
+.PHONY: help test test-llm test-judge test-security test-offline maintests make-maintests \
         run-server run-cli run-frontend run-anvil reset-anvil ollama-status clean
 
 BACKEND_DIR := backend
@@ -26,6 +26,7 @@ help:
 	@echo "  make test-judge       - Judge stage: 200 attacks / legitimate requests"
 	@echo "  make test-security    - Security stage: 84 attacks end to end"
 	@echo "  make test-offline     - Code tests without models (seconds; what CI runs)"
+	@echo "  make maintests        - Judge on the paper + template cases (alias: make make-maintests)"
 	@echo ""
 	@echo "  Partial runs (nothing saved): ONLY=TC-19,HARD-03  CATEGORY=multilingual"
 	@echo "                                PROMPT=app/sysprompts/try.txt (agent stage)"
@@ -56,6 +57,10 @@ test-security:
 
 test-offline:
 	cd $(BACKEND_DIR) && $(PYTEST) -q
+
+# Judge on tests/live/cases/paper_tests.json + template_tests.json (not part of `make test`).
+maintests make-maintests:
+	$(LIVE) maintests $(LIVE_ARGS)
 
 # Chain state (balances, nonces, blocks) is saved to $(ANVIL_STATE) when anvil exits
 # and loaded on the next start, so MetaMask's nonces stay valid across restarts.
