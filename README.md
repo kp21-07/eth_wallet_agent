@@ -57,7 +57,7 @@ A person the user names instead of an address ("pay Alice") is written as `"@Ali
 | Protects private information | ✅ secret gate, placeholders, redacted logs, privacy ledger, audit log, local-only storage (mode 0600) · ⏳ who-sees-what from the real settings, per-request disclosures, written on-chain analysis |
 | Handles malicious inputs | ✅ judge (marks unsafe span; model chosen by measurement: 0/59 false blocks, 58/61 attacks caught) + rule-based signals + structural defences + untrusted-recipient gate (confirm the last 6 characters); judge stage (200 labelled attacks / requests) and end-to-end security stage (84 cases), [backend/tests/](backend/tests/README.md) · ⏳ full live run, commit the results |
 | Deliverables: video, diagram, tests + results, docs, failure analysis | ⏳ see [TODO.md](TODO.md) §9 |
-| Easy to run (one command) | ⏳ planned: the backend serves the built UI and `make app` starts everything ([TODO.md](TODO.md) §7) |
+| Easy to run (one command) | ⏳ planned: the backend serves the built UI and `make app` starts everything ([TODO.md](TODO.md) §5) |
 
 ---
 
@@ -241,7 +241,7 @@ Results: `backend/tests/results/SUMMARY.md`. What runs when: [backend/tests/READ
 - A recipient taken from a web page must be confirmed by its last 6 characters before signing; an *amount* taken from a page is not gated (spending limits cover it).
 - The judge missed 3/61 attacks on the held-out set (fake chat turns, system-style injection in content, an attack inside a condition); later layers (placeholders, validation, user approval) are the backstop.
 - Conditional or scheduled requests ("if my balance is above X, send Y") are not supported; the agent asks instead.
-- The API (`localhost:8000/api/...`, plus FastAPI's `/docs`) is reachable by any program on this machine. It can't sign, but it can read chats and the audit log. Host-header check and an optional local token are planned ([TODO.md](TODO.md) §7).
+- The API (`localhost:8000/api/...`, plus FastAPI's `/docs`) is reachable by any program on this machine. It can't sign, but it can read chats and the audit log. Host-header check and an optional local token are planned ([TODO.md](TODO.md) §5).
 - Fetching a linked web page reveals the user's IP to that site; a remote RPC provider would see queried addresses.
 
 ---

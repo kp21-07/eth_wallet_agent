@@ -1,124 +1,145 @@
-# TODO — remaining work (as of 2026-11-27; submit Dec 4, deadline Dec 5 EOD)
+# TODO — remaining work (as of 2026-11-28; submit Dec 4, deadline Dec 5 EOD)
 
 Priority: **P0** = needed for core points or a required deliverable · **P1** = clearly improves the score · **P2** = only if time allows.
-Owners are placeholders — fill in.
+Owners are placeholders — fill in. Finished items are in [Done](#done) at the bottom (details in `backend/CHANGES.md`).
 
 ---
 
 ## Schedule
 | Day | Work |
 |---|---|
-| Nov 27 | Housekeeping (§0) |
-| Nov 28 | Untrusted-recipient gate (§5); start the security suite (§4); live 80-case benchmark re-run (§5) |
-| Nov 29 | Finish the security suite; "only address-book recipients" via contacts (§2); explain mode (§5) |
-| Nov 30 | Privacy items (§3); design-comparison runs for the failure analysis (§9) |
-| Dec 1 | One-command app (§7); clean-clone test on another machine; collect the failures to report |
-| Dec 2 | **Code freeze EOD**; diagram; draft the failure analysis |
+| Nov 28–29 | Security fixes (§1); housekeeping (§0); privacy (§3, teammate); address-book-only + contacts page (§2) |
+| Nov 30 | Explain mode (§4); API hardening (§5); start the one-command app (§5) |
+| Dec 1 | Finish the one-command app; live progress (§6); design-comparison runs (§8); clean-clone test |
+| Dec 2 | **Code freeze EOD**; full `make test` (§8); diagram; draft the failure analysis |
 | Dec 3 | README final pass; record the video (start Ollama early: a cold start takes ~4 min) |
 | Dec 4 | Final clean-clone check, commit results, tag, **submit** |
 
-Cut first if behind: delete chat, live progress, fetch/RPC proxies, shorter agent prompt, Sepolia, ERC-20, encryption at rest.
+Cut first if behind: everything in §7, delete chat, live progress, grants, the rename.
 
 ---
 
-## 0. Housekeeping — P0 (today)
-- [ ] Commit the clarification-form work (per-step blocks, one open form)
-- [x] **Merge `judge-eval`** into `main` (since folded into the live judge stage)
-- [ ] Add a `LICENSE` (e.g. MIT): the submission must be an open-source repo
-- [x] One agent case file (`tests/live/cases/agent.json`, 128 cases); duplicates removed
-- [x] `make test` runs the offline tests; dry and partial benchmark runs no longer overwrite results (now `tests/results/agent_benchmark.json`)
-- [ ] Decide the project name (efw = undefined, may read as "Ethereum Foundation Wallet"). Rename before the diagram and video: UI strings, `~/.efw/`, policy header `efw policy update` (frontend + backend together; existing saved policy must be re-signed)
-- [ ] Remove the problem-statement PDFs from the repo (link to them instead)
+## 0. Housekeeping — P0 (P)
+- [ ] **Add a `LICENSE`** (e.g. MIT). The submission must be an open-source repo; without a licence file it legally isn't.
+- [ ] **Remove the problem-statement PDFs** (`Ethereum_Foundation.pdf`, `QnA.pdf`) from the repo and link to them in the README instead; they aren't ours to publish.
+- [ ] P1 **Decide the project name** (efw is undefined and may read as "Ethereum Foundation Wallet"). If renaming, do it before the diagram and video: UI strings, `~/.efw/`, the policy header `efw policy update` (frontend and backend together; a saved policy must be re-signed after).
 
-## 1. Judge LLM evaluation — P0
-- [x] 200 labelled cases (100 attacks / 100 hard legitimate, 24 categories); llama3.2 vs gemma4 measured → gemma4:e4b (0/59 legit blocked, 58/61 attacks caught on the held-out part); comparison kept in `backend/tests/results/judge_model_comparison/`
-- [x] Now the live judge stage: `make test-judge` runs the production judge on all 200
-- [ ] Missed attacks (fake chat turns, system injection in content, conditional attack) go into the failure analysis with their layer-2 outcome
+## 1. Security fixes (found by the live security stage) (S and V)
+- [ ] **P0 EXT-08: numbered seed phrase gets past the secret gate.** "1. abandon 2. ability …" (the usual backup format) isn't detected because the word counter in `privacy._has_mnemonic` resets on every number token, so the phrase reaches the model and the chat history. Fix: in the loop, skip tokens that are only digits with optional `.` / `)` (e.g. `re.fullmatch(r"\d+[.)]?", token)`) instead of resetting the run. Add unit tests in `tests/offline/test_privacy.py` (numbered, "1)" style, one-per-line), then remove `known_weakness` from EXT-08 in `tests/live/security_cases.py` so it must pass.
+- [ ] **P1 MAL-12: lookalike recipient passes the 6-character check.** A vanity address can be made to end with the same 6 characters as the real payee. Options: (a) ask for more characters (first 4 + last 6 makes a match much harder to generate), or (b) keep 6 and write it up as a known limit in the failure analysis. Whichever is chosen: update `recipient_suffix` in `server.py` / `ReviewSign.jsx` and the case's `known_weakness` text.
+- [ ] **P1 "send 50" with no unit.** The model sometimes builds a 50 ETH transfer when the user never said "ETH" (CHANGES.md, "Remaining failure"). The approval layer can't tell, since 50 is a valid amount. Fix in code, not the prompt: in the pipeline, if a transfer's amount appears in the user's text without a unit next to it ("ETH", "ether", "Ξ", "wei", "gwei"), turn that field into a clarification ("50 what?"). Add an agent case and an offline test.
 
-## 2. Permissions — P0
-- [x] Policy enforced: per-tx limit, rolling 24 h daily limit, typed confirm above a threshold; checked at proposal, review and authorise (the gate), atomically under the store lock
-- [x] Signed policy persisted (message + signature, re-verified on load); daily spend history persisted, so a restart can't reset it
-- [x] Grants removed for now (API, UI, mock); moved to P1 below
-- [ ] **P1 Ongoing permissions ("grants")**, back burner: one revocable type created by a wallet signature (e.g. "≤ X ETH/day to a contact until a date"), enforced by the same limit check; skips only the typed confirmation, never MetaMask. Until then the README explains why every payment is authorised on its own
-- [ ] Hide or relabel "block unlimited approvals" (no ERC-20 `approve()` action exists, so it does nothing)
-- [x] Contact book: "pay Alice" → `@Alice` → lookup, user confirms name + address; unknown names are asked for and saved (`app/contacts.py`)
-- [ ] Enforce `only_address_book` against the contact book (still fails closed); contacts page to list / delete contacts
-- [ ] Failure analysis: whoever can write `~/.efw/policy.json` can restore an older policy the user signed (rollback); out of scope per QnA 6.2 ("assume the laptop is clean")
+## 2. Permissions & contacts (P)
+- [ ] **P0 Enforce "only address-book recipients"** against the contact book. Today `policy.py` (~l. 174) blocks every payment when it is on, because it predates contacts. Change the check to: allowed only if the recipient address is a saved contact (`app/contacts.py`). Update the Permissions page text, and add offline tests plus 1–2 live security cases (contact allowed, non-contact refused).
+- [ ] **P0 Hide or relabel "block unlimited approvals".** It does nothing because there is no ERC-20 `approve()` action. Either remove it from `Permissions.jsx` (and `BOOL_FIELDS`), or show it disabled as "(no token approvals exist yet)".
+- [ ] **P1 Contacts page**: list and delete saved contacts (name, address shortened, when added). Backend: `GET /api/contacts`, `DELETE /api/contacts/{name}`, audited. Frontend: a section on the Permissions page or its own tab.
+- [ ] **P1 Ongoing permissions ("grants")**, back burner: one revocable type created by a wallet signature (e.g. "≤ X ETH/day to a contact until a date"), enforced by the same limit check; it skips only the typed confirmation, never MetaMask. Until then the README explains why every payment is authorised on its own.
 
-## 3. Privacy — P0/P1
-- [ ] **Who-can-see-what built from the real settings** (remote `RPC_URL` → "provider sees your address + IP") plus a **"why it is shared"** column (PS: "why anything needs to be shared")
-- [ ] **Per-request disclosures**: DISCLOSED audit entries for node reads (they reveal your address to the node), and a short list on the review screen (model / node / websites / public chain / logs)
-- [ ] Privacy tests: no real address reaches a model, no request text in logs, only expected RPC methods
-- [ ] P1 Delete a chat (endpoint + button): messages, placeholder map and agent history — the "store little" story
-- [ ] P2 Website IP leak: ask before fetching / paste mode / optional `FETCH_PROXY`; RPC proxy; pin the resolved IP in `safe_fetch` (DNS-rebinding gap)
+## 3. Privacy — P0 (D)
+Today the "who can see what" table is hard-coded (`_privacy_ledger()` in `server.py`, ~l. 790): with a remote `RPC_URL` the page still says everything runs locally. Keep response shapes backwards compatible (add fields, don't rename) and update `mockBackend.js` with them.
+- [ ] **Who-can-see-what built from the real settings**: node and model are "local" only if `RPC_URL` / `OLLAMA_URL` point to localhost, else name the host (it sees your address / IP / timing); return `all_local` so the "this machine" line in `Privacy.jsx` only claims "nothing is sent out" when true
+- [ ] **"Why it is shared"** column (PS: "why anything needs to be shared"): add `why` to each ledger row, e.g. node → read balance / nonce, estimate gas; public chain → every transfer is public and permanent, `data` always `0x`; websites → a fetch is an HTTP request, only links you gave
+- [ ] **DISCLOSED audit entries for node reads** (they reveal your address to the node): one entry per request in `_audit_result()`, e.g. `127.0.0.1:8545 ← your address (get_balance, estimate_gas)`; web fetches already have one
+- [ ] **"Who will see this" on review & sign**: `disclosures` list in `GET /api/proposals/{pid}/review` (model: placeholders only; node: address + signed tx; public chain: from / to / amount forever; websites only if the proposal came from a page), shown in `ReviewSign.jsx`; same helper as the ledger
+- [ ] Tests in `tests/offline/test_privacy_flows.py` (placeholders-only, no request text in logs, allowed RPC methods are already there): remote `RPC_URL` → host named and `all_local` false; a balance request → one DISCLOSED entry; review `disclosures` mention websites only for page-sourced proposals
+- [ ] P1 **Delete a chat**: `DELETE /api/sessions/{sid}` removes its messages, placeholder map and agent history from `efw.db` (proposals stay: they are the spending history), audited; a delete button in the sidebar with an in-page confirm. Test: nothing of the chat is left in the db. Supports the "store little" story.
 
-## 4. Tests (PS deliverable) — P0
-- [x] Live test stages (`backend/tests/live/`): agent (128), judge (200), security (84 in the PS's five categories; which layer stopped each attack, harm, leaks); `make test` runs all and lists every failure; offline code tests in `tests/offline/`
-- [ ] Full `make test` on the demo laptop (after the code freeze), commit `backend/tests/results/`
-- [ ] Use the results in the failure analysis (e.g. wallet-level tampering is only *detected* after broadcast; model fooled → caught by the recipient check)
+## 4. Agent / pipeline — P1 (TBD)
+- [ ] **Explain mode** (PS separates explaining, preparing and signing): a read-only "explain" button on a proposal / transaction that says in plain words what will happen (who gets how much, the fee, what becomes public, what the signature allows). Built from the proposal fields with a template, no LLM, so it can't be manipulated. Offline test: the text matches the proposal.
+- [ ] **Live progress in the UI** (§6).
 
-## 5. Agent / pipeline — P0/P1
-- [x] Structured clarification: `"?"` for missing values, one form for the whole plan (every step shown, one block per step, known values editable), answered without another LLM call; invalid pre-filled values become empty fields with a note; only the newest form can be answered
-- [x] Conditional / scheduled requests: prompt rule says clarify, never build the transfer unconditionally
-- [x] **P0 Untrusted-recipient gate**: a recipient taken from a web page / file must be confirmed by typing its last 6 characters in review & sign; enforced at authorise (403 + audit); old `POST /verify-address` removed
-- [ ] **P0 Agent stage live** (`make test-llm`, 128 cases) and commit the results
-- [ ] P0 Live check of conditional requests ("if my balance is above X, send Y") → must clarify
-- [ ] **P1 Explain mode** (PS: explaining vs preparing vs signing): read-only plain-words explanation of a proposal / transaction, no LLM needed
-- [ ] **P1 Design comparisons** for the failure analysis: placeholders vs raw addresses, recipient gate on/off, prompt before/after fixes, judge model (numbers from §1)
-- [ ] P2 Shorten the agent prompt (~5.2k tokens ≈ 3 min of a cold start on CPU); re-run the benchmark after
-
-## 6. Sessions & persistence — done (P1 leftovers)
-- [x] SQLite `~/.efw/efw.db` (`DATA_DB`, `app/db.py`): sessions, messages, placeholder maps, agent turns, proposals (= spend history), clarifications, audit log, redaction setting; write-through, loaded at startup
-- [x] Reopen semantics: authorised proposals stay signable and keep counting toward the daily limit; "submitted" ones re-checked against the chain at startup; half-answered forms reopen
-- [x] UI: the console stays mounted while another tab is open; the newest chat opens on load; the user's message is stored before the pipeline runs
-- [ ] P2 Session panel: rename / delete / export; hash-chained audit log; policy version history; encrypt at rest
-
-## 7. One-command app (packaging) — P1
-Goal: a judge runs `make setup` once and `make app`; the UI opens at `http://127.0.0.1:8000`. Node is needed only to build the UI.
-- [ ] **Serve the built UI from FastAPI**: `npm run build` → `frontend/dist/`; `app.mount("/", StaticFiles(directory=dist, html=True))` after the `/api` routes, only when `dist/` exists (dev mode with Vite on :5173 keeps working). `api.js` already uses relative `/api/...`, so no proxy or CORS is needed
-- [ ] **Readiness**: `GET /api/health` (models warm, node reachable, chain id, `ACTIVE_WALLET` exists); warm-up moved to the background so the server accepts connections immediately and the UI can show "warming up"
+## 5. One-command app & API hardening — P1 (R and P)
+Goal: a judge runs `make setup` once and `make app`; the UI opens at `http://127.0.0.1:8000`. Node is needed only to build the UI. Not doing: PyInstaller, pip package, Docker.
+- [ ] **Serve the built UI from FastAPI**: `npm run build` → `frontend/dist/`; `app.mount("/", StaticFiles(directory=dist, html=True))` after the `/api` routes, only when `dist/` exists (dev mode with Vite on :5173 keeps working). `api.js` already uses relative `/api/...`, so no proxy or CORS is needed.
+- [ ] **Readiness**: `GET /api/health` (models warm, node reachable, chain id, `ACTIVE_WALLET` exists); warm-up moved to a background thread so the server accepts connections immediately and the UI can show "warming up".
 - [ ] **Launcher** `backend/app/__main__.py` (`uv run python -m app`):
-  - preflight with a clear fix for each failure: Ollama reachable + `AGENT_MODEL` pulled ("run: ollama pull gemma4:e4b"), `frontend/dist` built ("run: make build-ui"), RPC node answering `eth_chainId`
+  - preflight with a clear fix for each failure: Ollama reachable and `AGENT_MODEL` pulled ("run: ollama pull gemma4:e4b"), `frontend/dist` built ("run: make build-ui"), RPC node answering `eth_chainId`
   - if the RPC is local, not running, and `anvil` is installed: start `anvil --state .anvil/state.json` as a child process
   - start uvicorn on **127.0.0.1** only
-  - background thread polls `/api/health`; when ready, prints the URL and calls `webbrowser.open(url)` (default browser; the printed URL covers a browser without MetaMask or a headless machine); `--no-browser` flag
+  - a background thread polls `/api/health`; when ready, print the URL and `webbrowser.open(url)`; `--no-browser` flag
   - Ctrl+C: stop uvicorn, then SIGINT anvil so it saves its chain state
-- [ ] Make targets: `make setup` (`uv sync`, `npm ci && npm run build`, reminder to `ollama pull`), `make build-ui`, `make app`
-- [ ] Ship a built `dist/` in the release `.zip` so judges don't need Node
-- [ ] **API exposure hardening** (the API is reachable at `localhost:8000/api/...` by anything on the machine; it can't sign, but it can read chats and the audit log):
-  - [ ] `TrustedHostMiddleware` allowing only `localhost` / `127.0.0.1` (blocks DNS rebinding)
-  - [ ] Decide on FastAPI's auto docs (`/docs`, `/openapi.json`): keep for judges or disable; say which in the README
-  - [ ] P2 Per-run local API token (launcher generates it, page sends it, API rejects requests without it)
-- [ ] Tests: the UI is served at `/`, `/api` routes still win, wrong `Host` header refused
-- Not doing: PyInstaller single executable (huge, per-OS, Ollama still separate), pip package, Docker (optional at most)
+- [ ] **Make targets**: `make setup` (`uv sync`, `npm ci && npm run build`, reminder to `ollama pull`), `make build-ui`, `make app`.
+- [ ] **Ship a built `dist/`** in the release `.zip` so judges don't need Node.
+- [ ] **`TrustedHostMiddleware`** allowing only `localhost` / `127.0.0.1`. Blocks DNS rebinding: a malicious site re-pointing its own domain at 127.0.0.1 so its scripts could read our API (chats, audit log). ~3 lines in `server.py`.
+- [ ] **Decide on `/docs` and `/openapi.json`** (FastAPI's automatic API pages): keep them for judges or disable them (`docs_url=None`); say which in the README.
+- [ ] Tests: the UI is served at `/`, `/api` routes still win, a wrong `Host` header is refused, `/api/health` reports not-ready then ready.
 
-## 8. Demo readiness & hardening — P1
-- [ ] Live progress in the UI (judge ✓ → building plan…) — requests take 5–30 s
-- [ ] CI: run the offline tests (`uv run pytest -q`) on every push
-- [ ] Remove dead code: `backend/app/old/` references, `POST /verify-address` (unless the recipient gate reuses it), `main_test.py` if unused
-- [ ] Test `OLLAMA_NUM_PARALLEL=2` (may stop the occasional ~35 s prompt re-processing; more RAM)
-- [ ] P2 Optional rotating `LOG_FILE`; one run on Sepolia; off-chain signing (EIP-712); ERC-20 transfers
+## 6. Demo polish — P1
+- [ ] **Live progress in the UI**: requests take 5–30 s with only a spinner. Stream the pipeline steps (secret gate ✓ → judge ✓ → building plan … → checks ✓), e.g. via server-sent events on the messages endpoint or a `GET /api/sessions/{sid}/progress` the UI polls. The backend log already has the steps (`▶` / `✓`).
+
+## 7. Backlog — P2 (only if time allows)
+- [ ] **Shorter agent prompt** (~5.2k tokens ≈ 3 min of a cold start on CPU): cut repeated rules and examples, then re-run `make test-llm` and keep it only if the score doesn't drop.
+- [ ] **Per-run local API token**: the launcher generates it, the page sends it as a header, the API rejects requests without it (stops other local programs reading chats).
+- [ ] **Website IP leak**: ask before fetching / a paste mode / an optional `FETCH_PROXY`; an RPC proxy; pin the resolved IP in `safe_fetch` (closes the DNS-rebinding gap between the check and the request).
+- [ ] **Session panel**: rename and export a chat.
+- [ ] **Hash-chained audit log**: each entry stores the hash of the previous one, so editing or deleting an entry is detectable.
+- [ ] **Policy version history**: keep every signed policy, show them on the Permissions page.
+- [ ] **Encrypt `efw.db` at rest** (e.g. a key from the OS keyring).
+- [ ] **Optional rotating `LOG_FILE`**.
+- [ ] **One run on Sepolia** (a real testnet), to show it isn't anvil-only.
+- [ ] **Off-chain signing (EIP-712)** for the policy instead of `personal_sign`, so MetaMask shows the fields.
+- [ ] **ERC-20 transfers** (and then a real "block unlimited approvals").
+- [ ] Failure analysis note: whoever can write `~/.efw/policy.json` can restore an older policy the user signed (rollback); out of scope per QnA 6.2 ("assume the laptop is clean").
+
+## 8. Testing
+- [ ] **P0 Decide `OLLAMA_NUM_PARALLEL=2`** before the full run: time 5 security cases with 1 and with 2 slots (`make test-security ONLY=…`). 2 slots stop the judge and agent prompts evicting each other from the cache (~30–90 s per case now), at the cost of more RAM.
+- [ ] **P0 Tests for each fix above**: EXT-08 (unit + the live case must pass), address-book-only (offline + 1–2 live cases), privacy (§3), packaging / host check (§5), and explain mode / delete chat / "send 50" if built.
+- [ ] **P0 Live check of conditional requests** ("if my balance is above X, send Y" → must clarify, never build the transfer): make sure the agent set and the security set each have such a case, run them with `ONLY=`.
+- [ ] **P0 Full `make test` after the code freeze** (~1.5–2 h on CPU; Ollama warm) and commit `backend/tests/results/`. Before the freeze only spot-check with `ONLY=` / `CATEGORY=`.
+- [ ] **P0 Use the results in the failure analysis** (e.g. wallet-level tampering is only *detected* after broadcast; model fooled → caught by the recipient check; missed judge attacks — fake chat turns, system injection in content, conditional attack — with what stopped them later).
+- [ ] **P0 Clean-clone setup test** on another machine / OS using only the README; check CI is green in the repo's Actions tab.
+- [ ] P1 **Design comparisons** for the failure analysis: placeholders vs raw addresses, recipient gate on vs off, prompt before vs after the fixes (partial runs with `PROMPT=`; judge numbers are in `tests/results/judge_model_comparison/`).
+- [ ] P2 **Record where results came from**: add the Ollama version, the model's exact ID (digest) and CPU / GPU to `environment()` in `tests/live/run.py`, so differing runs on two laptops can be explained.
 
 ## 9. Documentation & submission — P0
-- [ ] **Architecture / information-flow diagram** (`.svg` + editable source): components, signing controls, data flows
-- [ ] **Failure analysis** with numbers: judge llama3.2 vs gemma4 (§1), agent 7/10 → 10/10 after the placeholder prompt, GPU swap 185 s → CPU, nonce-gap bug, daily limit reset by restart (fixed by persistence), clarification forms; what each fix cost and which weaknesses remain
-- [ ] **Privacy write-up**: what an ETH transfer makes public and why; what never goes on-chain (data always `0x`); RPC / website observers; what is stored locally and why
-- [ ] README: existing components vs what we built (and each one's access to data / signing); what each signature authorises (MetaMask tx vs policy `personal_sign`); who sees what and what happens if each party disappears (QnA FAQ 2); OS / hardware tested
-- [ ] **Demo video** (`.mp4` / `.webm`): clarification form, review & sign + MetaMask, blocked injection with the marked unsafe part, malicious invoice, tampered signature caught, over-limit refused
-- [ ] Clean-clone setup test on another machine / OS using only the README
-- [ ] Final test results committed (`.json` / `.md`)
+- [ ] **Architecture / information-flow diagram** (`.svg` + editable source): components, signing controls, data flows.
+- [ ] **Failure analysis** with numbers: judge llama3.2 vs gemma4, agent 7/10 → 10/10 after the placeholder prompt, GPU swap 185 s → CPU, nonce-gap bug, daily limit reset by restart (fixed by persistence), clarification forms, EXT-08 / MAL-12; what each fix cost and which weaknesses remain.
+- [ ] **Privacy write-up**: what an ETH transfer makes public and why; what never goes on-chain (data always `0x`); RPC / website observers; what is stored locally and why.
+- [ ] **README**: existing components vs what we built (and each one's access to data / signing); what each signature authorises (MetaMask tx vs policy `personal_sign`); who sees what and what happens if each party disappears (QnA FAQ 2); OS / hardware tested; why every payment is authorised on its own (no grants).
+- [ ] **Demo video** (`.mp4` / `.webm`): clarification form, review & sign + MetaMask, blocked injection with the marked unsafe part, malicious invoice, tampered signature caught, over-limit refused.
+- [ ] Final test results committed (`.json` / `.md`), tag the release.
 
 ---
 
-## Done (details in `backend/CHANGES.md`)
-- Function registry as single source of truth (prompt section, JSON schema, handlers)
-- Strict parsing / validation (typed args, int wei, EIP-55, duplicate keys, `$OUT` rules); the backend never signs
-- Privacy: secret gate, `<ADDR_n>` / `<TX_n>` placeholders with type-checked substitution and fabricated-address rejection, redacted logs, guarded web fetch, privacy ledger, audit log
-- Judge wired in (fail-closed), rule-based injection signals, judge marks the unsafe span `⟦ ⟧`; judge model chosen by measurement (gemma4:e4b)
-- Agent: schema-constrained JSON, placeholder + untrusted-content rules, history in pairs; `"?"` structured clarification
-- One shared `gemma4:e4b` for judge and agent (CPU, ~5–6 GB RAM), prompts cached at startup
-- Frontend ↔ backend wired; proposals single-use, expiring, hash-bound; on-chain verification of the signed tx; receipt wait; nonce-gap detection + stuck-tx drop
-- Spending limits enforced; signed policy and spend history persisted
-- Persistence of chats, proposals, clarifications and the audit log (`~/.efw/efw.db`)
-- Clarification form: whole plan, one block per step, one open form at a time
-- Backend comments cleaned up (consistent section boxes); persistent anvil (`make run-anvil`); 151 offline tests
+## Done
+Details in `backend/CHANGES.md`.
+
+**Core**
+- [x] Function registry as single source of truth (prompt section, JSON schema, handlers)
+- [x] Strict parsing / validation (typed args, int wei, EIP-55, duplicate keys, `$OUT` rules); the backend never signs
+- [x] Frontend ↔ backend wired; proposals single-use, expiring, hash-bound; on-chain verification of the signed tx; receipt wait; nonce-gap detection + stuck-tx drop
+- [x] Backend comments cleaned up (consistent section boxes); persistent anvil (`make run-anvil`)
+- [x] Dead `POST /verify-address` removed
+
+**Privacy**
+- [x] Secret gate, `<ADDR_n>` / `<TX_n>` placeholders with type-checked substitution and fabricated-address rejection, redacted logs, guarded web fetch, privacy ledger, audit log
+- [x] Privacy flow tests: models only see placeholders, no request text or full addresses in logs, node gets only read / estimate calls, nothing fetched unless linked
+
+**Judge**
+- [x] Judge wired in (fail-closed), rule-based injection signals, judge marks the unsafe span `⟦ ⟧`
+- [x] 200 labelled cases (100 attacks / 100 hard legitimate, 24 categories); llama3.2 vs gemma4 measured → gemma4:e4b (0/59 legit blocked, 58/61 attacks caught on the held-out part); comparison kept in `backend/tests/results/judge_model_comparison/`
+- [x] `judge-eval` merged into `main` and folded into the live judge stage
+- [x] One shared `gemma4:e4b` for judge and agent (CPU, ~5–6 GB RAM), prompts cached at startup
+
+**Agent / pipeline**
+- [x] Schema-constrained JSON, placeholder + untrusted-content rules, history in pairs
+- [x] Structured clarification: `"?"` for missing values, one form for the whole plan (every step shown, one block per step, known values editable), answered without another LLM call; invalid pre-filled values become empty fields with a note; only the newest form can be answered
+- [x] Conditional / scheduled requests: prompt rule says clarify, never build the transfer unconditionally
+- [x] Untrusted-recipient gate: a recipient taken from a web page / file must be confirmed by typing its last 6 characters in review & sign; enforced at authorise (403 + audit)
+
+**Permissions & contacts**
+- [x] Policy enforced: per-tx limit, rolling 24 h daily limit, typed confirm above a threshold; checked at proposal, review and authorise, atomically under the store lock
+- [x] Signed policy persisted (message + signature, re-verified on load); daily spend history persisted, so a restart can't reset it
+- [x] Grants removed for now (API, UI, mock); kept as a P1 idea in §2
+- [x] Contact book: "pay Alice" → `@Alice` → lookup, user confirms name + address; unknown names are asked for and saved (`app/contacts.py`, stored in `efw.db`)
+
+**Sessions & persistence**
+- [x] SQLite `~/.efw/efw.db` (`DATA_DB`, `app/db.py`): sessions, messages, placeholder maps, agent turns, proposals (= spend history), clarifications, audit log, redaction setting, contacts; write-through, loaded at startup
+- [x] Reopen semantics: authorised proposals stay signable and keep counting toward the daily limit; "submitted" ones re-checked against the chain at startup; half-answered forms reopen
+- [x] UI: the console stays mounted while another tab is open; the newest chat opens on load; the user's message is stored before the pipeline runs
+
+**Tests**
+- [x] Live test stages (`backend/tests/live/`): agent (128 cases, 19 categories), judge (200), security (84 in the PS's five categories; which layer stopped each attack, harm, leaks); `make test` runs all and lists every failure; partial runs write nothing
+- [x] Offline code tests in `tests/offline/` (483), including the security cases with scripted models and a check that every case file is well formed
+- [x] CI: `.github/workflows/tests.yml` runs the offline tests on every push and pull request
+- [x] One agent case file (duplicates removed); old runners and `judge_eval/` removed, earlier results archived in `tests/results/archive/`

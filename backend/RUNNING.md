@@ -35,7 +35,7 @@ npm ci        # once
 npm run dev   # open the printed URL (http://localhost:5173)
 ```
 
-> **Coming (TODO.md §7):** one command instead of the steps above — `make setup` once, then `make app` starts
+> **Coming (TODO.md §5):** one command instead of the steps above — `make setup` once, then `make app` starts
 > anvil if needed and the backend, which serves the built UI at `http://127.0.0.1:8000` and opens your browser
 > when the model is ready. Until then, use the four terminals above.
 
@@ -92,7 +92,7 @@ Chats (messages, the `<ADDR_n>` placeholder map, the model's redacted history), 
 ## Is the API reachable?
 Yes: anything on this machine can call `http://localhost:8000/api/...` (and FastAPI's `/docs`). The backend only
 listens on 127.0.0.1, it can't sign, and other websites can't read its responses (no CORS). A local program could
-still read chats and the audit log; a host-header check and an optional local token are planned (TODO.md §7).
+still read chats and the audit log; a host-header check and an optional local token are planned (TODO.md §5).
 
 ## Reading the backend log
 Every request is logged step by step with an ID like `[s1#3]`:
