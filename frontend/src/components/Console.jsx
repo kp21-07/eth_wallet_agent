@@ -353,7 +353,9 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
           }}
           className="flex items-start gap-3 rounded border border-line bg-panel px-4 py-3"
         >
-          <span className="text-green">❯</span>
+          {/* Everything on this row is one line tall (leading-6 / h-6), so the prompt,
+              the first line of text and the buttons stay level as the box grows. */}
+          <span className="leading-6 text-green">❯</span>
           {/* textarea (not input) so long text wraps onto new lines */}
           <textarea
             ref={inputRef}
@@ -367,7 +369,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
             placeholder={file ? "what should I do with " + file.name + "?" : "what do you want to do?"}
             disabled={waiting}
             autoFocus
-            className="max-h-48 min-w-0 flex-1 resize-none bg-transparent outline-none wrap-anywhere placeholder:text-muted"
+            className="max-h-48 min-w-0 flex-1 resize-none bg-transparent leading-6 outline-none wrap-anywhere placeholder:text-muted"
           />
           <input
             ref={fileInputRef}
@@ -379,26 +381,34 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
               event.target.value = ""; // so picking the same file again still fires
             }}
           />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={waiting}
-            title="attach a file (.txt .md .csv .json .html .pdf, up to 1 MB)"
-            aria-label="attach a file"
-            className="shrink-0 text-muted hover:text-text disabled:opacity-40"
-          >
-            <PaperclipIcon />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setInput("/");
-              inputRef.current?.focus();
-            }}
-            className="shrink-0 text-xs text-muted hover:text-text"
-          >
-            / commands
-          </button>
+          {/* Right-hand buttons: one group, centred on the first text line */}
+          <div className="flex h-6 shrink-0 items-center gap-1 text-xs text-muted">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={waiting}
+              title="attach a file (.txt .md .csv .json .html .pdf, up to 1 MB)"
+              aria-label="attach a file"
+              className="flex h-6 items-center gap-1.5 rounded px-2 hover:bg-bg hover:text-text disabled:opacity-40"
+            >
+              {/* icons are 1em, so text-sm sets its size; the flex box centres it with the text */}
+              <span className="flex items-center text-sm">
+                <PaperclipIcon />
+              </span>
+              attach
+            </button>
+            <span className="h-3 w-px bg-line" />
+            <button
+              type="button"
+              onClick={() => {
+                setInput("/");
+                inputRef.current?.focus();
+              }}
+              className="flex h-6 items-center rounded px-2 hover:bg-bg hover:text-text"
+            >
+              / commands
+            </button>
+          </div>
         </form>
       </div>
 
