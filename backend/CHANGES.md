@@ -803,3 +803,19 @@ The security suite now has **84 cases** (was 54): requests in Spanish and Hingli
 - The automatic name from the first message (`pay-the-plumber`) now replaces only the default `new-N`, so it never overwrites a name the user chose (before: any title starting with `new-`).
 - UI: a pencil icon next to the trash (or double-click the name) → inline text box; Enter or clicking away saves, Escape cancels; a refusal shows under the box, which stays open. `api.renameSession`; the mock backend too.
 - Tests: `tests/offline/test_rename_chat.py` (8).
+
+## Footer (2026-11-29)
+
+- `GET /api/wallet` also returns `agent_model`, `judge_model` and `models_local` (true only if `OLLAMA_URL` is localhost / 127.0.0.1 / ::1); the old `model` string stays for compatibility. Test: `test_wallet_says_whether_the_models_run_on_this_machine`.
+- The footer (`StatusBar.jsx`) shows a green "local models" dot (amber "models on another machine" when `OLLAMA_URL` is remote), the assistant and safety-check model names, the signer, and "keys stay in MetaMask" with a lock icon on the right; muted labels with brighter values, and it wraps cleanly on narrow screens.
+
+## Loading screen while the app starts (2026-11-29)
+
+- The models now load in a background thread (`_warm_up_in_background`): the API answers immediately instead of only after the warm-up (minutes on a cold CPU start). `warm_up_models()` returns whether both models loaded.
+- `GET /api/health`: `{"ready", "models": "warming"|"ready"|"failed", "seconds", "agent_model", "judge_model"}`, plus `problem` and `fix` after a failure ("Ollama isn't answering at …" → `ollama serve`; "model not downloaded: X" → `ollama pull X`; otherwise "see the backend log"). Cheap: no node or model calls, only Ollama's model list after a failure. `POST /api/health/retry` loads again (one warm-up at a time).
+- UI: `Startup.jsx` polls it every second and shows "starting the backend…" (no answer; after 15 s it says to run `make run-server`), "loading the AI models…" with a timer, or the problem with the command to fix it, *try again* and *continue anyway*. The app loads its data only once ready. The mock backend "loads" for 2 s.
+- Tests: `tests/offline/test_startup.py` (5), including that the API answers while the models are still loading.
+
+## Dark dropdowns (2026-11-29)
+
+- The open list of a `<select>` (and the scrollbars) came out white, drawn by the browser in its light default. `index.css` now sets `color-scheme: dark` on the page and the app's colours on `option`.

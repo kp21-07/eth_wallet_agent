@@ -49,6 +49,7 @@ Start from a fresh profile so the first run shows: stop the backend, move `~/.ef
 - [x] **Upload limit follows settings**: set max upload size to 50 KB → the chat refuses a 100 KB file and the drop hint says "up to 50 KB"
 - [x] **Delete a chat** (built 2026-11-29): hover a chat in the sidebar → trash icon (always shown on the open one) → "delete? yes no" → it disappears and the newest chat opens; deleting the last one starts a new chat; a restart doesn't bring it back. With an unsigned proposal in it: deleted, and the audit log says the payment was cancelled. While MetaMask is open for one of its payments: refused with "waiting for your wallet or the chain" under the chat
 - [ ] **Rename a chat** (built 2026-11-29): pencil icon (or double-click the name) → type → Enter or click away saves, Escape cancels; an empty name or a pasted seed phrase shows a red message and stays in edit mode; after a restart the name is kept; sending the first message doesn't replace a name you chose
+- [ ] **Loading screen** (built 2026-11-29): open the UI before starting the backend → "starting the backend…" (after 15 s: "make run-server"); start it → "loading the AI models…" with a timer → the app opens by itself. With Ollama stopped: "Ollama isn't answering … ollama serve", *try again* after starting Ollama works, *continue anyway* opens the app
 
 ---
 
@@ -83,7 +84,7 @@ Today the "who can see what" table is hard-coded (`_privacy_ledger()` in `server
 ## 5. One-command app & API hardening — P1 (R and P)
 Goal: a judge runs `make setup` once and `make app`; the UI opens at `http://127.0.0.1:8000`. Node is needed only to build the UI. Not doing: PyInstaller, pip package, Docker.
 - [ ] **Serve the built UI from FastAPI**: `npm run build` → `frontend/dist/`; `app.mount("/", StaticFiles(directory=dist, html=True))` after the `/api` routes, only when `dist/` exists (dev mode with Vite on :5173 keeps working). `api.js` already uses relative `/api/...`, so no proxy or CORS is needed.
-- [ ] **Readiness**: `GET /api/health` (models warm, node reachable, chain id, `ACTIVE_WALLET` exists); warm-up moved to a background thread so the server accepts connections immediately and the UI can show "warming up".
+- [x] **Readiness** (2026-11-29): `GET /api/health` (`ready`, `models`: warming / ready / failed + `problem` / `fix`), `POST /api/health/retry`; the models load in a background thread, so the API answers at once; the UI shows a loading screen until ready. Node / `ACTIVE_WALLET` checks not added (the top bar already shows "node offline"); the launcher can poll this endpoint
 - [ ] **Launcher** `backend/app/__main__.py` (`uv run python -m app`):
   - preflight with a clear fix for each failure: Ollama reachable and `AGENT_MODEL` pulled ("run: ollama pull gemma4:e4b"), `frontend/dist` built ("run: make build-ui"), RPC node answering `eth_chainId`
   - if the RPC is local, not running, and `anvil` is installed: start `anvil --state .anvil/state.json` as a child process

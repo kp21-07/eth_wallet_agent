@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getWallet, getSessions, createSession, deleteSession, renameSession, getAccounts } from "./api.js";
 import TopBar from "./components/TopBar.jsx";
 import Sidebar from "./components/Sidebar.jsx";
@@ -6,6 +6,7 @@ import Console from "./components/Console.jsx";
 import Settings from "./components/Settings.jsx";
 import Privacy from "./components/Privacy.jsx";
 import StatusBar from "./components/StatusBar.jsx";
+import Startup from "./components/Startup.jsx";
 
 // Page layout:
 //
@@ -17,15 +18,19 @@ import StatusBar from "./components/StatusBar.jsx";
 // The console stays mounted (only hidden) while another page is open, so switching tabs keeps
 // its state: a request that is still running, the review screen, unsent text.
 // First run: until the user finishes (or skips) setup, the app opens on Settings.
+// Before all that, a loading screen (Startup.jsx) waits for the backend and the local models.
 export default function App() {
   const [page, setPage] = useState("console"); // "console" | "settings" | "privacy"
   const [firstRun, setFirstRun] = useState(false);
   const [wallet, setWallet] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(null);
+  const [started, setStarted] = useState(false); // backend up and models loaded (or "continue anyway")
+  const handleStarted = useCallback(() => setStarted(true), []);
 
-  // Load wallet info and the session list once, when the page opens.
+  // Load wallet info and the session list once, when the backend is ready.
   useEffect(() => {
+    if (!started) return;
     getWallet().then(setWallet);
     getAccounts().then((mine) => {
       if (!mine.setup_done) {
@@ -38,7 +43,7 @@ export default function App() {
       // Chats are kept across backend restarts: open the most recent one.
       if (list.length > 0) setActiveId(list[list.length - 1].id);
     });
-  }, []);
+  }, [started]);
 
   async function handleNewSession() {
     const session = await createSession();
@@ -67,6 +72,8 @@ export default function App() {
       setActiveId(session.id);
     }
   }
+
+  if (!started) return <Startup onReady={handleStarted} />;
 
   return (
     <div className="flex h-screen flex-col">

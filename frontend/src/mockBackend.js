@@ -61,10 +61,34 @@ const modelSaid = {};
 
 let nextId = 1;
 
+// ---------------- startup ----------------
+// The mock "loads its models" for 2 s, so the loading screen can be seen in mock mode too.
+const mockStarted = Date.now();
+
+export function getHealth() {
+  const seconds = Math.round((Date.now() - mockStarted) / 1000);
+  const ready = Date.now() - mockStarted > 2000;
+  return later({ ready: ready, models: ready ? "ready" : "warming", seconds: seconds,
+    agent_model: "gemma4:e4b", judge_model: "gemma4:e4b" });
+}
+
+export function retryStartup() {
+  return getHealth();
+}
+
 // ---------------- wallet & sessions ----------------
 
 export function getWallet() {
-  return later({ network: "anvil", address: WALLET_ADDRESS, balance: "2.418", model: "local", signer: "metamask" });
+  return later({
+    network: "anvil",
+    address: WALLET_ADDRESS,
+    balance: "2.418",
+    model: "gemma4:e4b (local) · judge gemma4:e4b",
+    agent_model: "gemma4:e4b",
+    judge_model: "gemma4:e4b",
+    models_local: true,
+    signer: "metamask",
+  });
 }
 
 export function getSessions() {

@@ -120,9 +120,30 @@ async function request(method, path, body) {
 }
 
 // ---------------------------------------------------------------------
+// GET /api/health   (polled by the loading screen while the app starts)
+// Response: { "ready": false, "models": "warming" | "ready" | "failed", "seconds": 42,
+//             "agent_model": "gemma4:e4b", "judge_model": "gemma4:e4b",
+//             "problem": "...", "fix": "ollama serve" }       (problem / fix only when failed)
+// Throws while the backend isn't running yet.
+// ---------------------------------------------------------------------
+export function getHealth() {
+  if (USE_MOCK) return mock.getHealth();
+  return request("GET", "/health");
+}
+
+// POST /api/health/retry   load the models again after a failed start. Response: as GET /api/health
+export function retryStartup() {
+  if (USE_MOCK) return mock.retryStartup();
+  return request("POST", "/health/retry");
+}
+
+// ---------------------------------------------------------------------
 // GET /api/wallet
-// Response: { "network": "anvil", "address": "0x71C4...9A3e",
-//             "balance": "2.418", "model": "local", "signer": "metamask" }
+// Response: { "network": "anvil", "address": "0x71C4...9A3e", "account_name": "main",
+//             "balance": "2.418", "signer": "metamask",
+//             "agent_model": "gemma4:e4b", "judge_model": "gemma4:e4b",
+//             "models_local": true,            // false if OLLAMA_URL is another machine
+//             "model": "gemma4:e4b (local) · judge gemma4:e4b" }   // older field, same info
 // ---------------------------------------------------------------------
 export function getWallet() {
   if (USE_MOCK) return mock.getWallet();

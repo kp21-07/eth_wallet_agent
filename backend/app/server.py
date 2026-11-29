@@ -145,17 +145,19 @@ INJECTION_HINT_RE = re.compile(
 # ║                            STARTUP                            ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
-def warm_up_models() -> None:
+def warm_up_models() -> bool:
     """Load the model(s) and cache both system prompts before serving requests.
     When judge and agent share a model (the default), Ollama keeps one copy in RAM."""
     shared = Config.judge_model == Config.agent_model
     if shared:
         log.info("judge and agent share %s: one copy in RAM (load + two system prompts)", Config.agent_model)
     started = time.time()
+    all_ok = True
     for name, model, fn in (("judge", Config.judge_model, judge.warm_up),
                             ("agent", Config.agent_model, agent.warm_up)):
         start = time.time()
         if not fn():
+            all_ok = False
             log.warning("%s model %s could not be warmed up (is Ollama running / model pulled?); "
                         "the first request will be slow", name, model)
         elif shared and name == "agent":
@@ -166,6 +168,7 @@ def warm_up_models() -> None:
         else:
             log.info("%s model %s loaded and system prompt cached in %.1fs", name, model, time.time() - start)
     log.info("warm-up took %.1fs", time.time() - started)
+    return all_ok
 
 
 def reconcile_submitted() -> None:
@@ -199,14 +202,41 @@ def reconcile_submitted() -> None:
         log.info("[proposal %s] re-checked after restart: %s", p.id, p.status)
 
 
+# What GET /api/health reports while the server starts: the UI shows a loading screen until
+# the models are ready (or failed), instead of a page whose first requests hang or fail.
+startup = {"models": "warming", "since": time.time(), "took": None}
+_startup_lock = threading.Lock()
+
+
+def _warm_up_in_background() -> bool:
+    """Start loading the models in a thread, unless that is already happening. False if it was."""
+    with _startup_lock:
+        if startup["models"] == "warming" and startup.get("thread"):
+            return False
+        startup.update(models="warming", since=time.time(), took=None)
+
+        def run():
+            try:
+                ok = warm_up_models()
+            except Exception:
+                log.exception("warm-up crashed")
+                ok = False
+            with _startup_lock:
+                startup.update(models="ready" if ok else "failed", took=time.time() - startup["since"], thread=None)
+            log.info("models %s — the UI's loading screen will close", "ready" if ok else "NOT ready")
+
+        startup["thread"] = threading.Thread(target=run, name="warm-up", daemon=True)
+        startup["thread"].start()
+        return True
+
+
 @asynccontextmanager
 async def lifespan(_app):
     await asyncio.to_thread(reconcile_submitted)
     gpu = "CPU only" if Config.llm_num_gpu == 0 else f"num_gpu={Config.llm_num_gpu or 'auto'}"
-    log.info("warming up models (%s, keep_alive=%s) — the API starts when this finishes...",
-             gpu, Config.llm_keep_alive)
-    await asyncio.to_thread(warm_up_models)  # no request waits on a cold model
-    log.info("models ready — accepting requests")
+    log.info("warming up models in the background (%s, keep_alive=%s); the UI shows a loading screen "
+             "until they are ready", gpu, Config.llm_keep_alive)
+    _warm_up_in_background()
     yield
 
 
@@ -524,6 +554,37 @@ def _audit_result(sid: str, result: dict) -> None:
 # ║                API: WALLET, SESSIONS, MESSAGES                ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
+@app.get("/api/health")
+def get_health():
+    """Is the app ready? The UI's loading screen polls this every second while it starts.
+      models: "warming" (loading them and caching the prompts; minutes on a cold CPU start),
+              "ready", or "failed" (then `problem` and `fix` say why: Ollama down / model not pulled).
+    Cheap: no node or model calls, except one call to Ollama's model list after a failure."""
+    with _startup_lock:
+        state, since, took = startup["models"], startup["since"], startup["took"]
+    body = {"ready": state == "ready", "models": state,
+            "seconds": round(took if took is not None else time.time() - since),
+            "agent_model": Config.agent_model, "judge_model": Config.judge_model}
+    if state == "failed":
+        installed = llm.installed_models(timeout=2)
+        missing = sorted({Config.agent_model, Config.judge_model} - set(installed or []))
+        if installed is None:
+            body["problem"], body["fix"] = f"Ollama isn't answering at {Config.ollama_url}", "ollama serve"
+        elif missing:
+            body["problem"] = "model not downloaded: " + ", ".join(missing)
+            body["fix"] = " && ".join(f"ollama pull {m}" for m in missing)
+        else:
+            body["problem"], body["fix"] = "the models could not be loaded", "see the backend log"
+    return body
+
+
+@app.post("/api/health/retry")
+def retry_warm_up():
+    """Load the models again after a failed start (e.g. once Ollama is running)."""
+    _warm_up_in_background()
+    return get_health()
+
+
 @app.get("/api/wallet")
 def get_wallet():
     chain = _chain_id()
@@ -536,9 +597,16 @@ def get_wallet():
         "address": default_sender(),
         "account_name": (accounts.primary() or {}).get("name"),
         "balance": balance,
-        "model": f"{Config.agent_model} (local) · judge {Config.judge_model}",
+        "model": f"{Config.agent_model} (local) · judge {Config.judge_model}",  # older UIs
+        "agent_model": Config.agent_model,
+        "judge_model": Config.judge_model,
+        "models_local": _is_local(Config.ollama_url),  # False if OLLAMA_URL points to another machine
         "signer": "metamask",
     }
+
+
+def _is_local(url: str) -> bool:
+    return (urlsplit(url).hostname or "") in ("localhost", "127.0.0.1", "::1")
 
 
 @app.get("/api/sessions")

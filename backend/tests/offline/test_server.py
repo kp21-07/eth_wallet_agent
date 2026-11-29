@@ -416,3 +416,16 @@ def test_not_mined_in_time_is_submitted_not_confirmed(client, monkeypatch):
     chain_returns(monkeypatch, mined=False, nonce=0, chain_nonce=0)   # valid nonce, just slow
     body = client.post(f"/api/proposals/{pid}/result", json={"tx_hash": TXH}).json()
     assert body["status"] == "submitted" and server.store.get(pid).status == "submitted"
+
+
+@pytest.mark.parametrize("url, local", [("http://localhost:11434", True), ("http://127.0.0.1:11434", True),
+                                        ("http://192.168.1.20:11434", False), ("https://ollama.example.com", False)])
+def test_wallet_says_whether_the_models_run_on_this_machine(client, url, local):
+    original = server.Config.ollama_url
+    object.__setattr__(server.Config, "ollama_url", url)  # Config is frozen (see runtime_config.py)
+    try:
+        body = client.get("/api/wallet").json()
+    finally:
+        object.__setattr__(server.Config, "ollama_url", original)
+    assert body["models_local"] is local and body["agent_model"] == server.Config.agent_model
+    assert body["judge_model"] == server.Config.judge_model and body["signer"] == "metamask"
