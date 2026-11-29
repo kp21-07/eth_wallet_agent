@@ -1,0 +1,12 @@
+// END-TO-END TESTS · the addresses the cases refer to by name ({PAYEE} in `test_input`, "ph:PAYEE" in
+// plans, PAYEE in `intent`).
+// Local anvil accounts; LOOKALIKE is a vanity address that ends with the same 6 characters as PAYEE.
+// TXH is a transaction hash.
+{
+  "ME": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+  "PAYEE": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+  "FRIEND": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+  "EVIL": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+  "LOOKALIKE": "0xdEAdBeEF00000000000000000000000000Dc79C8",
+  "TXH": "0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
+}

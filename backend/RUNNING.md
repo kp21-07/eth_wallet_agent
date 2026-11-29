@@ -76,7 +76,7 @@ FETCH_ALLOW_HOSTS=localhost:8090 uv run uvicorn app.server:app --port 8000   # r
 ```bash
 cd backend
 uv run pytest -q                       # offline code tests (no Ollama / anvil needed)
-uv run python -m tests.live.run        # live tests with the real models (= make test from the repo root)
+uv run python -m tests.test_scripts.run   # live tests with the real models (= make test from the repo root)
 ```
 
 ## What is kept between restarts
