@@ -43,6 +43,15 @@ async function getAccount(expectedAddress) {
   return account;
 }
 
+// The account MetaMask is on right now (asks to connect the first time). Used to fill in
+// "add an account" with one click.
+export async function currentAccount() {
+  if (USE_MOCK) return "0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D";
+  if (!window.ethereum) throw new Error("MetaMask not found. Install the extension and reload the page.");
+  const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+  return accounts[0];
+}
+
 // Turns MetaMask's "user pressed reject" error into a readable message.
 function readableError(error) {
   if (error.code === 4001) return new Error("You rejected the request in MetaMask.");

@@ -13,7 +13,7 @@ function shortAddress(address) {
 
 const PAGES = [
   { id: "console", label: "console" },
-  { id: "permissions", label: "permissions" },
+  { id: "settings", label: "settings" },
   { id: "privacy", label: "privacy" },
 ];
 

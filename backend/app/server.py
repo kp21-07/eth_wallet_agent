@@ -27,8 +27,9 @@ from pydantic import BaseModel
 from web3 import HTTPProvider, Web3
 from web3.exceptions import TransactionNotFound
 
-from . import agent, pipeline
-from .attachments import AttachmentError, extract as extract_attachment
+from . import agent, approval, llm, pipeline
+from .accounts import AccountBook, AccountError
+from .attachments import AttachmentError, extract as extract_attachment, size_text
 from .audit import AuditLog
 from .approval import ValidationError, parse_eth_amount, wei_to_eth
 from .config import Config
@@ -41,6 +42,7 @@ from .policy import PolicyError, PolicyStore
 from .privacy import ExternalContent, RedactionError, Redactor, find_secrets, get_logger
 from .proposals import ClarificationStore, ProposalError, ProposalStore, action_hash
 from .registry import bind_handlers
+from .runtime_config import ConfigError, RuntimeConfig, judge_message
 
 # ╔═══════════════════════════════════════════════════════════════╗
 # ║                             SETUP                             ║
@@ -55,7 +57,7 @@ log = get_logger("app.server")
 w3 = Web3(HTTPProvider(Config.rpc_url))
 eth = EthInterface(w3)
 handlers = bind_handlers(eth)
-judge = LocalJudgeLLM(Config.judge_model)
+judge = LocalJudgeLLM()  # follows Config.judge_model (the settings page can change it)
 # Local SQLite file: chats, proposals (= spending history), clarifications, audit log.
 db = Database(Config.data_db)
 # A status change also changes the chat card, so the stores save that session too.
@@ -68,23 +70,64 @@ contacts = ContactBook(Config.data_db or None)
 LEGACY_CONTACTS = os.path.expanduser("~/.efw/contacts.db")  # separate file used before 2026-11-28
 if Config.data_db and (imported := contacts.import_legacy(LEGACY_CONTACTS)):
     log.info("imported %d contact(s) from %s (kept as %s.imported)", imported, LEGACY_CONTACTS, LEGACY_CONTACTS)
+# Your accounts (the addresses you send from), in the same file. Names are unique across both
+# books, so "send to savings" can't mean a contact and an account at once.
+accounts = AccountBook(Config.data_db or None)
+contacts.reserved = lambda name: accounts.name_taken(name)
+accounts.reserved = lambda name: contacts.find_contact(name) is not None
+
+
+def default_sender() -> str:
+    """Who "$ACTIVE_WALLET" is: your primary account, or the configured wallet before you add any."""
+    primary = accounts.primary()
+    return primary["address"] if primary else Web3.to_checksum_address(Config.active_wallet)
+
+
+def _is_mine(address: str) -> bool:
+    """Can a payment be sent from this address? One of your accounts, or (while you have none)
+    the configured wallet."""
+    if accounts.by_address(address):
+        return True
+    return accounts.is_empty() and str(address).lower() == Config.active_wallet.lower()
+
+
+approval.active_wallet = default_sender
 # A tampered or foreign-signed policy file is refused: defaults apply and the refusal is audited.
-policy = PolicyStore(owner=Config.active_wallet, path=Config.policy_file or None)
+# Limits may be signed by any account that is (or was) yours, or by the configured wallet.
+policy = PolicyStore(owner=Config.active_wallet, path=Config.policy_file or None,
+                     is_owner=lambda a: accounts.ever_proven(a) or a.lower() == Config.active_wallet.lower(),
+                     default_account=default_sender)
 if policy.load_error:
     log.warning("%s", policy.load_error)
     audit_log.add("BLOCKED", "policy", policy.load_error)
+# Model / speed / content-limit changes from the settings page, saved in the database and written
+# onto Config before the models warm up. The judge model is signed by the same accounts as the policy.
+runtime_config = RuntimeConfig(db, may_sign=lambda a: accounts.ever_proven(a)
+                               or a.lower() == Config.active_wallet.lower())
+for _problem in runtime_config.load_errors:
+    audit_log.add("BLOCKED", "settings", _problem)
 SPEND_WINDOW = 24 * 3600  # "max per day" is a rolling 24 h window
 
 
-def _policy_checks(tx: dict, spent_wei: int) -> list[dict]:
-    """Limit rows for this tx; the address-book rule reads the contact book as it is now."""
-    return policy.check(int(tx["value"], 16), spent_wei, recipient=tx["to"],
-                        contact_for=lambda address: contacts.name_for_address(address))
+def _known_name(address: str) -> str | None:
+    """A saved contact's name, or "your account <name>": both count for 'only address-book'."""
+    own = accounts.by_address(address)
+    return contacts.name_for_address(address) or (f"your account {own['name']}" if own else None)
 
 
-def _spent_today(exclude: str | None = None) -> int:
-    """Wei already committed (authorised, sent or stuck) within the spending window."""
-    return store.spent_since(time.time() - SPEND_WINDOW, exclude)
+def _policy_checks(tx: dict, spent) -> list[dict]:
+    """Limit rows for this tx: the sending account's own limits, the optional total across
+    accounts, and the address-book rule (read as it is now). spent(sender=None) -> wei."""
+    own = accounts.by_address(tx["from"])
+    return policy.check(int(tx["value"], 16), spent(tx["from"]), recipient=tx["to"], contact_for=_known_name,
+                        sender=tx["from"], spent_all_wei=spent(None), sender_name=own["name"] if own else None)
+
+
+def _spent_today(exclude: str | None = None):
+    """-> spent(sender=None): wei already committed (authorised, sent or stuck) in the spending
+    window by that account (None = all accounts)."""
+    since = time.time() - SPEND_WINDOW
+    return lambda sender=None: store.spent_since(since, exclude, sender)
 
 
 pipeline_lock = threading.Lock()  # one local LLM: run requests one at a time
@@ -283,6 +326,7 @@ class ClarificationAnswer(BaseModel):
     confirmed_contacts: list[str] = []  # keys of saved contacts the user confirmed (name + address shown)
     save_contacts: list[str] = []       # keys of new contacts whose typed address should be saved
     replace_contacts: list[str] = []    # keys of saved contacts the user said are wrong: replace with the typed address
+    add_accounts: list[dict] = []       # [{"key", "name", "message", "signature"}]: a sender the user says is theirs
 
 
 class ResultRequest(BaseModel):
@@ -359,8 +403,11 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
     source = item["recipient_source"] or "user"
     from_external = source.startswith("external:")
     contact = item.get("contact_name") or (source[len("contact:"):] if source.startswith("contact:") else None)
+    own_to = accounts.by_address(tx["to"])
+    sender = accounts.by_address(tx["from"])
     chain_ok = _chain_id() == tx["chainId"]
     short_to = tx["to"][:6] + "…" + tx["to"][-4:]
+    short_from = tx["from"][:6] + "…" + tx["from"][-4:]
 
     checks = [
         {"name": "valid JSON matching the function schema", "ok": True},
@@ -369,7 +416,10 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
         {"name": "recipient is a valid address (checksum ok)", "ok": True},
         {"name": f"recipient from {source[len("external:"):]} — you'll confirm it before signing" if from_external
          else f"recipient from your contacts ({contact}), address confirmed by you" if contact
+         else f"recipient is your own account ({own_to['name']})" if own_to
          else "recipient typed by you", "ok": True},
+        {"name": f"sent from your account {sender['name']}" if sender
+         else "sent from the wallet MetaMask is set up with (confirmed by you)", "ok": True},
         {"name": f"chain matches node ({NETWORKS.get(tx['chainId'], tx['chainId'])})", "ok": chain_ok},
     ]
     # Limits as check rows, so a payment that will be refused shows on the card.
@@ -382,8 +432,10 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
         "type": "proposal",
         "amount": wei_to_eth(value),
         "asset": "ETH",
-        "to": f"{contact} · {short_to}" if contact else short_to,
+        "to": f"{contact} · {short_to}" if contact else f"{own_to['name']} (yours) · {short_to}" if own_to else short_to,
         "to_address": tx["to"],
+        "from": f"{sender['name']} · {short_from}" if sender else short_from,
+        "from_address": tx["from"],
         "contact": contact,
         "fee": f"≤ {_fmt_eth(max_fee)} ETH",
         "note": None,
@@ -467,12 +519,13 @@ def _audit_result(sid: str, result: dict) -> None:
 def get_wallet():
     chain = _chain_id()
     try:
-        balance = _fmt_eth(eth.read_balance_wei(Config.active_wallet), 4)
+        balance = _fmt_eth(eth.read_balance_wei(default_sender()), 4)
     except Exception:
         balance = "?"
     return {
         "network": NETWORKS.get(chain, f"chain {chain}") if chain else "node offline",
-        "address": Web3.to_checksum_address(Config.active_wallet),
+        "address": default_sender(),
+        "account_name": (accounts.primary() or {}).get("name"),
         "balance": balance,
         "model": f"{Config.agent_model} (local) · judge {Config.judge_model}",
         "signer": "metamask",
@@ -519,7 +572,7 @@ def post_message(sid: str, payload: UserMessageRequest):
         log.info("[%s] waiting: another request is using the local models", sid)
     try:
         with pipeline_lock:
-            result = run_pipeline(text, sid, handlers, judge=judge, contacts=contacts,  # no approve_fn: UI approves
+            result = run_pipeline(text, sid, handlers, judge=judge, contacts=contacts, accounts=accounts,  # no approve_fn
                                   attachments=[upload[0]] if upload else None)
     except Exception:
         session["messages"].append({"type": "error", "text": "internal error while processing this request"})
@@ -543,7 +596,7 @@ def post_message(sid: str, payload: UserMessageRequest):
 def _read_attachment(att: AttachmentIn) -> tuple[ExternalContent, int]:
     """Decode and extract one uploaded file (in memory only). 413 if too big, 400 if unusable."""
     if len(att.data) > Config.upload_max_bytes * 4 // 3 + 8:  # base64 is 4/3 the size
-        raise HTTPException(413, f"file larger than {Config.upload_max_bytes // 1_000_000} MB")
+        raise HTTPException(413, f"file larger than {size_text(Config.upload_max_bytes)}")
     try:
         data = base64.b64decode(att.data, validate=True)
     except (binascii.Error, ValueError):
@@ -602,8 +655,15 @@ def review_proposal(pid: str):
                    if not c["ok"]]
 
     tainted_source = p.message.get("tainted_source")
+    # Looked up now (not when proposed): is the recipient a saved contact or one of your accounts?
+    own = accounts.by_address(tx["to"])
+    contact_name = contacts.name_for_address(tx["to"])
+    recipient = ({"in_address_book": True, "kind": "contact", "name": contact_name} if contact_name else
+                 {"in_address_book": True, "kind": "account", "name": own["name"]} if own else
+                 {"in_address_book": False, "kind": None, "name": None})
     return {
         "id": p.id,
+        "recipient": recipient,
         # Exactly what the model wrote (it only saw placeholders).
         "proposed": {"amount": model_amount, "asset": "ETH", "to": p.model_args.get("target_address")},
         "authorised": {"amount": wei_to_eth(value), "asset": "ETH", "to": tx["to"], "times": "once"},
@@ -654,12 +714,12 @@ def authorise_proposal(pid: str, payload: AuthoriseRequest):
             raise HTTPException(400, "typed amount does not match")
     if _chain_id() != p.tx["chainId"]:
         raise HTTPException(409, "the node is on a different chain than this proposal")
-    if p.tx["from"].lower() != Config.active_wallet.lower():
-        raise HTTPException(409, "active wallet changed since this proposal was made")
+    if not _is_mine(p.tx["from"]):
+        raise HTTPException(409, "the sending account is no longer one of your accounts")
 
     # Spending-limit gate. Runs inside the store lock so the daily total can't be raced.
-    def within_limits(prop, spent_wei):
-        failed = [c["name"] for c in _policy_checks(prop.tx, spent_wei) if not c["ok"]]
+    def within_limits(prop, spent):
+        failed = [c["name"] for c in _policy_checks(prop.tx, spent) if not c["ok"]]
         if failed:
             raise ProposalError("blocked by your spending limits: " + "; ".join(failed), 403)
 
@@ -830,6 +890,198 @@ def save_policy(payload: PolicyRequest):
 
 
 # ╔═══════════════════════════════════════════════════════════════╗
+# ║                 API: YOUR ACCOUNTS AND SETUP                  ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
+# The addresses you send from. Adding one (or changing its address) needs a message signed
+# in MetaMask from it (accounts.proof_message), so only accounts you hold can be added.
+
+class AccountRequest(BaseModel):
+    name: str
+    address: str | None = None    # PUT: omit to keep the address (rename only)
+    message: str | None = None    # ownership proof, needed for a new address
+    signature: str | None = None
+
+
+_setup = {"done": False}  # used when nothing is saved to disk (DATA_DB empty)
+
+
+def _setup_done() -> bool:
+    return bool(db.get_setting("setup_done", False)) if db.enabled else _setup["done"]
+
+
+def _account_entry(a: dict) -> dict:
+    limits, version = policy.account_limits(a["address"])
+    return {**a, "limits": limits, "limits_version": version}
+
+
+def _account_error(e: AccountError) -> HTTPException:
+    return HTTPException(404 if "not found" in str(e) else 400, str(e))
+
+
+@app.get("/api/accounts")
+def get_accounts():
+    return {"accounts": [_account_entry(a) for a in accounts.list_entries()],
+            "configured_wallet": Web3.to_checksum_address(Config.active_wallet),
+            "configured_limits": _account_entry({"address": Config.active_wallet})["limits"],
+            "setup_done": _setup_done()}
+
+
+@app.post("/api/accounts")
+def add_account(payload: AccountRequest):
+    try:
+        a = accounts.add(payload.name, payload.address or "", payload.message or "", payload.signature or "")
+    except AccountError as e:
+        raise _account_error(e)
+    audit_log.add("POLICY", "accounts", f"account '{a['name']}' added (ownership signed in MetaMask)", "user")
+    return _account_entry(a)
+
+
+@app.put("/api/accounts/{old_name}")
+def update_account(old_name: str, payload: AccountRequest):
+    try:
+        before = accounts.find(old_name)
+        a = accounts.update(old_name, payload.name, payload.address, payload.message, payload.signature)
+    except AccountError as e:
+        raise _account_error(e)
+    what = "new address (ownership signed)" if before and before["address"] != a["address"] else "renamed"
+    audit_log.add("POLICY", "accounts", f"account '{old_name}' edited: {what}"
+                  + (f", now '{a['name']}'" if a["name"] != old_name else ""), "user")
+    return _account_entry(a)
+
+
+@app.post("/api/accounts/{name}/primary")
+def make_primary(name: str):
+    try:
+        a = accounts.set_primary(name)
+    except AccountError as e:
+        raise _account_error(e)
+    audit_log.add("POLICY", "accounts", f"account '{a['name']}' is now the primary account", "user")
+    return _account_entry(a)
+
+
+@app.delete("/api/accounts/{name}")
+def delete_account(name: str):
+    try:
+        accounts.delete(name)
+    except AccountError as e:
+        raise _account_error(e)
+    audit_log.add("POLICY", "accounts", f"account '{name}' removed (pending payments from it are refused)", "user")
+    return {"ok": True}
+
+
+class SetupRequest(BaseModel):
+    done: bool
+
+
+@app.post("/api/setup")
+def save_setup(payload: SetupRequest):
+    """The first-run settings screen: done (or skipped) -> the app opens on the chat."""
+    if db.enabled:
+        db.set_setting("setup_done", payload.done)
+    _setup["done"] = payload.done
+    return {"setup_done": payload.done}
+
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                  API: MODEL, SPEED AND LIMITS                 ║
+# ╚═══════════════════════════════════════════════════════════════╝
+
+# The settings page's "Model & speed" and "Content limits" (runtime_config.py has the list,
+# ranges and reasons). A change applies from the next request; no restart.
+
+class ConfigUpdate(BaseModel):
+    values: dict
+
+
+class SignedJudge(BaseModel):
+    message: str
+    signature: str
+
+
+class SpeedTestRequest(BaseModel):
+    which: str = "agent"  # "agent" | "judge"
+
+
+def _config_error(e: ConfigError) -> HTTPException:
+    return HTTPException(e.status, str(e))
+
+
+def _config_response() -> dict:
+    return {**runtime_config.as_response(),
+            "installed_models": llm.installed_models(),
+            "ollama_num_parallel": os.environ.get("OLLAMA_NUM_PARALLEL") or None}
+
+
+@app.get("/api/config")
+def get_config():
+    return _config_response()
+
+
+@app.put("/api/config")
+def update_config(payload: ConfigUpdate):
+    try:  # only a model change needs to ask Ollama what is installed
+        changes = runtime_config.update(payload.values, installed=(
+            llm.installed_models() if "agent_model" in payload.values else []))
+    except ConfigError as e:
+        raise _config_error(e)
+    if changes:
+        audit_log.add("POLICY", "settings", "changed " + "; ".join(changes), "user")
+        log.info("settings changed: %s", "; ".join(changes))
+    return _config_response()
+
+
+@app.get("/api/config/judge-message")
+def get_judge_message(model: str):
+    """The exact text to sign in MetaMask to switch the safety-check model."""
+    return {"message": judge_message(runtime_config.judge_version + 1, model)}
+
+
+@app.post("/api/config/judge")
+def set_judge_model(payload: SignedJudge):
+    try:
+        change = runtime_config.set_judge(payload.message, payload.signature, installed=llm.installed_models())
+    except ConfigError as e:
+        raise _config_error(e)
+    audit_log.add("POLICY", "settings", "changed " + change, "user")
+    log.info("settings changed: %s", change)
+    return _config_response()
+
+
+@app.post("/api/config/reset")
+def reset_config():
+    changes = runtime_config.reset()
+    if changes:
+        audit_log.add("POLICY", "settings", "reset to defaults: " + "; ".join(changes), "user")
+    return _config_response()
+
+
+@app.get("/api/ollama/status")
+def ollama_status():
+    """What Ollama has in memory right now (name, size, CPU/GPU, when it unloads)."""
+    loaded = llm.loaded_models()
+    return {"reachable": loaded is not None, "loaded": loaded or []}
+
+
+@app.post("/api/ollama/warm-up")
+def ollama_warm_up():
+    """Load the model(s) and cache the system prompts now, so the next request is fast."""
+    started = time.time()
+    warm_up_models()
+    return {**ollama_status(), "took_s": round(time.time() - started, 1)}
+
+
+@app.post("/api/ollama/speed-test")
+def ollama_speed_test(payload: SpeedTestRequest):
+    if payload.which not in ("agent", "judge"):
+        raise HTTPException(400, "which must be 'agent' or 'judge'")
+    try:
+        return llm.speed_test(Config.agent_model if payload.which == "agent" else Config.judge_model)
+    except llm.LLMError as e:
+        raise HTTPException(503, f"{e} — is Ollama running?")
+
+
+# ╔═══════════════════════════════════════════════════════════════╗
 # ║                       API: ADDRESS BOOK                       ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
@@ -940,7 +1192,8 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
                                             fields=c.fields, contacts=contacts,
                                             confirmed_contacts=payload.confirmed_contacts,
                                             save_contacts=payload.save_contacts,
-                                            replace_contacts=payload.replace_contacts)
+                                            replace_contacts=payload.replace_contacts,
+                                            accounts=accounts, add_accounts=payload.add_accounts)
         except (ValidationError, RedactionError) as e:
             clarifications.reopen(c)  # let the user correct the value
             raise HTTPException(400, str(e))
@@ -951,6 +1204,7 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
     c.message["confirmed_contacts"] = list(payload.confirmed_contacts)
     c.message["saved_contacts"] = list(result.get("contacts_saved", []))
     c.message["replaced_contacts"] = list(result.get("contacts_replaced", []))
+    c.message["added_accounts"] = list(result.get("accounts_added", []))
     clarifications.done(c)  # saves the clarification and the session
     labels = [f["label"] for f in c.fields if f["key"] in payload.values]
     audit_log.add("CLARIFIED", c.id, "user filled in: " + ", ".join(labels), "user")
@@ -960,12 +1214,16 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
         audit_log.add("POLICY", c.id, f"new contact '{name}' saved to the local contact book", "user")
     for name in result.get("contacts_replaced", []):
         audit_log.add("POLICY", c.id, f"contact '{name}' given a new address by the user", "user")
+    for name in result.get("accounts_added", []):
+        audit_log.add("POLICY", c.id, f"account '{name}' added from a chat form (ownership signed in MetaMask)", "user")
     _audit_result(c.session_id, result)
     replies = []
     if result.get("contacts_saved"):
         replies.append({"type": "info", "text": "saved to your contacts: " + ", ".join(result["contacts_saved"])})
     if result.get("contacts_replaced"):
         replies.append({"type": "info", "text": "updated address in your contacts: " + ", ".join(result["contacts_replaced"])})
+    if result.get("accounts_added"):
+        replies.append({"type": "info", "text": "added to your accounts: " + ", ".join(result["accounts_added"])})
     replies += [{"type": "error", "text": f"contact not saved — {e}"} for e in result.get("contacts_not_saved", [])]
     replies += _replies_for(c.session_id, result)
     session["messages"] += replies

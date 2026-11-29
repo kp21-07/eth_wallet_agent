@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { buildOwnershipMessage } from "../api.js";
+import { signMessage } from "../wallet.js";
 import { CheckIcon, XIcon, AlertIcon, ShieldIcon, EnterIcon, PaperclipIcon } from "./Icons.jsx";
 
 // Draws one chat message. Picks the right look based on message.type.
@@ -119,7 +121,15 @@ function FieldsForm({ message, superseded, onFill }) {
   // One value per field key. Known values start filled in; missing ones start empty.
   const [values, setValues] = useState(() => {
     const start = {};
-    for (const field of message.fields) start[field.key] = field.value ?? "";
+    // A sender field (field.account) starts empty: the user must choose who it is sent from.
+    for (const field of message.fields) start[field.key] = field.account ? "" : (field.value ?? "");
+    return start;
+  });
+  // Sender fields: add the address as one of your accounts? { key: { on, name } }
+  const [addAccount, setAddAccount] = useState(() => {
+    const start = {};
+    for (const field of message.fields)
+      if (field.account) start[field.key] = { on: false, name: field.account.status === "configured" ? "main" : "" };
     return start;
   });
   // Contacts (see the comment above ClarifyMessage). Keyed by field key.
@@ -150,6 +160,12 @@ function FieldsForm({ message, superseded, onFill }) {
     !(answered && message.values && (message.values[field.key] || "").toLowerCase() !== field.contact.address.toLowerCase());
 
   function problemWith(field) {
+    if (field.account) {
+      if (!values[field.key]) return "choose the account to send from";
+      const add = addAccount[field.key];
+      if (add?.on && !add.name.trim()) return "give the account a name";
+      return null;
+    }
     if (isSavedContact(field)) return confirmed[field.key] ? null : "confirm the contact";
     const value = (values[field.key] || "").trim();
     if (value === "") return "required";
@@ -167,7 +183,17 @@ function FieldsForm({ message, superseded, onFill }) {
       const trimmed = {};
       for (const key in values) trimmed[key] = values[key].trim();
       const contactFields = message.fields.filter((field) => field.contact);
+      // A sender the user says is theirs: MetaMask signs "this account is mine" from it first.
+      const add_accounts = [];
+      for (const field of message.fields.filter((f) => f.account)) {
+        const add = addAccount[field.key];
+        if (!add?.on || trimmed[field.key].toLowerCase() !== field.account.address?.toLowerCase()) continue;
+        const ownership = buildOwnershipMessage(add.name.trim(), field.account.address);
+        const signature = await signMessage(ownership, field.account.address);
+        add_accounts.push({ key: field.key, name: add.name.trim(), message: ownership, signature: signature });
+      }
       await onFill(message, trimmed, {
+        add_accounts: add_accounts,
         confirmed_contacts: contactFields.filter((f) => isSavedContact(f) && confirmed[f.key]).map((f) => f.key),
         save_contacts: contactFields.filter((f) => f.contact.status === "new" && save[f.key]).map((f) => f.key),
         replace_contacts: contactFields
@@ -181,9 +207,26 @@ function FieldsForm({ message, superseded, onFill }) {
     }
   }
 
-  const firstMissing = message.fields.find((field) => field.missing);
+  // Focus the first empty field, or else the first value to check (an amount you didn't write).
+  const firstMissing = message.fields.find((field) => field.missing) || message.fields.find((field) => field.check);
 
   function renderField(field) {
+    if (field.account) {
+      return (
+        <SenderChoice
+          key={field.key}
+          field={field}
+          value={shown[field.key] || ""}
+          add={addAccount[field.key]}
+          locked={locked}
+          added={answered && (message.added_accounts || []).length > 0}
+          onChoose={(address, add) => {
+            setValues({ ...values, [field.key]: address });
+            setAddAccount({ ...addAccount, [field.key]: { ...addAccount[field.key], ...add } });
+          }}
+        />
+      );
+    }
     if (isSavedContact(field)) {
       const wasConfirmed = answered ? (message.confirmed_contacts || []).includes(field.key) : confirmed[field.key];
       return (
@@ -218,6 +261,7 @@ function FieldsForm({ message, superseded, onFill }) {
         <span className="text-xs text-muted">
           {label}
           {field.missing && !answered && <span className="text-amber"> · missing</span>}
+          {field.check && !answered && <span className="text-amber"> · check this</span>}
           {isNew && !answered && <span className="text-muted"> · not in your contacts</span>}
         </span>
         <input
@@ -230,7 +274,7 @@ function FieldsForm({ message, superseded, onFill }) {
           spellCheck={false}
           className={
             "min-w-0 rounded border bg-bg px-3 py-2 outline-none wrap-anywhere disabled:text-muted " +
-            (problem ? "border-red" : "border-line focus:border-amber")
+            (problem ? "border-red" : field.check && !answered ? "border-amber" : "border-line focus:border-amber")
           }
         />
         {field.note && !answered && <span className="text-xs text-amber wrap-anywhere">{field.note}</span>}
@@ -334,6 +378,101 @@ function FieldsForm({ message, superseded, onFill }) {
 //   │ 0x70997970C51812dc3A010C7d01b50e0d17dc79C8   │
 //   │ [yes, this is Alice]  [no, that's not the right address] │
 //   └──────────────────────────────────────────────┘
+// Who a payment is sent from, when the sender isn't simply one of your accounts:
+//   configured   -> you have no accounts yet: "send from the wallet MetaMask is set up with?"
+//                   [yes, use this wallet]  [ ] also add it to my accounts as [main]
+//   new          -> "0xABC… is not one of your accounts":
+//                   (•) it's mine — add it as [name]   ( ) send from main (0x…)  …
+//   unknown_name -> "“holiday” is not one of your accounts": ( ) send from main …
+// Adding an account asks MetaMask to sign from it (proof you hold it) when you press continue.
+function SenderChoice({ field, value, add, locked, added, onChoose }) {
+  const info = field.account;
+  const short = (a) => a.slice(0, 6) + "…" + a.slice(-4);
+  const chosen = (a) => value.toLowerCase() === (a || "").toLowerCase();
+  const radio = "flex items-center gap-2 " + (locked ? "" : "cursor-pointer");
+  return (
+    <div className="flex flex-col gap-2 rounded border border-amber/50 bg-amber/5 p-3">
+      <span className="text-xs text-muted">send from</span>
+      {info.status === "configured" && (
+        <>
+          <span className="wrap-anywhere">
+            You haven't added any accounts yet. Send from the wallet MetaMask is set up with?
+            <span className="block text-muted select-all">{info.address}</span>
+          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => onChoose(info.address, {})}
+              className={
+                "rounded border px-3 py-1 " +
+                (chosen(info.address) ? "border-green text-green" : "border-line hover:border-muted")
+              }
+            >
+              {chosen(info.address) ? "✓ this wallet" : "yes, use this wallet"}
+            </button>
+            {chosen(info.address) && (
+              <AddAsAccount add={add} locked={locked} onChange={(a) => onChoose(info.address, a)} label="also add it to my accounts as" />
+            )}
+          </div>
+        </>
+      )}
+      {info.status === "new" && (
+        <>
+          <span className="wrap-anywhere">
+            <span className="select-all">{info.address}</span> is not one of your accounts.
+          </span>
+          <label className={radio}>
+            <input type="radio" disabled={locked} checked={chosen(info.address)} onChange={() => onChoose(info.address, { on: true })} />
+            it's mine —
+            <AddAsAccount add={{ ...add, on: true }} locked={locked || !chosen(info.address)} onChange={(a) => onChoose(info.address, { ...a, on: true })} label="add it as" noBox />
+          </label>
+        </>
+      )}
+      {info.status === "unknown_name" && (
+        <span className="wrap-anywhere">“{info.name}” is not one of your accounts. Send it from:</span>
+      )}
+      {(info.options || []).map((o) => (
+        <label key={o.address} className={radio}>
+          <input type="radio" disabled={locked} checked={chosen(o.address)} onChange={() => onChoose(o.address, { on: false })} />
+          {info.status === "new" ? "no — send from " : ""}
+          <span className="font-semibold">{o.name}</span>
+          <span className="text-muted">{short(o.address)}</span>
+          {o.primary && <span className="text-xs text-green">primary</span>}
+        </label>
+      ))}
+      {info.status === "unknown_name" && (info.options || []).length === 0 && (
+        <span className="text-xs text-red">you have no accounts yet — add one in settings</span>
+      )}
+      {added && (
+        <span className="flex items-center gap-2 text-xs text-green">
+          <CheckIcon /> added to your accounts
+        </span>
+      )}
+    </div>
+  );
+}
+
+function AddAsAccount({ add, locked, onChange, label, noBox }) {
+  return (
+    <span className="flex flex-wrap items-center gap-2 text-xs">
+      {!noBox && (
+        <input type="checkbox" checked={!!add?.on} disabled={locked} onChange={(e) => onChange({ on: e.target.checked })} />
+      )}
+      {label}
+      <input
+        value={add?.name || ""}
+        onChange={(e) => onChange({ name: e.target.value })}
+        disabled={locked || (!noBox && !add?.on)}
+        placeholder="name"
+        maxLength={40}
+        className="w-28 rounded border border-line bg-bg px-2 py-0.5 outline-none focus:border-muted"
+      />
+      <span className="text-muted">(MetaMask signs from it)</span>
+    </span>
+  );
+}
+
 // The FULL address is shown (never shortened) so the user can compare it character by character.
 function ContactConfirm({ field, confirmed, locked, onConfirm, onOverride }) {
   const { name, address } = field.contact;
@@ -489,6 +628,7 @@ function ProposalMessage({ message, onReview, onCancel }) {
 
       {/* Full address, so the user can compare it with what MetaMask shows later */}
       <div className="mt-1 break-all text-xs text-muted">{message.to_address}</div>
+      {message.from && <div className="mt-1 text-xs text-muted">from {message.from}</div>}
 
       <div className="mt-1 text-muted">
         fee {message.fee}

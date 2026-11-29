@@ -7,6 +7,7 @@ import {
   answerClarification,
   UPLOAD_TYPES,
   UPLOAD_MAX_BYTES,
+  getConfig,
 } from "../api.js";
 import { COMMANDS } from "../commands.js";
 import { PaperclipIcon, XIcon } from "./Icons.jsx";
@@ -25,6 +26,13 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   const [file, setFile] = useState(null); // attached file (one per message), sent with the next message
   const [fileError, setFileError] = useState(null);
   const [dragging, setDragging] = useState(false); // a file is being dragged over the chat
+  const [maxBytes, setMaxBytes] = useState(UPLOAD_MAX_BYTES); // the backend's limit (changeable in settings)
+
+  useEffect(() => {
+    getConfig()
+      .then((c) => setMaxBytes(c.values.upload_max_bytes))
+      .catch(() => {}); // keep the default; the backend checks the size anyway
+  }, []);
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -59,8 +67,8 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     const ext = "." + picked.name.split(".").pop().toLowerCase();
     if (!picked.name.includes(".") || !UPLOAD_TYPES.includes(ext)) {
       setFileError(picked.name + ": unsupported file type (allowed: " + UPLOAD_TYPES.join(" ") + ")");
-    } else if (picked.size > UPLOAD_MAX_BYTES) {
-      setFileError(picked.name + ": larger than " + UPLOAD_MAX_BYTES / 1_000_000 + " MB");
+    } else if (picked.size > maxBytes) {
+      setFileError(picked.name + ": larger than " + formatSize(maxBytes));
     } else {
       setFile(picked);
       setFileError(null);
@@ -145,8 +153,9 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
           });
           break;
         }
-        case "/permissions":
-          onNavigate("permissions");
+        case "/settings":
+        case "/permissions": // old name
+          onNavigate("settings");
           break;
         case "/privacy":
           onNavigate("privacy");
@@ -231,6 +240,10 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   async function handleFill(message, values, contacts = {}) {
     const result = await answerClarification(message.id, values, contacts);
     const saved = result.replies.find((r) => r.type === "info" && r.text.startsWith("saved to your contacts"));
+    const listed = (prefix) => {
+      const reply = result.replies.find((r) => r.type === "info" && r.text.startsWith(prefix));
+      return reply ? reply.text.replace(prefix, "").split(", ") : [];
+    };
     setMessages((old) => [
       ...old.map((m) =>
         m === message
@@ -241,6 +254,8 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
               confirmed_contacts: contacts.confirmed_contacts || [],
               // names the backend saved (it says so in an info reply)
               saved_contacts: saved ? saved.text.replace("saved to your contacts: ", "").split(", ") : [],
+              replaced_contacts: listed("updated address in your contacts: "),
+              added_accounts: listed("added to your accounts: "),
             }
           : m,
       ),
@@ -270,7 +285,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     >
       {dragging && (
         <div className="pointer-events-none absolute inset-3 z-10 flex items-center justify-center rounded border-2 border-dashed border-muted bg-bg/80 text-muted">
-          drop a file to attach it · {UPLOAD_TYPES.join(" ")} · up to {UPLOAD_MAX_BYTES / 1_000_000} MB · read as
+          drop a file to attach it · {UPLOAD_TYPES.join(" ")} · up to {formatSize(maxBytes)} · read as
           untrusted content
         </div>
       )}

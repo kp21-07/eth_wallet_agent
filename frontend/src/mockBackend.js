@@ -275,6 +275,9 @@ export function getReview(proposalId) {
     mismatches: [],
     require_typed_amount: true,
     // Same rule as the backend: a recipient from untrusted content must be confirmed.
+    recipient: contactNameFor(p.to_address)
+      ? { in_address_book: true, kind: "contact", name: contactNameFor(p.to_address) }
+      : { in_address_book: false, kind: null, name: null },
     require_recipient_check: p.tainted,
     recipient_source: p.tainted_source,
     tainted: p.tainted,
@@ -332,11 +335,17 @@ export function reportResult(proposalId, result) {
 // ---------------- permissions & limits ----------------
 
 let policy = {
-  file: "~/.efw/policy.toml",
+  file: "~/.efw/policy.json",
   version: 3,
   limits: {
     per_tx_max_eth: "0.10",
     daily_max_eth: "0.25",
+    typed_confirm_above_eth: "0.01",
+    only_address_book: true,
+    block_unlimited_approvals: true,
+  },
+  shared: {
+    global_daily_max_eth: null,
     typed_confirm_above_eth: "0.01",
     only_address_book: true,
     block_unlimited_approvals: true,
@@ -356,8 +365,156 @@ export async function savePolicy(message, signature) {
   if (!signature.startsWith("0x")) throw new Error("missing signature");
   if (version !== policy.version + 1) throw new Error("policy version out of date — reload the page");
 
-  policy = { ...policy, version: version, limits: JSON.parse(lines[2]) };
+  if (lines[0] === "efw account limits") {
+    const address = lines[1].replace("account: ", "").toLowerCase();
+    const account = accounts.find((a) => a.address.toLowerCase() === address);
+    if (account) account.limits = JSON.parse(lines[3]);
+    if (account) account.limits_version += 1;
+    return later({ version: account ? account.limits_version : 1 });
+  }
+  if (version !== policy.version + 1) throw new Error("policy version out of date — reload the page");
+  policy = { ...policy, version: version, shared: JSON.parse(lines[2]) };
   return later({ version: version });
+}
+
+// ---------------- your accounts ----------------
+let accounts = [];
+let setupDone = false;
+
+export function getAccounts() {
+  return later({
+    accounts: accounts,
+    configured_wallet: WALLET_ADDRESS,
+    configured_limits: { per_tx_max_eth: "0.10", daily_max_eth: "0.25" },
+    setup_done: setupDone,
+  });
+}
+
+export async function addAccount(name, address) {
+  if (accounts.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
+    throw new Error("you already have an account named '" + name + "'");
+  }
+  const account = {
+    name: name,
+    address: address,
+    primary: accounts.length === 0,
+    added_at: Date.now() / 1000,
+    limits: { per_tx_max_eth: "0.10", daily_max_eth: "0.25" },
+    limits_version: 1,
+  };
+  accounts.push(account);
+  return later(account);
+}
+
+export async function updateAccount(oldName, change) {
+  const account = accounts.find((a) => a.name === oldName);
+  if (!account) throw new Error("Account '" + oldName + "' not found");
+  account.name = change.name;
+  if (change.address) account.address = change.address;
+  return later(account);
+}
+
+export async function makePrimaryAccount(name) {
+  for (const a of accounts) a.primary = a.name === name;
+  return later(accounts.find((a) => a.name === name));
+}
+
+export async function deleteAccount(name) {
+  accounts = accounts.filter((a) => a.name !== name);
+  if (accounts.length && !accounts.some((a) => a.primary)) accounts[0].primary = true;
+  return later({ ok: true });
+}
+
+export function saveSetup(done) {
+  setupDone = done;
+  return later({ setup_done: done });
+}
+
+// ---------------- model, speed and content limits ----------------
+const CONFIG_DEFAULTS = {
+  agent_model: "gemma4:e4b", judge_model: "gemma4:e4b", llm_num_gpu: 0, llm_num_thread: null,
+  llm_keep_alive: -1, llm_num_ctx: 8192, judge_num_ctx: 4096, llm_timeout: 1000, max_steps: 6,
+  max_history_turns: 3, upload_max_bytes: 1000000, fetch_max_chars: 6000, fetch_timeout: 5, receipt_timeout: 60,
+};
+const F = (group, label, kind, extra = {}) => ({
+  group, label, kind, hint: "", min: null, max: null, unit: "", signed: false, reloads: false, choices: [], ...extra,
+});
+const CONFIG_FIELDS = {
+  agent_model: F("model", "Assistant model", "model"),
+  judge_model: F("model", "Safety-check model", "model", { signed: true, hint: "only gemma4:e4b was tested" }),
+  llm_num_gpu: F("model", "Run on", "auto_int", { min: 0, max: 999, reloads: true }),
+  llm_num_thread: F("model", "CPU threads", "auto_int", { min: 1, max: 256, reloads: true }),
+  llm_keep_alive: F("model", "Keep the model loaded", "choice", {
+    choices: [{ value: -1, label: "always" }, { value: "30m", label: "30 minutes" },
+      { value: "5m", label: "5 minutes" }, { value: 0, label: "unload after each request" }] }),
+  llm_num_ctx: F("model", "Context size (assistant)", "choice", { unit: "tokens", reloads: true,
+    choices: [{ value: 8192, label: "8k" }, { value: 16384, label: "16k" }, { value: 32768, label: "32k" }] }),
+  judge_num_ctx: F("model", "Context size (safety check)", "choice", { unit: "tokens", reloads: true,
+    choices: [{ value: 4096, label: "4k" }, { value: 8192, label: "8k" }, { value: 16384, label: "16k" },
+      { value: 32768, label: "32k" }] }),
+  llm_timeout: F("model", "Request timeout", "float", { min: 30, max: 3600, unit: "s" }),
+  max_steps: F("model", "Max steps per plan", "int", { min: 1, max: 10 }),
+  max_history_turns: F("model", "Chat memory", "int", { min: 0, max: 10, unit: "turns" }),
+  upload_max_bytes: F("content", "Max upload size", "int", { min: 10000, max: 5000000, unit: "bytes" }),
+  fetch_max_chars: F("content", "Page / file text read", "int", { min: 1000, max: 30000, unit: "characters" }),
+  fetch_timeout: F("content", "Page fetch timeout", "float", { min: 1, max: 30, unit: "s" }),
+  receipt_timeout: F("content", "Wait for confirmation", "float", { min: 10, max: 600, unit: "s" }),
+};
+let configValues = { ...CONFIG_DEFAULTS };
+let judgeVersion = 0;
+
+function configResponse() {
+  return later({
+    values: { ...configValues },
+    defaults: CONFIG_DEFAULTS,
+    changed: Object.keys(configValues).filter((k) => configValues[k] !== CONFIG_DEFAULTS[k]),
+    fields: CONFIG_FIELDS,
+    installed_models: ["gemma4:e4b", "llama3.2:latest", "qwen3:4b"],
+    judge_version: judgeVersion,
+    judge_signed_by: configValues.judge_model !== CONFIG_DEFAULTS.judge_model ? WALLET_ADDRESS : null,
+    max_page_chars: { 8192: 6576, 16384: 31152, 32768: 80304 },
+    read_only: { ollama_url: "http://localhost:11434", rpc_url: "http://127.0.0.1:8545", data_db: "~/.efw/efw.db",
+      policy_file: "~/.efw/policy.json", fetch_allow_hosts: "" },
+    ollama_num_parallel: null,
+    load_errors: [],
+  });
+}
+
+export function getConfig() {
+  return configResponse();
+}
+
+export async function updateConfig(values) {
+  if ("judge_model" in values) throw new Error("Safety-check model must be signed in MetaMask");
+  configValues = { ...configValues, ...values };
+  return configResponse();
+}
+
+export async function saveJudgeModel(message) {
+  const lines = message.split("\n");
+  judgeVersion = Number(lines[1].replace("version: ", ""));
+  configValues.judge_model = lines[2].replace("model: ", "");
+  return configResponse();
+}
+
+export function resetConfig() {
+  configValues = { ...CONFIG_DEFAULTS };
+  return configResponse();
+}
+
+export function getOllamaStatus() {
+  return later({ reachable: true, loaded: [{ name: configValues.agent_model, size_bytes: 9.6e9, gpu_bytes: 0,
+    on: "CPU", context: configValues.llm_num_ctx, unloads_at: null }] });
+}
+
+export async function warmUpModels() {
+  return { ...(await getOllamaStatus()), took_s: 0.4 };
+}
+
+export function speedTest(which) {
+  const model = which === "judge" ? configValues.judge_model : configValues.agent_model;
+  return later({ model, total_s: 5.1, load_s: 0.1, first_token_s: 0.4, tokens: 48, tokens_per_s: 9.6,
+    prompt_tokens_per_s: 60.2 });
 }
 
 // ---------------- address book ----------------

@@ -74,11 +74,12 @@ def test_book_validates_names_and_addresses(book):
 
 # ── approval layer ──────────────────────────────────────────────────────────
 
-def test_contact_ref_only_in_recipient_or_lookup_slots():
+def test_names_only_in_address_slots():
     parse_transactions(json.dumps({"0": send("@Alice")}))
     parse_transactions(json.dumps({"0": {"fn_index": 1, "fn_name": "read_balance_eth", "arg_0": "@Alice"}}))
-    for bad in [{**send("<ADDR_1>"), "arg_0": "@Alice"},                      # never the sender
-                send("<ADDR_1>", amount="@Alice"),
+    # A name as the sender parses; it can only become one of YOUR accounts (test_accounts.py).
+    parse_transactions(json.dumps({"0": {**send("<ADDR_1>"), "arg_0": "@savings"}}))
+    for bad in [send("<ADDR_1>", amount="@Alice"),
                 {"fn_index": 9, "fn_name": "read_transaction_status", "arg_0": "@Alice"},
                 send("@")]:
         with pytest.raises(ValidationError):

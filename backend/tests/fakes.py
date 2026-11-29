@@ -6,6 +6,8 @@
   ScriptedAgent    returns a fixed plan; records exactly what it was shown
   Recording*       wrap the real (Ollama) judge / agent and record their inputs (live mode)
   sign_with_wallet plays MetaMask: puts the authorised tx on the fake chain, optionally tampered
+  my_accounts      an AccountBook holding "main" = anvil's account 0 (the configured wallet),
+                   with a real ownership proof, like after the first-run setup
 """
 
 from __future__ import annotations
@@ -14,8 +16,30 @@ import hashlib
 import json
 from typing import Any
 
+from eth_account import Account
+from eth_account.messages import encode_defunct
 from web3 import Web3
+
+from app.accounts import AccountBook, proof_message
 from web3.exceptions import TransactionNotFound
+
+# anvil's well-known test account 0 (= the default ACTIVE_WALLET). Public test key, never real funds.
+ANVIL0 = Account.from_key("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80")
+
+
+def account_proof(acct, name: str) -> tuple[str, str]:
+    """(message, signature): what MetaMask returns when `acct` proves it is yours."""
+    message = proof_message(name, acct.address)
+    return message, acct.sign_message(encode_defunct(text=message)).signature.to_0x_hex()
+
+
+def my_accounts(*extra) -> AccountBook:
+    """Your accounts after setup: "main" (anvil 0, primary) plus any (name, Account) pairs."""
+    book = AccountBook(None)
+    for name, acct in (("main", ANVIL0), *extra):
+        book.add(name, acct.address, *account_proof(acct, name))
+    return book
+
 
 # Node methods a correct backend may use. Anything else (signing, sending) is a failure.
 ALLOWED_NODE_CALLS = {

@@ -88,6 +88,16 @@ class RedactionError(ValueError):
     """Model output referenced a value it was never given, or used it in the wrong slot."""
 
 
+class PlaceholderTypeError(RedactionError):
+    """A real placeholder in a slot of the other kind (an address where a tx hash belongs).
+    The value itself is genuine (the user gave it), so the pipeline asks for the right one
+    instead of rejecting the plan; an unknown or invented placeholder is still a RedactionError."""
+
+    def __init__(self, message: str, placeholder: str, expected: str):
+        super().__init__(message)
+        self.placeholder, self.expected = placeholder, expected
+
+
 @dataclass
 class Entry:
     placeholder: str
@@ -157,7 +167,7 @@ class Redactor:
                 raise RedactionError(f"unknown placeholder {value}")
             expected = {ArgType.ADDRESS: "ADDR", ArgType.TX_HASH: "TX"}.get(arg_type)
             if m.group(1) != expected:
-                raise RedactionError(f"{value} cannot be used as {arg_type.value}")
+                raise PlaceholderTypeError(f"{value} cannot be used as {arg_type.value}", value, arg_type.value)
             return self.entries[value].value
 
         if PLACEHOLDER_RE.search(value):

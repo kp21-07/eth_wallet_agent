@@ -37,7 +37,7 @@ def extract(name: str, data: bytes) -> ExternalContent:
     if ext not in ALLOWED:
         raise AttachmentError(f"{name}: unsupported file type (allowed: {', '.join(sorted(ALLOWED))})")
     if len(data) > Config.upload_max_bytes:
-        raise AttachmentError(f"{name}: larger than {Config.upload_max_bytes // 1_000_000} MB")
+        raise AttachmentError(f"{name}: larger than {size_text(Config.upload_max_bytes)}")
     if not data:
         raise AttachmentError(f"{name}: the file is empty")
 
@@ -81,3 +81,8 @@ def _pdf_text(name: str, data: bytes) -> str:
     if not text.strip():
         raise AttachmentError(f"{name}: no text in this PDF (a scanned image can't be read)")
     return text
+
+
+def size_text(n: int) -> str:
+    """1000000 -> "1 MB", 250000 -> "250 KB" (the upload limit can be changed in settings)."""
+    return f"{n / 1_000_000:g} MB" if n >= 1_000_000 else f"{n / 1000:g} KB"

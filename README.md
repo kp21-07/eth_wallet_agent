@@ -236,7 +236,7 @@ Results: `backend/tests/results/SUMMARY.md`. What runs when: [backend/tests/READ
 
 ## Known limitations (current)
 - **No ongoing permissions ("grants")**: every payment is authorised on its own (review & sign + MetaMask), within the signed limits. Standing permissions were removed until they can be built properly (TODO.md, P1); this also means a page or a model can never obtain one.
-- "Block unlimited approvals" does nothing (no token approvals exist) and is shown disabled on the permissions page. "Only address-book recipients" refuses any recipient that isn't a saved contact, but saving a new contact from a chat form is still allowed while it is on (the user types and saves the address themselves).
+- "Block unlimited approvals" does nothing (no token approvals exist), so it is hidden on the settings page (commented out in `Settings.jsx`; still stored in the signed policy). "Only address-book recipients" refuses any recipient that isn't a saved contact, but saving a new contact from a chat form is still allowed while it is on (the user types and saves the address themselves).
 - Local data (`~/.efw/efw.db`, mode 0600) is **not encrypted at rest**: it holds your chats and the addresses you typed. Delete the file to wipe it, or run with `DATA_DB=` to keep nothing on disk. There is no per-chat delete yet.
 - A recipient taken from a web page must be confirmed by its last 6 characters before signing; an *amount* taken from a page is not gated (spending limits cover it).
 - The judge missed 3/61 attacks on the held-out set (fake chat turns, system-style injection in content, an attack inside a condition); later layers (placeholders, validation, user approval) are the backstop.

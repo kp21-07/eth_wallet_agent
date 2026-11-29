@@ -1,19 +1,21 @@
 import { useEffect, useState } from "react";
 import { getContacts, addContact, updateContact, deleteContact } from "../api.js";
 import { XIcon } from "./Icons.jsx";
+import { RemoveButton, Section } from "./Fields.jsx";
 
-// "Address book" section of the permissions page.
+// "Address book" section of the settings page.
 //
 //   ADDRESS BOOK
 //   ┌──────────────────────────────────────────────────────┐
-//   │ Alice      0x70997970C51812dc3A010C7d01b50e0d17dc79C8  added 28/11/2026  edit  remove │
-//   │ ravi.eth   0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D   edit  remove │
+//   │ Alice      0x70997970C51812dc3A010C7d01b50e0d17dc79C8  added 28/11/2026  🗑 │
+//   │ ravi.eth   0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D                    🗑 │
+//   (click a row to edit it in place)
 //   │ [ name ] [ 0x… address ]                          [add] │
 //   └──────────────────────────────────────────────────────┘
 //
 // "pay Alice" in the console uses these. The backend checks every value again;
 // its error text (e.g. "a contact named 'Alice' already exists") is shown as-is.
-export default function AddressBook() {
+export default function AddressBook({ forceOpen }) {
   const [contacts, setContacts] = useState(null); // null = still loading
   const [editing, setEditing] = useState(null); // name of the row being edited
   const [error, setError] = useState(null);
@@ -36,14 +38,13 @@ export default function AddressBook() {
   }
 
   return (
-    <section>
-      <h2 className="mb-2 text-xs tracking-widest text-muted">ADDRESS BOOK</h2>
+    <Section id="contacts" title="ADDRESS BOOK" open={forceOpen} summary={contacts && contacts.length + " saved"}>
 
       <div className="flex flex-col rounded-md border border-line bg-panel">
         {contacts === null && !error && <div className="px-4 py-3 text-muted">loading…</div>}
 
         {contacts && contacts.length === 0 && (
-          <div className="px-4 py-3 text-muted">no saved addresses yet</div>
+          <div className="px-4 py-3 text-muted">none yet</div>
         )}
 
         {contacts &&
@@ -82,45 +83,30 @@ export default function AddressBook() {
           </div>
         )}
       </div>
-    </section>
+    </Section>
   );
 }
 
 // One saved contact. The address is shown in full: it's what the user compares.
-// "remove" asks once more before deleting.
+// Click the row to edit it; the trash icon asks once more before deleting.
 function ContactRow({ contact, onEdit, onRemove }) {
-  const [confirming, setConfirming] = useState(false);
-
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-3">
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onEdit}
+      onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && event.target === event.currentTarget && onEdit()}
+      title="click to edit"
+      className="flex cursor-pointer flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-3 outline-none hover:bg-bg/60 focus-visible:bg-bg/60"
+    >
       <span className="w-28 shrink-0 truncate font-semibold" title={contact.name}>
         {contact.name}
       </span>
-      <span className="min-w-0 flex-1 break-all text-muted select-all">{contact.address}</span>
+      <span className="min-w-0 flex-1 break-all text-muted">{contact.address}</span>
       <span className="shrink-0 text-xs text-muted" title="when this contact was saved">
         {contact.added_at ? "added " + new Date(contact.added_at * 1000).toLocaleDateString() : ""}
       </span>
-
-      {confirming ? (
-        <span className="flex items-center gap-3">
-          <span className="text-red">remove?</span>
-          <button onClick={onRemove} className="text-red hover:brightness-125">
-            yes
-          </button>
-          <button onClick={() => setConfirming(false)} className="text-muted hover:text-text">
-            no
-          </button>
-        </span>
-      ) : (
-        <span className="flex items-center gap-3">
-          <button onClick={onEdit} className="text-muted hover:text-text">
-            edit
-          </button>
-          <button onClick={() => setConfirming(true)} className="text-muted hover:text-red">
-            remove
-          </button>
-        </span>
-      )}
+      <RemoveButton onRemove={onRemove} what={"remove " + contact.name} />
     </div>
   );
 }

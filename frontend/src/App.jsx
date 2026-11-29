@@ -1,23 +1,25 @@
 import { useEffect, useState } from "react";
-import { getWallet, getSessions, createSession } from "./api.js";
+import { getWallet, getSessions, createSession, getAccounts } from "./api.js";
 import TopBar from "./components/TopBar.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import Console from "./components/Console.jsx";
-import Permissions from "./components/Permissions.jsx";
+import Settings from "./components/Settings.jsx";
 import Privacy from "./components/Privacy.jsx";
 import StatusBar from "./components/StatusBar.jsx";
 
 // Page layout:
 //
-//   ┌──────── TopBar (console | permissions | privacy) ────────┐
-//   │ Sidebar │  Console    or  Permissions    or  Privacy     │
+//   ┌───────── TopBar (console | settings | privacy) ─────────┐
+//   │ Sidebar │  Console    or  Settings    or  Privacy        │
 //   └──────────────────────── StatusBar ───────────────────────┘
 //
 // `page` decides which one is shown. No router needed for three pages.
 // The console stays mounted (only hidden) while another page is open, so switching tabs keeps
 // its state: a request that is still running, the review screen, unsent text.
+// First run: until the user finishes (or skips) setup, the app opens on Settings.
 export default function App() {
-  const [page, setPage] = useState("console"); // "console" | "permissions" | "privacy"
+  const [page, setPage] = useState("console"); // "console" | "settings" | "privacy"
+  const [firstRun, setFirstRun] = useState(false);
   const [wallet, setWallet] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(null);
@@ -25,6 +27,12 @@ export default function App() {
   // Load wallet info and the session list once, when the page opens.
   useEffect(() => {
     getWallet().then(setWallet);
+    getAccounts().then((mine) => {
+      if (!mine.setup_done) {
+        setFirstRun(true);
+        setPage("settings");
+      }
+    });
     getSessions().then((list) => {
       setSessions(list);
       // Chats are kept across backend restarts: open the most recent one.
@@ -64,7 +72,16 @@ export default function App() {
         </div>
 
         {/* These two re-mount on every visit, so they always show fresh policy / audit data. */}
-        {page === "permissions" && <Permissions wallet={wallet} />}
+        {page === "settings" && (
+          <Settings
+            firstRun={firstRun}
+            onDone={() => {
+              setFirstRun(false);
+              setPage("console");
+            }}
+            onWalletChanged={() => getWallet().then(setWallet)}
+          />
+        )}
         {page === "privacy" && <Privacy />}
       </div>
 

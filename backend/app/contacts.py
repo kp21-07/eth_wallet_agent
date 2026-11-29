@@ -68,9 +68,17 @@ class ContactBook:
         if "added_at" not in {row[1] for row in self.conn.execute("PRAGMA table_info(contacts)")}:
             self.conn.execute("ALTER TABLE contacts ADD COLUMN added_at REAL")
         self.conn.commit()
+        # name -> True if it is one of your own accounts (set by server.py): names are unique
+        # across both books, so "send to savings" can't mean two things.
+        self.reserved = None
+
+    def _not_an_account(self, name: str) -> None:
+        if self.reserved and self.reserved(name):
+            raise ContactError(f"'{name}' is one of your own accounts — pick another name for this contact")
 
     def add_contact(self, name, address):
         name = normalise_name(name)
+        self._not_an_account(name)
         if not isinstance(address, str) or not Web3.is_address(address):
             raise ContactError("Invalid wallet address")
         address = Web3.to_checksum_address(address)
@@ -130,6 +138,7 @@ class ContactBook:
         """Rename and/or re-point a contact in one step (the address book's "edit").
         The new name may differ from the old one only in upper/lower case."""
         name = normalise_name(name)
+        self._not_an_account(name)
         if not isinstance(address, str) or not Web3.is_address(address):
             raise ContactError("Invalid wallet address")
         address = Web3.to_checksum_address(address)

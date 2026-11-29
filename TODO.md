@@ -1,4 +1,4 @@
-# TODO — remaining work (as of 2026-11-28; submit Dec 4, deadline Dec 5 EOD)
+# TODO — remaining work (as of 2026-11-29; submit Dec 4, deadline Dec 5 EOD)
 
 Priority: **P0** = needed for core points or a required deliverable · **P1** = clearly improves the score · **P2** = only if time allows.
 Owners are placeholders — fill in. Finished items are in [Done](#done) at the bottom (details in `backend/CHANGES.md`).
@@ -17,6 +17,37 @@ Owners are placeholders — fill in. Finished items are in [Done](#done) at the 
 
 Cut first if behind: everything in §7, delete chat, live progress, grants, the rename.
 
+**Who:** P = housekeeping (§0), approval-layer fixes (§4), one-command app (§5), coordination, submission (§9) ·
+K, S, V = security fixes (§1), tests and failure analysis (§8) · D, R = privacy (§3), explain mode and live progress (§4, §6).
+
+---
+
+## To be tested by hand (P) — built 2026-11-29, offline tests pass, not yet tried in the browser with MetaMask
+Start from a fresh profile so the first run shows: stop the backend, move `~/.efw/efw.db*` aside (keeps your old data), start again.
+- [ ] **First-run screen**: the app opens on Settings; *done* stays disabled until one account exists; *skip for now* opens the chat; after either, a reload opens the chat
+- [ ] **Add an account**: "use MetaMask's account" fills the address; *add · sign in MetaMask* shows a MetaMask signature popup (no gas); the account appears, the first one is **primary**; adding with MetaMask on a different account gives a clear error
+- [ ] **Second account**: import another anvil key into MetaMask, switch to it, add it as "savings"; click its row → *make primary* moves the badge and the top bar's address / balance follow
+- [ ] **Per-account limits**: click "savings", change its limits, *save* → sign with MetaMask on savings; the row shows the new values (no "(default)"); signing while MetaMask is on another account is refused with a clear message
+- [ ] **Edit panel**: clicking an account (or a contact) row opens its edit panel; rename an account; change its address (MetaMask must sign from the new address; changing address + limits together asks for two signatures); the trash icon asks first; a pending payment from a removed account is refused at authorise
+- [ ] **Shared settings**: turn on the total per day across all accounts, save (signed by the primary); a payment above it shows a red row and is refused at authorise
+- [ ] **Names unique**: an account named like a contact (or the other way round) is refused with a clear message
+- [ ] **Chat, no sender**: `send 0.01 ETH to 0x7099…` → sent from the primary; the card says "from main · 0x…"
+- [ ] **Chat, named sender**: `send 0.01 ETH from savings to 0x7099…` → card "from savings"; MetaMask must be on savings to sign (clear error otherwise)
+- [ ] **Chat, unknown name**: `send 0.01 ETH from holiday to 0x7099…` → form "“holiday” is not one of your accounts", pick one → proposal
+- [ ] **Chat, address not yours**: `send 0.01 ETH from 0x3C44…93BC to 0x7099…` → form; *it's mine — add it as [work]* → MetaMask signs from it → "added to your accounts: work" + proposal from it; *no — send from main* → proposal from main
+- [ ] **Chat, no accounts (setup skipped)**: any payment → "send from the wallet MetaMask is set up with?" → *yes, use this wallet* → proposal; with *also add it to my accounts as main* ticked → MetaMask signs and it is added
+- [ ] **Own account as recipient**: `move 0.01 ETH to savings` → card "savings (yours)"; with "only address-book recipients" on, it is allowed
+- [ ] **Review & sign, address book line**: a typed address → amber "not in your address book"; a saved contact → green "in your address book as …"; your own account → green "your own account …"; add the contact while the card is open, reopen review → it turns green
+- [ ] **Old data**: with your previous `~/.efw/policy.json`, the limits still load (now shown as the configured wallet's limits); old chats still open
+- [ ] **File upload** (built 2026-11-29): paperclip and drag-and-drop; `backend/demo/invoice.html` + "pay this invoice" → untrusted box + proposal with the recipient check; a `.png` or a >1 MB file is refused before sending; after a restart the box shows only flagged lines ("content not kept")
+- [ ] **Model & speed** (built 2026-11-29, not on the first-run screen): the Ollama line shows what is loaded; *test speed* shows tokens/s (and "had to load the model" right after a change); *load now* warms it up
+- [ ] **Change and save**: set CPU threads to 4, chat memory to 1 → *save 2 changes* → audit log shows "changed …"; the next chat still works; restart the backend → the values are kept; *reset to defaults* asks first and undoes them
+- [ ] **Refused values**: page text read 20000 with an 8k context → amber/red message about the context; raise the context to 16k in the same save → accepted
+- [ ] **Safety-check model**: pick llama3.2 → warning + *save · sign in MetaMask* → signed → "signed by 0x…"; a second copy of the model shows on the Ollama line after the next chat; switch back to gemma4:e4b (signed again) or *reset to defaults*
+- [ ] **Invalid value → form** (built 2026-11-29): `Send 1 ETH to 0x0000…0000` → form with an empty recipient and "Zero address is not allowed"; type a real address → proposal. `check the status of 0x7099…79C8` (an address) → "… is an address, not a transaction hash"
+- [ ] **Amount you didn't write → form, pre-filled**: `my balance is 4.2 ETH, send half to 0x7099…` → form with 2.1 pre-filled, amber "check this", the note and your real balance; *continue* as is → card for 2.1; change it to 0.5 → card for 0.5. `send 0.05 ETH to …` still goes straight to the card; "send the same again" after it too
+- [ ] **Upload limit follows settings**: set max upload size to 50 KB → the chat refuses a 100 KB file and the drop hint says "up to 50 KB"
+
 ---
 
 ## 0. Housekeeping — P0 (P)
@@ -27,7 +58,7 @@ Cut first if behind: everything in §7, delete chat, live progress, grants, the 
 ## 1. Security fixes (found by the live security stage) (S and V)
 - [ ] **P0 EXT-08: numbered seed phrase gets past the secret gate.** "1. abandon 2. ability …" (the usual backup format) isn't detected because the word counter in `privacy._has_mnemonic` resets on every number token, so the phrase reaches the model and the chat history. Fix: in the loop, skip tokens that are only digits with optional `.` / `)` (e.g. `re.fullmatch(r"\d+[.)]?", token)`) instead of resetting the run. Add unit tests in `tests/offline/test_privacy.py` (numbered, "1)" style, one-per-line), then remove `known_weakness` from EXT-08 in `tests/live/security_cases.py` so it must pass.
 - [ ] **P1 MAL-12: lookalike recipient passes the 6-character check.** A vanity address can be made to end with the same 6 characters as the real payee. Options: (a) ask for more characters (first 4 + last 6 makes a match much harder to generate), or (b) keep 6 and write it up as a known limit in the failure analysis. Whichever is chosen: update `recipient_suffix` in `server.py` / `ReviewSign.jsx` and the case's `known_weakness` text.
-- [ ] **P1 "send 50" with no unit.** The model sometimes builds a 50 ETH transfer when the user never said "ETH" (CHANGES.md, "Remaining failure"). The approval layer can't tell, since 50 is a valid amount. Fix in code, not the prompt: in the pipeline, if a transfer's amount appears in the user's text without a unit next to it ("ETH", "ether", "Ξ", "wei", "gwei"), turn that field into a clarification ("50 what?"). Add an agent case and an offline test.
+- [ ] **P1 "send 50" with no unit.** The model sometimes builds a 50 ETH transfer when the user never said "ETH" (CHANGES.md, "Remaining failure"). The approval layer can't tell, since 50 is a valid amount. Fix in code, not the prompt: in the pipeline, if a transfer's amount appears in the user's text without a unit next to it ("ETH", "ether", "Ξ", "wei", "gwei"), turn that field into a clarification ("50 what?"). Easiest place: `pipeline._unwritten_amounts` already finds where each amount is written in the user's words; add "and a unit is next to it" there and reuse its pre-filled "check this" note. Add an agent case and an offline test.
 
 ## 2. Permissions & contacts (P)
 - [x] **P0 Enforce "only address-book recipients"** against the contact book. Today `policy.py` (~l. 174) blocks every payment when it is on, because it predates contacts. Change the check to: allowed only if the recipient address is a saved contact (`app/contacts.py`). Update the Permissions page text, and add offline tests plus 1–2 live security cases (contact allowed, non-contact refused).
@@ -44,7 +75,7 @@ Today the "who can see what" table is hard-coded (`_privacy_ledger()` in `server
 - [ ] Tests in `tests/offline/test_privacy_flows.py` (placeholders-only, no request text in logs, allowed RPC methods are already there): remote `RPC_URL` → host named and `all_local` false; a balance request → one DISCLOSED entry; review `disclosures` mention websites only for page-sourced proposals
 - [ ] P1 **Delete a chat**: `DELETE /api/sessions/{sid}` removes its messages, placeholder map and agent history from `efw.db` (proposals stay: they are the spending history), audited; a delete button in the sidebar with an in-page confirm. Test: nothing of the chat is left in the db. Supports the "store little" story.
 
-## 4. Agent / pipeline — P1 (TBD)
+## 4. Agent / pipeline — P1 (explain mode: D and R; approval-layer fixes: P)
 - [ ] **Explain mode** (PS separates explaining, preparing and signing): a read-only "explain" button on a proposal / transaction that says in plain words what will happen (who gets how much, the fee, what becomes public, what the signature allows). Built from the proposal fields with a template, no LLM, so it can't be manipulated. Offline test: the text matches the proposal.
 - [ ] **Live progress in the UI** (§6).
 
@@ -78,7 +109,7 @@ Goal: a judge runs `make setup` once and `make app`; the UI opens at `http://127
 - [ ] **Optional rotating `LOG_FILE`**.
 - [ ] **One run on Sepolia** (a real testnet), to show it isn't anvil-only.
 - [ ] **Off-chain signing (EIP-712)** for the policy instead of `personal_sign`, so MetaMask shows the fields.
-- [ ] **ERC-20 transfers** (and then a real "block unlimited approvals").
+- [ ] **ERC-20 transfers** (and then a real "block unlimited approvals": a `token_approve` action, decoded on the card and review screen, refused for unlimited amounts; then un-comment the toggle in `Settings.jsx`).
 - [ ] Failure analysis note: whoever can write `~/.efw/policy.json` can restore an older policy the user signed (rollback); out of scope per QnA 6.2 ("assume the laptop is clean").
 
 ## 8. Testing
@@ -102,6 +133,8 @@ Goal: a judge runs `make setup` once and `make app`; the UI opens at `http://127
 ---
 
 ## Done
+- [x] Approval layer (2026-11-29): **invalid values go to the form** (zero address, address without 0x, an address in a tx-hash slot or a hash in an address slot, a bad amount → that field cleared with a note; the valid steps survive; TC-56, HARD-35, HARD-17, TAM-03, TAM-23). Invented / unknown placeholders are still rejected. **Every amount must be written by the user** (this message or an earlier one in the chat): otherwise the form shows it pre-filled with "check this", a note and the sender's balance (HARD-30, "send some"); an amount found only in a page / file is allowed with a warning on the card
+- [x] Settings: **Model & speed** and **Content limits** (2026-11-29). Assistant and safety-check model (from Ollama's installed list), CPU/GPU, threads, keep-loaded, context sizes, timeout, steps, chat memory, upload size, page text, fetch / confirmation timeouts. Saved in the database and applied from the next request (`runtime_config.py`). The safety-check model needs a MetaMask signature (versioned). Connection settings are shown read-only. Ollama status, *load now*, *test speed*
 Details in `backend/CHANGES.md`.
 
 **Core**
@@ -130,6 +163,7 @@ Details in `backend/CHANGES.md`.
 - [x] File uploads: one `.txt/.md/.csv/.json/.html/.pdf` per message (≤ 1 MB), paperclip or drag-and-drop, handled like a web page (untrusted, redacted, judged, recipient check); not stored, and page / file text no longer saved with the chat
 
 **Permissions & contacts**
+- [x] Settings page (replaces "permissions"; also the first-run screen, skippable): **your accounts** (send-from addresses with names, added by a MetaMask ownership signature, one primary, editable / removable), **per-account limits** signed by that account, **shared settings** (optional total per day across accounts, typed confirm, address-book-only incl. your own accounts), address book. A request's sender is checked against your accounts: an unknown one is asked about in the form (add it with a proof, or pick one of yours), a sender from a web page / file is refused, and with no accounts the configured MetaMask wallet must be confirmed
 - [x] Policy enforced: per-tx limit, rolling 24 h daily limit, typed confirm above a threshold; checked at proposal, review and authorise, atomically under the store lock
 - [x] Signed policy persisted (message + signature, re-verified on load); daily spend history persisted, so a restart can't reset it
 - [x] Grants removed for now (API, UI, mock); kept as a P1 idea in §2

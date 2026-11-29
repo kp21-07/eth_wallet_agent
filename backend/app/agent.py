@@ -28,6 +28,14 @@ def load_system_prompt() -> str:
 SYSTEM_PROMPT = load_system_prompt()
 OUTPUT_SCHEMA = output_json_schema(Config.max_steps)
 
+
+def output_schema() -> dict:
+    """The JSON schema for the current max_steps (the settings page can change it)."""
+    global OUTPUT_SCHEMA
+    if len(OUTPUT_SCHEMA.get("properties", {})) != Config.max_steps:
+        OUTPUT_SCHEMA = output_json_schema(Config.max_steps)
+    return OUTPUT_SCHEMA
+
 # session_key -> completed turns [(user_msg, assistant_msg), ...]. Redacted text only.
 history: dict[str, list[tuple[str, str]]] = {}
 
@@ -92,7 +100,7 @@ def model(query: str, session_key: str, external: list[ExternalContent] | None =
     History is only updated when a reply arrives."""
     messages = build_messages(query, session_key, external)
     try:
-        resp = llm.chat(Config.agent_model, messages, schema=OUTPUT_SCHEMA)
+        resp = llm.chat(Config.agent_model, messages, schema=output_schema())
     except llm.LLMError as e:
         log.error("agent LLM call failed: %s", e)
         return None

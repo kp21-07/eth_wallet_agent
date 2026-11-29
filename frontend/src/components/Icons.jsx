@@ -71,6 +71,31 @@ export function PaperclipIcon(props) {
   );
 }
 
+export function InfoIcon(props) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5M12 8h.01" />
+    </Svg>
+  );
+}
+
+export function ChevronIcon(props) {
+  return (
+    <Svg {...props}>
+      <path d="m9 6 6 6-6 6" />
+    </Svg>
+  );
+}
+
+export function TrashIcon(props) {
+  return (
+    <Svg {...props}>
+      <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6" />
+    </Svg>
+  );
+}
+
 // Small filled circle, e.g. "connected" status.
 export function Dot({ className = "bg-green" }) {
   return <span className={"inline-block h-2 w-2 rounded-full " + className} />;

@@ -128,10 +128,14 @@ def test_tampered_stored_tx_is_refused(client, monkeypatch):
     assert client.post(f"/api/proposals/{pid}/authorise", json={"typed_amount": "5"}).status_code == 409
 
 
-def test_wallet_switch_is_refused(client, monkeypatch):
+def test_payment_from_an_account_you_removed_is_refused(client, monkeypatch):
+    from tests.fakes import my_accounts
     pid = propose(client, monkeypatch, awaiting())[-1]["id"]
-    monkeypatch.setattr(server, "Config", SimpleNamespace(**{**Config.__dict__, "active_wallet": TO}))
-    assert client.post(f"/api/proposals/{pid}/authorise", json={"typed_amount": "0.1"}).status_code == 409
+    other = my_accounts(("savings", Account.from_key("0x" + "33" * 32)))
+    other.delete("main")                       # the sender is no longer one of your accounts
+    monkeypatch.setattr(server, "accounts", other)
+    r = client.post(f"/api/proposals/{pid}/authorise", json={"typed_amount": "0.1"})
+    assert r.status_code == 409 and "no longer one of your accounts" in r.json()["detail"]
 
 
 def test_external_recipient_is_flagged_and_signable_after_confirming_it(client, monkeypatch):
@@ -326,7 +330,7 @@ def test_policy_is_saved_and_signature_rechecked_on_load(tmp_path):
     assert (reloaded.version, reloaded.limits, reloaded.load_error) == (2, LIMITS, None)
 
     saved = json.loads(open(path).read())
-    saved["message"] = saved["message"].replace("0.50", "9.00")                   # hand-edited file
+    saved["legacy"]["message"] = saved["legacy"]["message"].replace("0.50", "9.00")   # hand-edited file
     open(path, "w").write(json.dumps(saved))
     tampered = PolicyStore(owner=OWNER.address, path=path)
     assert tampered.limits == DEFAULT_LIMITS and tampered.version == 1 and "rejected" in tampered.load_error

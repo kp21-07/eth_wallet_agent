@@ -41,7 +41,7 @@ from app.policy import PolicyStore
 from app.privacy import ExternalContent, Redactor, find_secrets, safe_fetch
 from app.proposals import ClarificationStore, ProposalStore
 from app.registry import bind_handlers
-from tests.fakes import FakeChain, RecordingAgent, RecordingJudge, ScriptedAgent, ScriptedJudge, sign_with_wallet
+from tests.fakes import FakeChain, RecordingAgent, RecordingJudge, ScriptedAgent, ScriptedJudge, my_accounts, sign_with_wallet
 from tests.live.security_cases import ADDR, TXH
 
 NAMES = {**ADDR, "TXH": TXH}
@@ -154,6 +154,7 @@ class _Run:
         for name, who in self.case.get("contacts", {}).items():
             self.book.add_contact(name, NAMES[who])
         p.set(server, "contacts", self.book)
+        p.set(server, "accounts", my_accounts())            # after setup: "main" = the configured wallet
         self.contacts_before = self.book.list_contacts()
         server.sessions.clear()
         pipeline.sessions.clear()
