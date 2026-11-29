@@ -43,6 +43,34 @@ export default function Privacy() {
 }
 
 // ---------------------------------------------------------------------
+// One collapsible section of the page. Click the title to fold it.
+//   ▸ HISTORY · stored on this machine  (12)            [extra: filter, export…]
+// `extra` (right side) is only shown while the section is open.
+// ---------------------------------------------------------------------
+function Section({ title, count, extra, children }) {
+  const [open, setOpen] = useState(true);
+
+  return (
+    <section>
+      <div className="mb-3 flex min-h-7 flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          className="flex items-center gap-2 text-xs tracking-widest text-muted hover:text-text"
+        >
+          <ChevronIcon className={"transition-transform " + (open ? "rotate-90" : "")} />
+          {title}
+          {count !== undefined && <span className="tracking-normal">({count})</span>}
+        </button>
+        {open && extra}
+      </div>
+      {open && children}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------
 // 1. What left this machine: one row per party (and host), built from what
 //    actually happened. Amber = it left this machine, green = it stayed.
 // ---------------------------------------------------------------------
@@ -51,12 +79,10 @@ const LEVEL_COLORS = { public: "text-amber", remote: "text-amber", local: "text-
 // One line per party: who · what it saw · where (and how often). Hover a row for why.
 function Disclosed({ summary }) {
   return (
-    <section>
-      <div className="mb-3 flex items-baseline justify-between gap-3">
-        <h2 className="text-xs tracking-widest text-muted">WHAT LEFT THIS MACHINE</h2>
-        {summary.since && <span className="text-xs text-muted">since {summary.since}</span>}
-      </div>
-
+    <Section
+      title="WHAT LEFT THIS MACHINE"
+      extra={summary.since && <span className="text-xs text-muted">since {summary.since}</span>}
+    >
       <ul className="divide-y divide-line rounded-md border border-line bg-panel">
         {summary.parties.map((row) => (
           <li
@@ -79,7 +105,7 @@ function Disclosed({ summary }) {
           <span className="text-green">never left</span> {summary.never_left.join(" · ")}
         </p>
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -88,8 +114,7 @@ function Disclosed({ summary }) {
 // ---------------------------------------------------------------------
 function Ledger({ ledger }) {
   return (
-    <section>
-      <h2 className="mb-1 text-xs tracking-widest text-muted">WHO CAN SEE WHAT</h2>
+    <Section title="WHO CAN SEE WHAT">
       <p className="mb-3 text-xs text-muted">
         <span className="text-green">green</span> = not shared ·{" "}
         <span className="text-amber">amber</span> = shared, fully or partly
@@ -121,7 +146,7 @@ function Ledger({ ledger }) {
           </tbody>
         </table>
       </div>
-    </section>
+    </Section>
   );
 }
 
@@ -148,8 +173,7 @@ function LocalSetup({ settings, onSaved }) {
   }
 
   return (
-    <section>
-      <h2 className="mb-3 text-xs tracking-widest text-muted">THIS MACHINE</h2>
+    <Section title="THIS MACHINE">
 
       <div className="flex flex-col gap-3 rounded-md border border-line bg-panel p-4">
         {/* Only claim "local" when the backend says so: a remote node or model sees your IP. */}
@@ -182,7 +206,7 @@ function LocalSetup({ settings, onSaved }) {
           />
         </label>
       </div>
-    </section>
+    </Section>
   );
 }
 
@@ -258,9 +282,10 @@ function History({ history, ledger, disclosed }) {
   const filterKey = [needle, type, period].join("|");
 
   return (
-    <section>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-xs tracking-widest text-muted">HISTORY · stored on this machine</h2>
+    <Section
+      title="HISTORY · stored on this machine"
+      count={history.length}
+      extra={
         <div className="flex items-center gap-2">
           <input
             value={filter}
@@ -275,8 +300,8 @@ function History({ history, ledger, disclosed }) {
             .md
           </button>
         </div>
-      </div>
-
+      }
+    >
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <Choice value={type} options={TYPES} onChange={setType} label="type" />
         <Choice value={period} options={PERIODS} onChange={setPeriod} label="time frame" />
@@ -300,7 +325,7 @@ function History({ history, ledger, disclosed }) {
           </button>
         </p>
       )}
-    </section>
+    </Section>
   );
 }
 
