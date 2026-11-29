@@ -2,6 +2,7 @@
 
 Stored, and why:
   * sessions: messages, placeholder map and the agent's redacted history, to continue a chat
+    (deleting a chat removes these and its questions, then compacts the file: delete_session)
   * proposals: the unsigned tx and its status; also the spending history behind the daily limit
   * clarifications: partial plans waiting for the user's form
   * audit: the audit log shown on the privacy page
@@ -126,6 +127,23 @@ class Database:
                  "redactor": json.loads(r[5]), "history": json.loads(r[6])}
                 for r in self._rows("SELECT id, seq, title, created_at, messages, redactor, history "
                                     "FROM sessions ORDER BY seq")]
+
+    def delete_session(self, sid: str) -> None:
+        """Delete a chat's content: its row (messages, placeholder map, agent history) and its
+        questions (they hold the values the user typed). Its proposals and audit entries stay.
+
+        Then the file is compacted. A deleted row would otherwise survive in free pages, older
+        copies from earlier saves too, and in the WAL file until the next checkpoint. So:
+        checkpoint (WAL -> file, WAL truncated), VACUUM (file rebuilt from live rows only),
+        checkpoint again (VACUUM itself goes through the WAL)."""
+        if self._conn is None:
+            return
+        with self._lock:
+            self._conn.execute("DELETE FROM sessions WHERE id = ?", (sid,))
+            self._conn.execute("DELETE FROM clarifications WHERE session_id = ?", (sid,))
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self._conn.execute("VACUUM")
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     # ╔═══════════════════════════════════════════════════════════════╗
     # ║                  PROPOSALS AND CLARIFICATIONS                 ║

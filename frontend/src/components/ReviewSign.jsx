@@ -163,20 +163,29 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
                 </ul>
               )}
 
-              {/* What becomes public vs stays private */}
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-5 py-4">
-                <span>
-                  <span className="text-amber">public</span>{" "}
-                  <span className="text-muted">{review.public.join(", ")}</span>
-                </span>
-                <span>
-                  <span className="text-green">private</span>{" "}
-                  <span className="text-muted">{review.private.join(", ")}</span>
-                </span>
-                <button onClick={() => setShowRaw(!showRaw)} className="ml-auto text-muted underline">
-                  {showRaw ? "hide raw tx" : "raw tx"}
-                </button>
-              </div>
+              {/* Who will see this payment, per party. Older backends only send public / private. */}
+              {review.disclosures ? (
+                <Disclosures
+                  rows={review.disclosures}
+                  neverShared={review.never_shared}
+                  showRaw={showRaw}
+                  onToggleRaw={() => setShowRaw(!showRaw)}
+                />
+              ) : (
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-5 py-4">
+                  <span>
+                    <span className="text-amber">public</span>{" "}
+                    <span className="text-muted">{review.public.join(", ")}</span>
+                  </span>
+                  <span>
+                    <span className="text-green">private</span>{" "}
+                    <span className="text-muted">{review.private.join(", ")}</span>
+                  </span>
+                  <button onClick={() => setShowRaw(!showRaw)} className="ml-auto text-muted underline">
+                    {showRaw ? "hide raw tx" : "raw tx"}
+                  </button>
+                </div>
+              )}
 
               {showRaw && (
                 <pre className="overflow-x-auto border-b border-line px-5 py-4 text-xs text-muted">
@@ -270,6 +279,43 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
 function shortAddress(text) {
   if (!text || !text.startsWith("0x") || text.length < 20) return text;
   return text.slice(0, 6) + "…" + text.slice(-4);
+}
+
+// "Who will see this": one row per party, built by the backend from this tx and the settings.
+// Colours as on the privacy page: amber = leaves this machine, green = stays on this machine.
+const LEVEL_COLORS = { public: "text-amber", remote: "text-amber", local: "text-green" };
+
+function Disclosures({ rows, neverShared, showRaw, onToggleRaw }) {
+  return (
+    <div className="border-b border-line px-5 py-4">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <span className="text-xs tracking-widest text-muted">WHO WILL SEE THIS</span>
+        <button onClick={onToggleRaw} className="text-muted underline">
+          {showRaw ? "hide raw tx" : "raw tx"}
+        </button>
+      </div>
+
+      <ul className="flex flex-col gap-3">
+        {rows.map((row, i) => (
+          <li key={i} className="flex flex-col gap-0.5 sm:flex-row sm:gap-4">
+            <span className={"shrink-0 sm:w-28 " + (LEVEL_COLORS[row.level] || "text-text")}>{row.party}</span>
+            <div className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
+              <span className="text-xs text-muted">{row.where}</span>
+              <span>{row.sees}</span>
+              <span className="text-xs text-muted">{row.why}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {neverShared && neverShared.length > 0 && (
+        <div className="mt-3 border-t border-line pt-3 text-xs wrap-anywhere">
+          <span className="text-green">never shared</span>{" "}
+          <span className="text-muted">{neverShared.join(" · ")}</span>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // One of the three comparison columns.

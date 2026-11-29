@@ -149,6 +149,21 @@ export function createSession() {
 }
 
 // ---------------------------------------------------------------------
+// DELETE /api/sessions/{id}
+// Response: { "ok": true }
+// Removes the chat's messages, placeholder map, agent memory and questions, in memory and in
+// the database (the file is compacted, so nothing of it stays on disk). Its payments stay:
+// they are the spending history (privacy page). Pending ones are cancelled. Audited.
+// 409 while the chat is still answering a request, or one of its payments is waiting for
+// the wallet / the chain (the error says which). 404 unknown chat.
+// Ids are never reused: the next new chat gets a new number.
+// ---------------------------------------------------------------------
+export function deleteSession(sessionId) {
+  if (USE_MOCK) return mock.deleteSession(sessionId);
+  return request("DELETE", "/sessions/" + sessionId);
+}
+
+// ---------------------------------------------------------------------
 // GET /api/sessions/{id}/messages
 // Response: [ <message>, <message>, ... ]   (full history, oldest first)
 // ---------------------------------------------------------------------
@@ -265,6 +280,21 @@ export function answerClarification(clarificationId, values, contacts = {}) {
 //   "tainted": false, "tainted_source": null,       // same as on the proposal
 //   "public":  ["addresses", "amount", "fee"],      // goes on-chain
 //   "private": ["memo", "contact name"],            // never leaves this machine
+//   "disclosures": [                   // WHO WILL SEE THIS PAYMENT, built from this tx + the settings
+//     { "party": "public chain", "where": "anvil",
+//       "sees": "your address → 0x7099…79C8 · 0.1 ETH · gas fee · time",
+//       "why": "every Ethereum transfer is public and permanent: … data field is empty (0x).",
+//       "level": "public" },          // "public" | "remote" | "local"  (colour: amber | amber | green)
+//     { "party": "node",  "where": "127.0.0.1:8545 · this machine", "sees": "the signed transaction …",
+//       "why": "it broadcasts the payment", "level": "local" },   // remote node: level "remote"
+//     { "party": "model", "where": "local model",
+//       "sees": "the amount and the placeholder <ADDR_1>, never the real address",
+//       "why": "nothing new at signing: …", "level": "local" },
+//     { "party": "website", "where": "shop.test",                // only if the tx came from a web page
+//       "sees": "your IP address and the time, when the page was fetched",
+//       "why": "you linked the page; it does not see this payment", "level": "remote" }
+//   ],
+//   "never_shared": ["private key / seed (stays in MetaMask)", "…"],
 //   "tx": {                            // EXACT tx MetaMask will get. Hex strings like MetaMask expects.
 //     "from": "0x71C4...", "to": "0x9b2E...", "value": "0xb1a2bc2ec50000",
 //     "gas": "0x5208", "maxFeePerGas": "0x77359400",
@@ -465,9 +495,24 @@ export function deleteContact(name) {
 //       ...
 //     ]
 //   },
+//   "disclosed": {                    // WHAT LEFT THIS MACHINE, summed from the DISCLOSED audit entries
+//     "since": "2026-11-20",          // date of the first one (null = nothing yet)
+//     "parties": [                    // order: public chain, node, website(s), model
+//       { "party": "node", "where": "127.0.0.1:8545", "level": "local",   // "public" | "remote" | "local"
+//         "count": 14,                // DISCLOSED entries for this party (null = not counted: the model)
+//         "seen": ["your address", "the recipient", "the amount", "the signed transaction"],
+//         "why": "answers balance, gas and status reads, estimates fees and broadcasts your payments" },
+//       { "party": "website", "where": "shop.test", "level": "remote", "count": 1,
+//         "seen": ["your IP address", "the time"], "why": "you linked the page; …" },
+//       ...
+//     ],
+//     "never_left": ["private key / seed", "real addresses, to the model", "…"]
+//   },
 //   "settings": {
 //     "node": "localhost:8545",      // the local Ethereum node (Anvil)
-//     "redact_logs": true            // strip names/memos before writing logs
+//     "redact_logs": true,           // strip names/memos before writing logs
+//     "all_local": true,             // node AND model run on this machine
+//     "remote": []                   // otherwise e.g. ["node rpc.example.io", "model 10.0.0.5:11434"]
 //   }
 // }
 // Everything (model, node, signer) runs on the user's machine, so there
@@ -509,4 +554,37 @@ export function saveLogSettings(settings) {
 export function getAuditLog() {
   if (USE_MOCK) return mock.getAuditLog();
   return request("GET", "/audit-log");
+}
+
+// ---------------------------------------------------------------------
+// GET /api/history
+// The same audit log as a TRANSACTION HISTORY: one group per payment or chat request,
+// newest first (by when it started). A payment's group holds everything from the request
+// that created it (judge, node disclosure, question + answer) to what happened later
+// (authorised, signed, confirmed), even if other payments were started in between.
+// Response: [
+//   { "id": "r1a2b3c4",
+//     "kind": "payment",               // payment | blocked | read | question | setting | activity
+//     "title": "",                     // what the group is about, when it has no payment
+//     "started": "2026-11-28 14:02:11", "updated": "2026-11-28 14:03:05",
+//     "transactions": [                // [] unless kind = payment (a plan can hold several)
+//       { "id": "a41f", "status": "confirmed",  // pending | authorised | submitted | confirmed
+//                                               // | failed | mismatch | stuck | cancelled
+//         "amount": "0.1", "asset": "ETH",
+//         "to": "0x7099…79C8",          // full when log redaction is off; same for tx_hash
+//         "contact": "Ravi",            // or null
+//         "source": "you",              // you | contact | web:shop.test/inv | file:…
+//         "network": "anvil",
+//         "max_fee": "≤ 0.000063 ETH",  // estimate when proposed
+//         "fee": "0.000042", "gas_used": 21000, "block": 7,   // null until confirmed
+//         "tx_hash": "0xabab…abab",     // null until signed
+//         "created": "2026-11-28 14:02:12", "authorised": "2026-11-28 14:03:01" }   // or null
+//     ],
+//     "entries": [ { ...same as GET /api/audit-log, plus "ts": 1764331331.52 } ]   // oldest first
+//   }
+// ]
+// ---------------------------------------------------------------------
+export function getHistory() {
+  if (USE_MOCK) return mock.getHistory();
+  return request("GET", "/history");
 }

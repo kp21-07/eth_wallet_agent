@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getWallet, getSessions, createSession } from "./api.js";
+import { getWallet, getSessions, createSession, deleteSession } from "./api.js";
 import TopBar from "./components/TopBar.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import Console from "./components/Console.jsx";
@@ -39,6 +39,16 @@ export default function App() {
     setPage("console");
   }
 
+  // Throws if the backend refuses (the sidebar shows why). After deleting the open chat, the
+  // most recent remaining one opens; if none is left, a new empty one is made.
+  async function handleDeleteSession(id) {
+    await deleteSession(id);
+    let remaining = sessions.filter((s) => s.id !== id);
+    if (remaining.length === 0) remaining = [await createSession()];
+    setSessions(remaining);
+    if (id === activeId) setActiveId(remaining[remaining.length - 1].id);
+  }
+
   return (
     <div className="flex h-screen flex-col">
       <TopBar wallet={wallet} page={page} onNavigate={setPage} />
@@ -50,6 +60,7 @@ export default function App() {
               activeId={activeId}
               onSelect={setActiveId}
               onNew={handleNewSession}
+              onDelete={handleDeleteSession}
             />
             {activeId && (
               <Console
