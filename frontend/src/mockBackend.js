@@ -71,12 +71,31 @@ export function getSessions() {
   return later(sessions);
 }
 
+let lastSessionSeq = sessions.length; // ids of deleted chats are never reused (like the backend)
+
 export function createSession() {
-  const id = "s" + (sessions.length + 1);
-  const session = { id: id, title: "new-" + sessions.length };
+  lastSessionSeq += 1;
+  const id = "s" + lastSessionSeq;
+  const session = { id: id, title: "new-" + lastSessionSeq };
   sessions.push(session);
   history[id] = [];
   return later(session);
+}
+
+export function renameSession(sessionId, title) {
+  const clean = title.split(/\s+/).join(" ").trim();
+  if (!clean) return Promise.reject(new Error("the name can't be empty"));
+  if (clean.length > 60) return Promise.reject(new Error("the name can be at most 60 characters"));
+  const session = sessions.find((s) => s.id === sessionId);
+  if (session) session.title = clean;
+  return later({ id: sessionId, title: clean });
+}
+
+export function deleteSession(sessionId) {
+  const index = sessions.findIndex((s) => s.id === sessionId);
+  if (index !== -1) sessions.splice(index, 1);
+  delete history[sessionId];
+  return later({ ok: true, cancelled: [] });
 }
 
 export function getMessages(sessionId) {

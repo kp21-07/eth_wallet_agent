@@ -251,6 +251,14 @@ class ClarificationStore:
                 self._set(c, "expired")
         return closing
 
+    def drop_session(self, session_id: str) -> int:
+        """Forget every form of a deleted chat (the db rows go with the chat). Returns how many."""
+        with self._lock:
+            ids = [cid for cid, c in self._items.items() if c.session_id == session_id]
+            for cid in ids:
+                del self._items[cid]
+        return len(ids)
+
     def reopen(self, c: Clarification) -> None:
         """An invalid value: let the user correct it and submit again."""
         self._set(c, "open")

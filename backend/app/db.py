@@ -121,6 +121,12 @@ class Database:
             "messages=excluded.messages, redactor=excluded.redactor, history=excluded.history",
             (sid, seq, title, created_at, _dumps(messages), _dumps(redactor), _dumps(history)))
 
+    def delete_session(self, sid: str) -> None:
+        """Delete a chat: its messages, placeholder map, agent history and its forms.
+        Its proposals stay: they are the spending history the daily limits count."""
+        self._exec("DELETE FROM clarifications WHERE session_id = ?", (sid,))
+        self._exec("DELETE FROM sessions WHERE id = ?", (sid,))
+
     def load_sessions(self) -> list[dict]:
         return [{"id": r[0], "seq": r[1], "title": r[2], "created_at": r[3], "messages": json.loads(r[4]),
                  "redactor": json.loads(r[5]), "history": json.loads(r[6])}

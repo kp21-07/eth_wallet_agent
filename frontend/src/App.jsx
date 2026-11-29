@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getWallet, getSessions, createSession, getAccounts } from "./api.js";
+import { getWallet, getSessions, createSession, deleteSession, renameSession, getAccounts } from "./api.js";
 import TopBar from "./components/TopBar.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import Console from "./components/Console.jsx";
@@ -47,6 +47,27 @@ export default function App() {
     setPage("console");
   }
 
+  // Errors (an empty name, "looks like a key", ...) are shown by the sidebar, which stays in edit mode.
+  async function handleRenameSession(id, title) {
+    const renamed = await renameSession(id, title);
+    setSessions((list) => list.map((s) => (s.id === id ? { ...s, title: renamed.title } : s)));
+  }
+
+  // Errors (e.g. "a payment from this chat is waiting for your wallet") are shown by the sidebar.
+  async function handleDeleteSession(id) {
+    await deleteSession(id);
+    const remaining = sessions.filter((s) => s.id !== id);
+    setSessions(remaining);
+    if (id !== activeId) return;
+    if (remaining.length > 0) {
+      setActiveId(remaining[remaining.length - 1].id); // the newest chat left
+    } else {
+      const session = await createSession(); // never leave the app without a chat
+      setSessions([session]);
+      setActiveId(session.id);
+    }
+  }
+
   return (
     <div className="flex h-screen flex-col">
       <TopBar wallet={wallet} page={page} onNavigate={setPage} />
@@ -58,6 +79,8 @@ export default function App() {
               activeId={activeId}
               onSelect={setActiveId}
               onNew={handleNewSession}
+              onDelete={handleDeleteSession}
+              onRename={handleRenameSession}
             />
             {activeId && (
               <Console

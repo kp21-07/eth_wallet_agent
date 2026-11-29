@@ -788,3 +788,18 @@ The security suite now has **84 cases** (was 54): requests in Spanish and Hingli
 - **Amounts must be copied, never worked out** (agent case HARD-30, "send some"; not yet "send 50" with no unit, TODO §1): each ETH amount in a payment must be written as a number in the user's own words (this message, or an earlier user message in the chat, for "send the same again"; `0.10` = `0.1`, `1,000` = `1000`; digits inside placeholders or hex don't count). Otherwise the form shows the amount **pre-filled** with "check this", the note "2.1 ETH isn't written in your message — the assistant worked it out. Check it before continuing (your balance: 3.98 ETH)" and the sender's real balance (left out if the node is down). The user confirms or corrects it. An amount found only in a web page / file is allowed (that content is already marked untrusted) and the card warns "The amount (0.02 ETH) was taken from untrusted content (…)". A unit conversion ("500 gwei") and number words ("one ETH") also count as worked out, so they are confirmed in the form.
 - Code: `pipeline._has_invalid`, `_unwritten_amounts`, `_sender_balance`; `approval.missing_fields(checks=)` (field `"check": true`) and a sentence in `missing_question`; `privacy.PlaceholderTypeError`; the form highlights fields to check. Tests: `tests/offline/test_values_from_the_user.py` (22).
 
+## Delete a chat (2026-11-29)
+
+- `DELETE /api/sessions/{sid}` (`server.delete_session`) removes the chat's messages, its placeholder map (`pipeline.sessions`), the assistant's memory of it (`agent.history`) and its clarification forms, in memory and in `efw.db` (`Database.delete_session`, `ClarificationStore.drop_session`). Audited as POLICY ("chat deleted: N message(s), M form(s)"), with the chat id only, nothing of its content.
+- **Its proposals stay**: they are the spending history the daily limits count, so deleting a chat can't reset a limit. A proposal not signed yet is cancelled first (audited), so it can't be authorised later.
+- **Refused (409)** while the chat is still working: a request running in the pipeline (`busy_sessions`), a form being answered, or a payment handed to MetaMask / waiting for the chain (`authorised` / `submitted`).
+- Chat ids are never reused (`last_session_seq` in the settings table), so an old proposal's `session_id` can't point at a new chat.
+- UI: a trash icon per chat in the sidebar (on hover; always on the open chat), "delete? yes no" in place, the refusal reason under the chat. Deleting the open chat opens the newest one left, or a new chat if none are left. `api.deleteSession`; the mock backend too.
+- Tests: `tests/offline/test_delete_chat.py` (9): nothing of the chat is left in the db file (also after a restart), unsigned payment cancelled but kept, the daily limit still counts a deleted chat's payments, the three refusals, other chats untouched, 404 and the audit entry.
+
+## Rename a chat (2026-11-29)
+
+- `PATCH /api/sessions/{sid}` with `{"title"}` (`server.rename_session`): one line (control characters and repeated spaces collapsed), 1–60 characters. The name is stored on disk, so it gets the same secret check as a message: a seed phrase or a bare 64-hex key is refused and never saved. Audited as POLICY "chat renamed", without the name (it is the user's text).
+- The automatic name from the first message (`pay-the-plumber`) now replaces only the default `new-N`, so it never overwrites a name the user chose (before: any title starting with `new-`).
+- UI: a pencil icon next to the trash (or double-click the name) → inline text box; Enter or clicking away saves, Escape cancels; a refusal shows under the box, which stays open. `api.renameSession`; the mock backend too.
+- Tests: `tests/offline/test_rename_chat.py` (8).

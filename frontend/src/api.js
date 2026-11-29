@@ -149,6 +149,28 @@ export function createSession() {
 }
 
 // ---------------------------------------------------------------------
+// PATCH /api/sessions/{id}
+// Request:  { "title": "rent for march" }   (1-60 characters, one line; no keys / seed phrases)
+// Response: { "id": "s4", "title": "rent for march" }
+// ---------------------------------------------------------------------
+export function renameSession(sessionId, title) {
+  if (USE_MOCK) return mock.renameSession(sessionId, title);
+  return request("PATCH", "/sessions/" + sessionId, { title: title });
+}
+
+// ---------------------------------------------------------------------
+// DELETE /api/sessions/{id}
+// Deletes the chat: messages, placeholder map, the assistant's memory of it and its forms.
+// Its payments stay (they are the spending history); unsigned ones are cancelled.
+// Response: { "ok": true, "cancelled": ["p1a2b3c4", ...] }
+// 409 while the chat is still working (a request running, a payment with the wallet / chain).
+// ---------------------------------------------------------------------
+export function deleteSession(sessionId) {
+  if (USE_MOCK) return mock.deleteSession(sessionId);
+  return request("DELETE", "/sessions/" + sessionId);
+}
+
+// ---------------------------------------------------------------------
 // GET /api/sessions/{id}/messages
 // Response: [ <message>, <message>, ... ]   (full history, oldest first)
 // ---------------------------------------------------------------------

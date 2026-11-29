@@ -230,10 +230,15 @@ async def log_refusals(request: Request, exc: HTTPException):
 # ╚═══════════════════════════════════════════════════════════════╝
 
 sessions: dict[str, dict] = {}
+busy_sessions: set[str] = set()  # chats with a request running in the pipeline right now
 
 
 def _new_session() -> dict:
-    seq = max((s["seq"] for s in sessions.values()), default=0) + 1
+    # Never reuse the id of a deleted chat: its proposals keep their session id.
+    last = db.get_setting("last_session_seq", 0) if db.enabled else 0
+    seq = max([s["seq"] for s in sessions.values()] + [last]) + 1
+    if db.enabled:
+        db.set_setting("last_session_seq", seq)
     sid = f"s{seq}"
     sessions[sid] = {"id": sid, "seq": seq, "title": f"new-{seq}", "created_at": time.time(), "messages": []}
     _save_session(sid)
@@ -305,6 +310,10 @@ class AttachmentIn(BaseModel):
 class UserMessageRequest(BaseModel):
     text: str
     attachment: AttachmentIn | None = None  # one uploaded file, untrusted like a web page
+
+
+class SessionRename(BaseModel):
+    title: str
 
 
 class AuthoriseRequest(BaseModel):
@@ -543,6 +552,56 @@ def create_session():
     return {"id": s["id"], "title": s["title"]}
 
 
+TITLE_MAX = 60
+
+
+@app.patch("/api/sessions/{sid}")
+def rename_session(sid: str, payload: SessionRename):
+    """Rename a chat. The name is stored on disk, so it gets the same secret check as a message.
+    The audit entry leaves the name out (it is the user's text)."""
+    session = _session(sid)
+    title = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", payload.title).split())  # one line, single spaces
+    if not title:
+        raise HTTPException(400, "the name can't be empty")
+    if find_secrets(title):
+        raise HTTPException(400, "that looks like a key or seed phrase — it was not saved")
+    if len(title) > TITLE_MAX:
+        raise HTTPException(400, f"the name can be at most {TITLE_MAX} characters")
+    if title != session["title"]:
+        session["title"] = title
+        _save_session(sid)
+        audit_log.add("POLICY", sid, "chat renamed", "user")
+    return {"id": sid, "title": title}
+
+
+@app.delete("/api/sessions/{sid}")
+def delete_session(sid: str):
+    """Delete a chat: its messages, placeholder map, agent memory and forms, from memory and
+    from efw.db. Its payments stay (they are the spending history the daily limits count);
+    one not signed yet is cancelled first, so it can't be authorised later. Refused while
+    the chat is still working: a request running, a form being answered, or a payment
+    handed to the wallet or waiting for the chain."""
+    _session(sid)
+    if sid in busy_sessions or any(c.session_id == sid and c.status == "answering" for c in clarifications.all()):
+        raise HTTPException(409, "this chat is still working on a request — delete it when that's done")
+    if any(p.session_id == sid and p.status in ("authorised", "submitted") for p in store.all()):
+        raise HTTPException(409, "a payment from this chat is waiting for your wallet or the chain — "
+                                 "delete the chat when it has finished")
+    cancelled = [p for p in store.all() if p.session_id == sid and p.status == "pending"]
+    for p in cancelled:
+        store.set_status(p, "cancelled")
+        audit_log.add("BLOCKED", p.id, "proposal cancelled: its chat was deleted", "user")
+    forms = clarifications.drop_session(sid)
+    count = len(sessions.pop(sid)["messages"])
+    pipeline.sessions.pop(sid, None)  # placeholder map
+    agent.reset_session(sid)          # the assistant's memory of the chat
+    db.delete_session(sid)
+    audit_log.add("POLICY", sid, f"chat deleted: {count} message(s), {forms} form(s)"
+                  + (f", {len(cancelled)} unsigned payment(s) cancelled" if cancelled else ""), "user")
+    log.info("[%s] chat deleted (%d messages, %d forms, %d payments cancelled)", sid, count, forms, len(cancelled))
+    return {"ok": True, "cancelled": [p.id for p in cancelled]}
+
+
 @app.get("/api/sessions/{sid}/messages")
 def get_messages(sid: str):
     return _session(sid)["messages"]
@@ -570,6 +629,7 @@ def post_message(sid: str, payload: UserMessageRequest):
 
     if pipeline_lock.locked():
         log.info("[%s] waiting: another request is using the local models", sid)
+    busy_sessions.add(sid)  # the chat can't be deleted while its request runs
     try:
         with pipeline_lock:
             result = run_pipeline(text, sid, handlers, judge=judge, contacts=contacts, accounts=accounts,  # no approve_fn
@@ -578,10 +638,12 @@ def post_message(sid: str, payload: UserMessageRequest):
         session["messages"].append({"type": "error", "text": "internal error while processing this request"})
         _save_session(sid)
         raise
+    finally:
+        busy_sessions.discard(sid)
 
     if "secret_gate" in result["trace"]:
         user_message["text"] = "[withheld: looked like a key or seed phrase]"  # in case the gate saw more
-    elif session["title"].startswith("new-"):
+    elif session["title"] == f"new-{session['seq']}":  # still the default name, not one the user chose
         session["title"] = "-".join(re.findall(r"[a-z0-9]+", text.lower())[:3]) or session["title"]
 
     _audit_result(sid, result)
