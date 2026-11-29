@@ -819,3 +819,11 @@ The security suite now has **84 cases** (was 54): requests in Spanish and Hingli
 ## Dark dropdowns (2026-11-29)
 
 - The open list of a `<select>` (and the scrollbars) came out white, drawn by the browser in its light default. `index.css` now sets `color-scheme: dark` on the page and the app's colours on `option`.
+
+## Merged `privacy` (D, R) into `main` (2026-11-29)
+
+From `privacy`: the privacy ledger and `all_local` / `remote` built from the real `RPC_URL` / `OLLAMA_URL`, the "why" for each party, DISCLOSED audit entries for node reads (`_recording` handlers + `_node_disclosure`), "who will see this payment" on review & sign (`_disclosures`), "what left this machine" (`_disclosure_summary`), the history (`GET /api/history`, flows via `audit.current_flow`), and their tests.
+
+Both branches had built "delete a chat". Kept from `privacy`: the endpoint's locking (`chats_lock` / `_uses_chat`: a request and a delete of its chat can't overlap, also while a form is answered), `Database.delete_session` (VACUUM + WAL checkpoints, so deleted text doesn't survive in free pages), `remove_session`, and a confirmed payment whose chat is gone no longer crashes. Kept from `main`: the response lists the cancelled payments, the sidebar (trash + rename, plus `privacy`'s "buttons disabled while deleting"), and the new-chat number never reuses a deleted one (a settings counter, plus `privacy`'s check of the "chat deleted" audit entries). `busy_sessions` removed (covered by `chats_lock`). `test_delete_chat.py`: `privacy`'s 8 tests + 4 from `main` (daily limit still counts a deleted chat's payments, refused while waiting for the chain / while a form is answered, other chats untouched).
+
+Adjusted for `main`'s features: node disclosures call any of your accounts "your address" (not only `ACTIVE_WALLET`; new test); two privacy tests now write the amount in the message (on `main` an amount the user didn't write goes to the form first); `LocalJudgeLLM()` follows the safety-check model from the settings. 649 offline tests pass.

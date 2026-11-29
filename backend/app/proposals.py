@@ -62,6 +62,7 @@ class Proposal:
     tx_hash: str | None = None
     # Set when authorised, cleared when back to pending. While set it counts toward the daily limit.
     authorised_at: float | None = None
+    flow: str | None = None       # the chat request that created it (groups its history)
 
     @property
     def expired(self) -> bool:
@@ -180,6 +181,7 @@ class Clarification:
     message: dict = field(default_factory=dict)  # the chat message (kept in sync)
     status: str = "open"  # open -> answering -> answered | expired
     created_at: float = field(default_factory=time.time)
+    flow: str | None = None  # the request that asked: its answer continues the same flow
 
     @property
     def expired(self) -> bool:
@@ -212,6 +214,18 @@ class ClarificationStore:
     def relink(self, c: Clarification, message: dict) -> None:
         message.update(c.message)  # includes the status (reset to "open" on load if needed)
         c.message = message
+
+    def session_of(self, cid: str) -> str | None:
+        c = self._items.get(cid)
+        return c.session_id if c else None
+
+    def remove_session(self, sid: str) -> int:
+        """Forget a deleted chat's questions (the database rows go with Database.delete_session)."""
+        with self._lock:
+            gone = [cid for cid, c in self._items.items() if c.session_id == sid]
+            for cid in gone:
+                del self._items[cid]
+        return len(gone)
 
     def add(self, **kw: Any) -> Clarification:
         c = Clarification(id="c" + secrets.token_hex(4), **kw)
@@ -250,14 +264,6 @@ class ClarificationStore:
             for c in closing:
                 self._set(c, "expired")
         return closing
-
-    def drop_session(self, session_id: str) -> int:
-        """Forget every form of a deleted chat (the db rows go with the chat). Returns how many."""
-        with self._lock:
-            ids = [cid for cid, c in self._items.items() if c.session_id == session_id]
-            for cid in ids:
-                del self._items[cid]
-        return len(ids)
 
     def reopen(self, c: Clarification) -> None:
         """An invalid value: let the user correct it and submit again."""
