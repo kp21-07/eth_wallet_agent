@@ -34,11 +34,20 @@ class ValidationError(ValueError):
 ACTIVE_WALLET = "$ACTIVE_WALLET"
 MISSING = "?"  # a value the user didn't give; the UI asks for it in a form field
 OUT_RE = re.compile(r"\$OUT_(0|[1-9][0-9]*)")
-# "@<Name>": the user named a person instead of giving an address. Resolved from the contact
-# book (or asked for) in the form, never by the model. Only allowed in a recipient /
-# looked-up address slot, never as the sender.
+# "@<Name>": the user named a person or one of their own accounts instead of giving an
+# address. Resolved from the contact book / your accounts (or asked for) in the form, never by
+# the model. As the sender it can only be one of your own accounts (pipeline.py).
 CONTACT_PREFIX = "@"
 CONTACT_MAX_LEN = 60
+
+
+def _configured_wallet() -> str:
+    return Config.active_wallet
+
+
+# "$ACTIVE_WALLET" = your primary account. server.py points this at the account book;
+# by default (tests, CLI) it is the configured ACTIVE_WALLET.
+active_wallet: Callable[[], str] = _configured_wallet
 
 
 def contact_ref(value: Any) -> str | None:
@@ -140,9 +149,9 @@ def parse_transactions(json_string: str, max_steps: int | None = None) -> list[P
                 continue
 
             if arg_type is not ArgType.TEXT and contact_ref(value) is not None:
-                if arg_type is not ArgType.ADDRESS or name == "source_address":
-                    raise ValidationError(f"{key} at step {step}: a contact name (@Name) is only allowed as "
-                                          "the recipient or the address to look up")
+                if arg_type is not ArgType.ADDRESS:
+                    raise ValidationError(f"{key} at step {step}: a name (@Name) is only allowed in an "
+                                          "address slot")
                 if len(value) > CONTACT_MAX_LEN or not contact_ref(value):
                     raise ValidationError(f"{key} at step {step}: invalid contact name")
                 args.append(value)
@@ -195,14 +204,21 @@ def has_missing(txs: list[ProposedTx]) -> bool:
 
 def missing_fields(txs: list[ProposedTx], restore: Callable[[str], str],
                    notes: dict[str, str] | None = None,
-                   contacts: dict[str, dict] | None = None) -> list[dict]:
+                   contacts: dict[str, dict] | None = None,
+                   accounts: dict[str, dict] | None = None, checks: set[str] = frozenset()) -> list[dict]:
     """Form fields for every step of the plan: missing values empty, known ones pre-filled
     (real addresses via `restore`) so the user sees the whole plan. `key` = "<step>.<arg>".
     `notes` (key -> text) explains a value that was replaced because it was invalid.
     `contacts` (key -> {"name", "status": "found"|"new", "address"?}) describes an @Name slot:
     "found" is pre-filled with the contact's address and must be confirmed by the user,
-    "new" is empty and the typed address can be saved under that name."""
-    contacts = contacts or {}
+    "new" is empty and the typed address can be saved under that name.
+    `accounts` (key -> {"status": "new"|"configured"|"unknown_name", "address"?, "name"?,
+    "options": [your accounts]}) describes a sender the user must choose: an address that isn't
+    one of their accounts (they can add it), the configured wallet while they have no accounts
+    yet, or an account name that doesn't exist.
+    `checks`: keys of pre-filled values the user must look at before continuing (an amount the
+    assistant worked out instead of copying); they get "check": True and their note."""
+    contacts, accounts = contacts or {}, accounts or {}
     fields = []
     for tx in txs:
         for key, raw, (name, arg_type) in zip(tx.spec.arg_keys, tx.fn_args, tx.spec.args):
@@ -215,12 +231,17 @@ def missing_fields(txs: list[ProposedTx], restore: Callable[[str], str],
                 "value": None if raw == MISSING else restore(raw),
                 "missing": raw == MISSING,
             }
-            if contact_ref(raw) is not None:
+            if fkey in accounts:
+                info = accounts[fkey]
+                field.update(value=info.get("address"), missing=True, account=dict(info))
+            elif contact_ref(raw) is not None:
                 info = contacts.get(fkey) or {"name": contact_ref(raw), "status": "new"}
                 found = info["status"] == "found"
                 field.update(value=info["address"] if found else None, missing=not found, contact=dict(info))
             if notes and fkey in notes:
                 field["note"] = notes[fkey]
+            if fkey in checks and not field["missing"]:
+                field["check"] = True
             fields.append(field)
     return fields
 
@@ -258,18 +279,22 @@ def _join(parts: list[str]) -> str:
 
 def missing_question(fields: list[dict]) -> str:
     counts: dict[str, int] = {}
-    new_contacts, found_contacts = [], []
+    new_contacts, found_contacts, senders, checked = [], [], [], []
     for f in fields:
         contact = f.get("contact")
-        if contact and contact["status"] == "found":
+        if f.get("account"):
+            senders.append(f["account"])
+        elif contact and contact["status"] == "found":
             found_contacts.append(contact["name"])
         elif contact:
             new_contacts.append(contact["name"])
         elif f["missing"]:
             counts[f["label"]] = counts.get(f["label"], 0) + 1
+        elif f.get("check"):
+            checked.append(f["value"])
     parts = [_counted(label, n) for label, n in counts.items()]
     parts += [f"{name}'s address" for name in dict.fromkeys(new_contacts)]
-    asking = [f for f in fields if f["missing"] or f.get("contact")]
+    asking = [f for f in fields if f["missing"] or f.get("contact") or f.get("check")]
     actions = sorted({action_label(f["action"]) for f in asking})
     sentences = []
     if parts:
@@ -281,7 +306,21 @@ def missing_question(fields: list[dict]) -> str:
         names = _join(list(dict.fromkeys(found_contacts)))
         sentences.append(f"Please confirm the saved address for {names}." if parts
                          else f"To {' and '.join(actions)}, please confirm the saved address for {names}.")
-    return " ".join(sentences)
+    if checked:
+        amounts = _join([f"{v} ETH" for v in checked])
+        sentences.append(f"Please check the amount{'s' if len(checked) > 1 else ''} ({amounts}): "
+                         f"{'it is' if len(checked) == 1 else 'they are'} not written in your message, "
+                         "so the assistant worked it out. Change it if it's wrong.")
+    for a in senders:
+        if a["status"] == "configured":
+            sentences.append("You haven't added any accounts yet: should this be sent from the wallet "
+                             "MetaMask is set up with? You can also add it to your accounts.")
+        elif a["status"] == "unknown_name":
+            sentences.append(f"“{a['name']}” is not one of your accounts. Which account should this be sent from?")
+        else:
+            sentences.append(f"{a['address'][:6]}…{a['address'][-4:]} is not one of your accounts. "
+                             "Add it (sign in MetaMask from it) or pick one of your accounts.")
+    return " ".join(dict.fromkeys(sentences))
 
 
 def fill_missing(txs: list[ProposedTx], values: dict[str, str], redact: Callable[..., str],
@@ -392,7 +431,7 @@ def canonicalise_txs(txs: list[ProposedTx], substitute: Substitute | None = None
                     if raw == ACTIVE_WALLET:
                         if name == "target_address":
                             raise ValidationError("$ACTIVE_WALLET cannot be the recipient")
-                        canonical.append(parse_address(Config.active_wallet))
+                        canonical.append(parse_address(active_wallet()))
                     else:
                         canonical.append(parse_address(substitute(raw, arg_type)))
                 case ArgType.TX_HASH:

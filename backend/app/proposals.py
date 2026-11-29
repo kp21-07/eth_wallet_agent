@@ -121,21 +121,23 @@ class ProposalStore:
     # Wei committed since `since`, for the daily limit: every proposal authorised in the window
     # (even if not signed yet, or cancelled after authorising) except "failed", since a reverted
     # tx moves no ETH. Caller holds self._lock; spent_since() is the locked form.
-    def _spent_since(self, since: float, exclude: str | None = None) -> int:
+    def _spent_since(self, since: float, exclude: str | None = None, sender: str | None = None) -> int:
+        """Wei committed since `since`, by one sending account (or all of them)."""
         return sum(int(p.tx["value"], 16) for p in self._items.values()
                    if p.id != exclude and p.authorised_at is not None and p.authorised_at >= since
-                   and p.status != "failed")
+                   and p.status != "failed" and (sender is None or p.tx["from"].lower() == sender.lower()))
 
-    def spent_since(self, since: float, exclude: str | None = None) -> int:
+    def spent_since(self, since: float, exclude: str | None = None, sender: str | None = None) -> int:
         with self._lock:
-            return self._spent_since(since, exclude)
+            return self._spent_since(since, exclude, sender)
 
-    def begin_authorise(self, pid: str, guard: Callable[[Proposal, int], None] | None = None,
+    def begin_authorise(self, pid: str, guard: Callable[[Proposal, Callable[..., int]], None] | None = None,
                         window: float = 24 * 3600) -> Proposal:
         """Atomically move pending -> authorised (single-use).
 
-        `guard(p, spent_wei)` runs inside the lock and raises ProposalError to refuse, so two
-        parallel requests can't both pass the daily limit.
+        `guard(p, spent)` runs inside the lock and raises ProposalError to refuse, so two
+        parallel requests can't both pass the daily limit. spent(sender=None) = wei already
+        committed in the window by that account (None = all accounts), this proposal excluded.
         """
         with self._lock:
             p = self.get(pid)
@@ -154,7 +156,8 @@ class ProposalStore:
             if action_hash(p.tx) != p.action_hash:
                 raise ProposalError("stored transaction was modified (hash mismatch)", 409)
             if guard is not None:  # spending limits (server.py)
-                guard(p, self._spent_since(time.time() - window, exclude=p.id))
+                since = time.time() - window
+                guard(p, lambda sender=None: self._spent_since(since, p.id, sender))
             p.authorised_at = time.time()  # from now on it counts toward the daily limit
             self.set_status(p, "authorised")  # saved before we answer
             return p
@@ -247,6 +250,14 @@ class ClarificationStore:
             for c in closing:
                 self._set(c, "expired")
         return closing
+
+    def drop_session(self, session_id: str) -> int:
+        """Forget every form of a deleted chat (the db rows go with the chat). Returns how many."""
+        with self._lock:
+            ids = [cid for cid, c in self._items.items() if c.session_id == session_id]
+            for cid in ids:
+                del self._items[cid]
+        return len(ids)
 
     def reopen(self, c: Clarification) -> None:
         """An invalid value: let the user correct it and submit again."""

@@ -136,6 +136,19 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
               <div className="border-b border-line px-5 py-3">
                 <div className="text-xs tracking-widest text-muted">SENDING TO</div>
                 <div className="mt-1 break-all text-text select-all">{review.will_sign.to_address}</div>
+                {/* Always say whether this address is someone you saved (checked now, by the backend). */}
+                {review.recipient && review.recipient.in_address_book ? (
+                  <div className="mt-1 flex items-center gap-2 text-xs text-green">
+                    <CheckIcon />
+                    {review.recipient.kind === "account"
+                      ? "your own account “" + review.recipient.name + "”"
+                      : "in your address book as “" + review.recipient.name + "”"}
+                  </div>
+                ) : (
+                  <div className="mt-1 flex items-center gap-2 text-xs text-amber">
+                    <AlertIcon /> not in your address book — make sure this is the address you mean
+                  </div>
+                )}
               </div>
 
               {/* Provenance warning: untrusted content was involved */}

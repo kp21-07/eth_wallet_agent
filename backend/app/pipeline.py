@@ -24,18 +24,22 @@ import time
 from urllib.parse import urlsplit
 from typing import Any, Callable
 
-from . import agent
+from web3 import Web3
+
+from . import agent, approval
 from .approval import (
-    ACTIVE_WALLET, CONTACT_PREFIX, MISSING, contact_ref, fill_missing, has_missing, missing_fields,
+    ACTIVE_WALLET, CONTACT_PREFIX, MISSING, _configured_wallet, contact_ref, fill_missing, has_missing, missing_fields,
     missing_question, plan_steps, plan_to_json, ProposedTx, ValidationError, canonicalise_txs,
     is_clarification, parse_address, parse_eth_amount, parse_transactions, parse_tx_hash, process_txs,
 )
 from .config import Config
+from .accounts import AccountBook, AccountError
 from .contacts import ContactBook, ContactError, normalise_name
 from .interface import EthInterface
 from .judge import JudgeMarking, LocalJudgeLLM, extract_urls, injection_signals, mark_parts, read_local_file
 from .privacy import (
-    PLACEHOLDER_RE, ExternalContent, FetchError, RedactionError, Redactor, find_secrets, get_logger,
+    PLACEHOLDER_RE, ExternalContent, FetchError, PlaceholderTypeError, RedactionError, Redactor, find_secrets,
+    get_logger,
     safe_fetch,
 )
 from .registry import ArgType, Kind
@@ -169,12 +173,13 @@ def _run_pipeline(
     session_id: str,
     handlers: dict[int, Callable],
     *,
-    attachments: list[str] | None = None,
+    attachments: list[str | ExternalContent] | None = None,
     approve_fn: ApproveFn | None = None,
     judge: LocalJudgeLLM | None = None,
     agent_fn: Callable[..., str | None] = agent.model,
     fetch: Callable[[str], ExternalContent] = safe_fetch,
     contacts: ContactBook | None = None,
+    accounts: AccountBook | None = None,
     steps: StepLog,
 ) -> dict[str, Any]:
     """Returns {"status": ..., ..., "trace": {...}}.
@@ -190,7 +195,7 @@ def _run_pipeline(
     # <----- [ 1. Secret gate ] ----->
     # Before anything is logged, fetched or shown to a model.
     steps.begin("secrets", "scanning for private keys / seed phrases")
-    kinds = find_secrets(text) + [k for a in attachments or [] for k in find_secrets(a)]
+    kinds = find_secrets(text) + [k for a in attachments or [] if isinstance(a, str) for k in find_secrets(a)]
     if kinds:
         steps.fail("secrets", "BLOCKED: %s — nothing sent to any model", ", ".join(sorted(set(kinds))))
         trace["secret_gate"] = sorted(set(kinds))
@@ -220,7 +225,9 @@ def _run_pipeline(
         external.append(content)
     for i, att in enumerate(attachments or []):
         try:
-            if isinstance(att, str) and os.path.exists(att):
+            if isinstance(att, ExternalContent):  # an uploaded file, already turned into text
+                snippet, source_name = att.text, att.source
+            elif isinstance(att, str) and os.path.exists(att):
                 snippet = read_local_file(att)
                 source_name = f"attachment:{os.path.basename(att)}"
             else:
@@ -305,25 +312,40 @@ def _run_pipeline(
     steps.begin("validate", "parsing plan, substituting placeholders, checking every argument")
     try:
         txs = parse_transactions(raw)
-        if has_missing(txs):
-            return _needs_input(txs, redactor, external, steps, trace, user_text=red_text, contacts=contacts)
+        txs, senders = _resolve_accounts(txs, redactor, red_text, accounts)
+        # The user's own words: this message and their earlier ones in this chat ("send the same
+        # again"). Not the assistant's replies, and not untrusted content (never kept in history).
+        users_words = "\n".join([red_text] + [u for u, _ in agent.history.get(session_id, [])])
+        checks, from_external = _unwritten_amounts(txs, users_words, red_external, redactor,
+                                                   balance_of=handlers.get(1))
+        trace["amount_checks"] = checks
+        if has_missing(txs) or senders or checks or _has_invalid(txs, redactor):
+            # Ask in one form: missing values, invalid ones (cleared, with a note), amounts the user
+            # didn't write (pre-filled, with a note). An invented placeholder still raises here.
+            return _needs_input(txs, redactor, external, steps, trace, user_text=red_text, contacts=contacts,
+                                senders=senders, checks=checks)
         txs = canonicalise_txs(txs, redactor.substitute)
+        _check_senders(txs, accounts)
     except (ValidationError, RedactionError) as e:
         steps.fail("validate", "REJECTED model output: %s", e)
         agent.forget_last_turn(session_id)
         trace["rejected"] = str(e)
         return _result("ERROR", trace, external, message=f"The model's proposal was rejected: {e}")
 
+    amount_warnings = [f"The amount ({amount} ETH) was taken from untrusted content ({source}), not from your "
+                       "message. Check it is what you expect to pay." for amount, source in from_external]
     return _execute_plan(txs, redactor=redactor, external=external, handlers=handlers,
-                         approve_fn=approve_fn, steps=steps, trace=trace)
+                         approve_fn=approve_fn, steps=steps, trace=trace, extra_warnings=amount_warnings)
 
 
 def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[ExternalContent],
                   handlers: dict[int, Callable], approve_fn: ApproveFn | None, steps: StepLog,
-                  trace: dict[str, Any], extra_taint: bool = False) -> dict[str, Any]:
+                  trace: dict[str, Any], extra_taint: bool = False,
+                  extra_warnings: list[str] = ()) -> dict[str, Any]:
     """Validated plan -> clarification, reads, unsigned transactions, approval.
     Used by normal requests and by answered structured clarifications."""
     tainted, warnings = _provenance_warnings(txs, redactor)
+    warnings += list(extra_warnings)
     tainted = tainted or bool(external) or extra_taint
     trace["tainted"] = tainted
     steps.ok("validate", "%d step(s) OK: %s%s", len(txs), " → ".join(tx.fn_name for tx in txs),
@@ -383,6 +405,96 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
                    warnings=warnings, tainted=tainted)
 
 
+# <----- [ Values the model wrote that the user must look at ] ----->
+
+def _has_invalid(txs: list[ProposedTx], redactor: Redactor) -> bool:
+    """Does the plan contain a value that would fail its check (zero address, address without
+    0x, an address in a tx-hash slot, a bad amount)? Those go to the form, cleared, with a note.
+    An unknown / invented placeholder raises RedactionError here (the plan is rejected)."""
+    for tx in txs:
+        for raw, (_, arg_type) in zip(tx.fn_args, tx.spec.args):
+            if raw in (MISSING, ACTIVE_WALLET) or arg_type not in PARSERS or contact_ref(raw) is not None:
+                continue
+            try:
+                PARSERS[arg_type](redactor.substitute(raw, arg_type))
+            except (ValidationError, PlaceholderTypeError):
+                return True
+    return False
+
+
+# A number as people write it: 1, 0.05, .5, 1,000, 1,000.5 (not digits inside a word or hex string).
+_NUMBER_RE = re.compile(r"(?<![\w.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(?![\d])(?!\.\d)")
+
+
+def _numbers_in(text: str) -> set:
+    """Every number written in `text` (placeholders like <ADDR_1> removed first)."""
+    from decimal import Decimal, InvalidOperation
+    found = set()
+    for m in _NUMBER_RE.finditer(PLACEHOLDER_RE.sub(" ", text or "")):
+        try:
+            found.add(Decimal(m.group(1).replace(",", "")))
+        except InvalidOperation:
+            pass
+    return found
+
+
+def _unwritten_amounts(txs: list[ProposedTx], user_text: str, external: list[ExternalContent],
+                       redactor: Redactor, balance_of: Callable[[str], str] | None = None
+                       ) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """Amounts must be COPIED, never worked out: each ETH amount in the plan must be written as a
+    number in the user's own words (this message or an earlier one in the chat). "Send half of 4.2" -> 2.1 is not, so it is shown pre-filled in
+    the form with a note and the sender's real balance, for the user to confirm or correct.
+    An amount found only in a web page / file is allowed (that content is already marked
+    untrusted) but gets a warning on the card.
+    Returns ({field key: note}, [(amount, source) taken from untrusted content])."""
+    from decimal import Decimal, InvalidOperation
+    mine = _numbers_in(user_text)
+    theirs = [(c.source, _numbers_in(c.text)) for c in external]
+    checks, from_external = {}, []
+    for tx in txs:
+        if tx.kind is not Kind.PREPARE:
+            continue
+        for key, raw, (_, arg_type) in zip(tx.spec.arg_keys, tx.fn_args, tx.spec.args):
+            if arg_type is not ArgType.ETH_AMOUNT or raw == MISSING:
+                continue
+            try:
+                amount = Decimal(str(raw).strip())
+            except InvalidOperation:
+                continue  # not a number: _has_invalid sends it to the form
+            if amount in mine:
+                continue
+            source = next((src for src, numbers in theirs if amount in numbers), None)
+            if source is not None:
+                from_external.append((str(raw).strip(), source))
+                continue
+            note = (f"{str(raw).strip()} ETH isn't written in your message — the assistant worked it out. "
+                    "Check it before continuing")
+            balance = _sender_balance(tx, redactor, balance_of)
+            checks[f"{tx.step}.{key}"] = note + (f" (your balance: {balance} ETH)" if balance else "")
+    return checks, from_external
+
+
+def _sender_balance(tx: ProposedTx, redactor: Redactor, balance_of: Callable[[str], str] | None) -> str | None:
+    """The real balance of the step's sender, for the amount note. None if unknown / node down."""
+    if balance_of is None:
+        return None
+    raw = tx.fn_args[0]
+    try:
+        if raw == ACTIVE_WALLET:
+            address = approval.active_wallet()
+        elif raw == MISSING or contact_ref(raw) is not None:
+            return None
+        else:
+            address = parse_address(redactor.substitute(raw, ArgType.ADDRESS))
+        return str(balance_of(address))
+    except Exception:  # best effort: the note still says to check the amount
+        return None
+
+
+_KIND_NAMES = {"ADDR": "an address", "TX": "a transaction hash",
+               ArgType.ADDRESS.value: "an address", ArgType.TX_HASH.value: "a transaction hash"}
+
+
 # ╔═══════════════════════════════════════════════════════════════╗
 # ║                    STRUCTURED CLARIFICATION                   ║
 # ╚═══════════════════════════════════════════════════════════════╝
@@ -418,15 +530,133 @@ def _resolve_contact(raw: str, user_text: str, contacts: ContactBook | None) -> 
     return CONTACT_PREFIX + name, {"name": name, "status": "new"}, None
 
 
+# <----- [ Your accounts: who a payment is sent from ] ----->
+
+def _account_options(accounts: AccountBook) -> list[dict]:
+    return [{"name": a["name"], "address": a["address"], "primary": a["primary"]} for a in accounts.list_entries()]
+
+
+def _resolve_accounts(txs: list[ProposedTx], redactor: Redactor, user_text: str,
+                      accounts: AccountBook | None) -> tuple[list[ProposedTx], dict[str, dict]]:
+    """Check every sender against your accounts, and turn names of your own accounts into
+    their addresses. Returns the plan and the sender fields the user must answer
+    (key -> account info for the form; that slot becomes "?").
+
+    sender "$ACTIVE_WALLET"  -> your primary account; with no accounts yet, ask whether the
+                                configured wallet is meant (and offer to add it)
+    sender "@Name"           -> that account if it exists and the name is in your message,
+                                else ask which account
+    sender address           -> fine if it is one of your accounts; from a web page / file it is
+                                refused; otherwise ask (add it, or pick one of yours)
+    recipient "@Name"        -> one of your own accounts by name (a contact otherwise, later)
+    accounts=None (tests, CLI): no checks, the configured wallet is the only sender."""
+    if accounts is None:
+        return txs, {}
+    senders: dict[str, dict] = {}
+    options = _account_options(accounts)
+    configured = parse_address(_configured_wallet())
+    out = []
+    for tx in txs:
+        args = list(tx.fn_args)
+        for i, (key, raw, (name, arg_type)) in enumerate(zip(tx.spec.arg_keys, args, tx.spec.args)):
+            if arg_type is not ArgType.ADDRESS:
+                continue
+            fkey = f"{tx.step}.{key}"
+            ref = contact_ref(raw)
+            if ref is not None:
+                own = accounts.find(ref) if _named_in(ref, user_text) else None
+                if own:
+                    args[i] = redactor.redact(own["address"], f"account:{own['name']}")
+                elif name == "source_address":
+                    args[i] = MISSING
+                    senders[fkey] = {"status": "unknown_name", "name": ref[:40], "options": options}
+                continue  # a recipient name that isn't an account: the contact book (_needs_input)
+            if name != "source_address":
+                continue
+            if raw in (ACTIVE_WALLET, MISSING):
+                if accounts.is_empty():
+                    args[i] = MISSING
+                    senders[fkey] = {"status": "configured", "address": Web3.to_checksum_address(configured),
+                                     "options": []}
+                else:
+                    args[i] = ACTIVE_WALLET
+                continue
+            address = parse_address(redactor.substitute(raw, ArgType.ADDRESS))  # raises on invented values
+            if accounts.by_address(address):
+                continue
+            source = redactor.source_of(raw) or ""
+            if source.startswith("external:"):
+                raise ValidationError(f"the sender address came from untrusted content ({source[9:]}); "
+                                      "payments are only ever sent from your own accounts")
+            args[i] = MISSING
+            if accounts.is_empty() and address == configured:
+                senders[fkey] = {"status": "configured", "address": Web3.to_checksum_address(address), "options": []}
+            else:
+                senders[fkey] = {"status": "new", "address": Web3.to_checksum_address(address), "options": options}
+        out.append(replace(tx, fn_args=args))
+    return out, senders
+
+
+def _check_senders(txs: list[ProposedTx], accounts: AccountBook | None, allowed: set[str] = frozenset()) -> None:
+    """Last check before anything is built: every payment is sent from one of your accounts
+    (or the configured wallet the user just confirmed, while they have none)."""
+    if accounts is None:
+        return
+    for tx in txs:
+        if tx.kind is not Kind.PREPARE:
+            continue
+        sender = tx.args[0]
+        if not accounts.by_address(sender) and sender.lower() not in allowed:
+            raise ValidationError(f"{sender[:6]}…{sender[-4:]} is not one of your accounts — "
+                                  "add it in settings first")
+
+
+def _check_sender_answers(fields: list[dict], values: dict[str, str], accounts: AccountBook | None,
+                          add: dict[str, dict]) -> tuple[set[str], dict[str, dict]]:
+    """The user's choice for each sender field -> (addresses allowed without being an account,
+    accounts to add {key: {"name", "address", "message", "signature"}})."""
+    allowed: set[str] = set()
+    to_add: dict[str, dict] = {}
+    unknown = set(add) - {f["key"] for f in fields if f.get("account")}
+    if unknown:
+        raise ValidationError(f"unknown account field(s): {', '.join(sorted(unknown))}")
+    for f in fields:
+        info = f.get("account")
+        if not info:
+            continue
+        value = values.get(f["key"])
+        if not value:
+            raise ValidationError("Choose the account to send from")
+        address = parse_address(str(value).strip())
+        if accounts is not None and accounts.by_address(address):
+            continue
+        if f["key"] in add:
+            entry = add[f["key"]]
+            if str(entry.get("address", value)).lower() != address:
+                raise ValidationError("the account to add doesn't match the chosen sender")
+            to_add[f["key"]] = {**entry, "address": address}
+            continue
+        if info["status"] == "configured" and accounts is not None and accounts.is_empty() \
+                and address == parse_address(_configured_wallet()):
+            allowed.add(address)  # "yes, the wallet MetaMask is set up with"
+            continue
+        raise ValidationError(f"{address[:6]}…{address[-4:]} is not one of your accounts — add it "
+                              "(sign in MetaMask from it) or pick one of your accounts")
+    return allowed, to_add
+
+
 def _needs_input(txs: list[ProposedTx], redactor: Redactor, external: list[ExternalContent],
                  steps: StepLog, trace: dict[str, Any], *, user_text: str = "",
-                 contacts: ContactBook | None = None) -> dict[str, Any]:
+                 contacts: ContactBook | None = None, senders: dict[str, dict] | None = None,
+                 checks: dict[str, str] | None = None) -> dict[str, Any]:
     """The plan has "?" for values the user didn't give, or "@Name" for a person the user named.
     Check the values that are there, then ask for the rest in one form showing every step.
     A fabricated address is still rejected; an invalid value (e.g. an ENS name) becomes an
     empty field with a note. "@Name" is looked up in the contact book: a hit is shown with its
-    name and address for the user to confirm, a miss asks for the address (saved on answer)."""
-    notes: dict[str, str] = {}
+    name and address for the user to confirm, a miss asks for the address (saved on answer).
+    `checks` (key -> note): values kept pre-filled that the user must look at (an amount they
+    didn't write)."""
+    notes: dict[str, str] = dict(checks or {})
     contact_info: dict[str, dict] = {}
     checked = []
     for tx in txs:
@@ -443,15 +673,19 @@ def _needs_input(txs: list[ProposedTx], redactor: Redactor, external: list[Exter
                 continue
             if raw in (MISSING, ACTIVE_WALLET) or arg_type not in PARSERS:
                 continue
-            value = redactor.substitute(raw, arg_type)  # raises on invented / misplaced values
             try:
-                PARSERS[arg_type](value)
+                PARSERS[arg_type](redactor.substitute(raw, arg_type))  # raises on invented values
+            except PlaceholderTypeError as e:  # a real value of the other kind: ask for the right one
+                args[i] = MISSING
+                given = _KIND_NAMES[e.placeholder[1:].split("_")[0]]
+                notes[f"{tx.step}.{key}"] = (f"“{redactor.restore(raw)}” is {given}, not "
+                                             f"{_KIND_NAMES[e.expected]} — enter {_KIND_NAMES[e.expected]}")
             except ValidationError as e:
                 args[i] = MISSING
                 notes[f"{tx.step}.{key}"] = f"“{redactor.restore(raw)[:60]}” can't be used: {e}"
         checked.append(replace(tx, fn_args=args))
     txs = checked
-    fields = missing_fields(txs, redactor.restore, notes, contact_info)
+    fields = missing_fields(txs, redactor.restore, notes, contact_info, senders, checks=set(checks or {}))
     if contact_info:
         steps.note("contacts", "%d contact name(s): %d found (user must confirm), %d new (address asked)",
                    len(contact_info), sum(i["status"] == "found" for i in contact_info.values()),
@@ -467,20 +701,25 @@ def _needs_input(txs: list[ProposedTx], redactor: Redactor, external: list[Exter
 
 
 def _check_contact_answers(fields: list[dict], values: dict[str, str], contacts: ContactBook | None,
-                           confirmed: set[str], save: set[str]) -> tuple[dict[str, str], dict[str, tuple], dict[str, str]]:
-    """The user's answers to @Name fields -> (redaction sources, contacts to save, contacts used).
+                           confirmed: set[str], save: set[str], replace: set[str] = frozenset()
+                           ) -> tuple[dict[str, str], dict[str, tuple], dict[str, str], dict[str, tuple]]:
+    """The user's answers to @Name fields -> (redaction sources, contacts to save, contacts used,
+    contacts whose address to replace).
 
     found + same address : must be confirmed, and the contact must still hold that address
-    found + other address: the user typed a different one; used as typed, the contact is untouched
+    found + other address: the user said the saved address is wrong and typed another; used as
+                           typed. The contact is replaced only if the user ticked "replace" (and it
+                           still holds the address that was shown), otherwise it is untouched
     new                  : saved under the name if the user ticked "save" (one address per name)
     """
     contact_fields = {f["key"]: f["contact"] for f in fields if f.get("contact")}
-    unknown = (confirmed | save) - set(contact_fields)
+    unknown = (confirmed | save | replace) - set(contact_fields)
     if unknown:
         raise ValidationError(f"unknown contact field(s): {', '.join(sorted(unknown))}")
     sources: dict[str, str] = {}
-    to_save: dict[str, tuple[str, str]] = {}  # lower(name) -> (name, address)
-    used: dict[str, str] = {}                 # field key -> contact name
+    to_save: dict[str, tuple[str, str]] = {}          # lower(name) -> (name, address)
+    to_replace: dict[str, tuple[str, str, str]] = {}  # lower(name) -> (name, shown address, new address)
+    used: dict[str, str] = {}                         # field key -> contact name
     for key, info in contact_fields.items():
         value = values.get(key)
         if value is None:
@@ -495,6 +734,17 @@ def _check_contact_answers(fields: list[dict], values: dict[str, str], contacts:
                                       "asked — please ask again")
             sources[key] = f"contact:{current[0]}"
             used[key] = current[0]
+        elif info["status"] == "found" and key in replace:
+            try:
+                parse_address(value)
+            except ValidationError:
+                continue  # fill_missing reports it with the field label
+            previous = to_replace.get(name.lower())
+            if previous and previous[2].lower() != value.lower():
+                raise ValidationError(f"You entered two different new addresses for {name}")
+            to_replace[name.lower()] = (name, info["address"], value)
+            sources[key] = f"contact:{name}"
+            used[key] = name
         elif info["status"] == "new" and key in save:
             try:
                 parse_address(value)
@@ -506,17 +756,22 @@ def _check_contact_answers(fields: list[dict], values: dict[str, str], contacts:
             to_save[name.lower()] = (name, value)
             sources[key] = f"contact:{name}"
             used[key] = name
-    return sources, to_save, used
+    return sources, to_save, used, to_replace
 
 
 def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict[str, str],
                            handlers: dict[int, Callable], *, tainted: bool = False,
                            approve_fn: ApproveFn | None = None, fields: list[dict] | None = None,
                            contacts: ContactBook | None = None, confirmed_contacts=(),
-                           save_contacts=()) -> dict[str, Any]:
+                           save_contacts=(), replace_contacts=(), accounts: AccountBook | None = None,
+                           add_accounts=()) -> dict[str, Any]:
     """Fill the stored partial plan with the user's form values and run it, with no LLM call.
     `fields` are the form fields that were shown (for @Name contact checks); `confirmed_contacts`
-    = keys of found contacts the user confirmed; `save_contacts` = keys of new contacts to save.
+    = keys of found contacts the user confirmed; `save_contacts` = keys of new contacts to save;
+    `replace_contacts` = keys of found contacts the user said are wrong, whose saved address
+    should be replaced by the one they typed. `add_accounts` = [{"key", "name", "message",
+    "signature"}]: a sender the user says is theirs, added (with that MetaMask proof) before
+    anything is built.
     Raises ValidationError / RedactionError on an invalid value; the caller lets the user retry."""
     session = get_session(session_id)
     redactor = session.redactor
@@ -524,17 +779,44 @@ def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict
     trace: dict[str, Any] = {"answered_clarification": True}
     steps.begin("fill", "user filled in %d field(s): %s", len(values), ", ".join(sorted(values)))
     try:
-        sources, to_save, used = _check_contact_answers(fields or [], values, contacts,
-                                                        set(confirmed_contacts), set(save_contacts))
+        sources, to_save, used, to_replace = _check_contact_answers(
+            fields or [], values, contacts, set(confirmed_contacts), set(save_contacts), set(replace_contacts))
+        allowed, to_add = _check_sender_answers(fields or [], values, accounts,
+                                                {str(a.get("key")): dict(a) for a in add_accounts})
         filled = fill_missing(plan, values, lambda v, src="user": redactor.redact(v, src), sources)
         txs = canonicalise_txs(filled, redactor.substitute)
+        # A sender the user says is theirs is added now (its MetaMask proof is checked here).
+        added = []
+        for entry in to_add.values():
+            if accounts is None:
+                raise ValidationError("your accounts are not available")
+            try:
+                added.append(accounts.add(entry.get("name"), entry["address"], str(entry.get("message")),
+                                          str(entry.get("signature")))["name"])
+            except AccountError as e:
+                raise ValidationError(f"account not added: {e}") from None
+        _check_senders(txs, accounts, allowed)
     except (ValidationError, RedactionError) as e:
         steps.fail("fill", "%s", e)
         raise
+    if added:
+        steps.ok("accounts", "added as your account(s): %s", ", ".join(added))
     steps.ok("fill", "plan complete: %s", " → ".join(tx.fn_name for tx in txs))
 
-    # Only now (every value valid) are new contacts saved.
-    saved, not_saved = [], []
+    # Only now (every value valid) are new contacts saved and wrong ones replaced.
+    saved, replaced, not_saved = [], [], []
+    for name, shown, address in to_replace.values():
+        if contacts is None:
+            not_saved.append(f"{name}: the contact book is not available")
+            continue
+        try:
+            contacts.replace_address(name, shown, address)
+            replaced.append(name)
+        except ContactError as e:  # changed or removed since the question was asked
+            not_saved.append(f"{name}: {e}")
+    if to_replace:
+        steps.ok("contacts", "%d contact address(es) replaced%s", len(replaced),
+                 f", {len(to_replace) - len(replaced)} not replaced" if len(replaced) < len(to_replace) else "")
     for name, address in to_save.values():
         if contacts is None:
             not_saved.append(f"{name}: the contact book is not available")
@@ -558,7 +840,9 @@ def complete_clarification(session_id: str, plan: list[ProposedTx], values: dict
         if item["step"] in by_step:
             item["contact_name"] = by_step[item["step"]]
     result["contacts_saved"], result["contacts_not_saved"] = saved, not_saved
-    result["contacts_used"] = sorted(set(used.values()) - set(saved))
+    result["contacts_replaced"] = replaced
+    result["accounts_added"] = added
+    result["contacts_used"] = sorted(set(used.values()) - set(saved) - {n for n, _, _ in to_replace.values()})
     result["trace"]["request_id"] = steps.rid
     steps.done(result["status"])
     return result

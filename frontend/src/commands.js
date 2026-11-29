@@ -9,7 +9,7 @@ export const COMMANDS = [
   { name: "/balance", description: "show wallet balance" },
   { name: "/address", description: "show your full wallet address" },
   { name: "/cancel", description: "cancel all open proposals in this session" },
-  { name: "/permissions", description: "open permissions & spending limits" },
+  { name: "/settings", description: "open settings: your accounts, limits, address book" },
   { name: "/privacy", description: "open who-can-see-what + audit log" },
   { name: "/new", description: "start a new session" },
   { name: "/clear", description: "clear the screen (history is kept)" },

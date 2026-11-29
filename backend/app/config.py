@@ -1,5 +1,8 @@
 """Runtime configuration. Every value can be overridden with an environment variable.
 Nothing here is secret: the backend never holds private keys.
+
+Some values (the model, speed and content-limit ones) can also be changed while the app runs,
+from the settings page: see runtime_config.py, which writes them onto `Config`.
 """
 
 import os
@@ -37,6 +40,8 @@ class _Config:
     llm_keep_alive: int | str = _keep_alive(_env("LLM_KEEP_ALIVE", "-1"))
     # 0 = CPU only. Must not change between calls, or Ollama reloads the model.
     llm_num_gpu: int | None = _num_gpu(_env("LLM_NUM_GPU", "0"))
+    # CPU threads for the model. "auto" = Ollama decides (usually the number of physical cores).
+    llm_num_thread: int | None = _num_gpu(_env("LLM_NUM_THREAD", "auto"))
 
     # <----- [ Ethereum ] ----->
     rpc_url: str = _env("RPC_URL", "http://127.0.0.1:8545")
@@ -61,6 +66,8 @@ class _Config:
     # Local demos only (e.g. localhost:8090 for demo/invoice.html): these host[:port] pairs
     # skip the private-address block.
     fetch_allow_hosts: tuple = tuple(h for h in _env("FETCH_ALLOW_HOSTS", "").split(",") if h)
+    # Uploaded files (one per message, untrusted like a web page; cut to fetch_max_chars).
+    upload_max_bytes: int = int(_env("UPLOAD_MAX_BYTES", str(1_000_000)))
 
 
 Config = _Config()

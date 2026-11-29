@@ -20,10 +20,28 @@
   --color-purple: #d2a8ff;   /* "disclosed" events in the audit log */
 }
 
+/* Dark page: tells the browser to draw its own controls dark too (the open list of a
+   <select>, scrollbars, date pickers). Without it they come out white. */
+:root {
+  color-scheme: dark;
+}
+
+/* The options of a <select> are drawn by the browser; give them the app's colours. */
+select option {
+  background: var(--color-panel);
+  color: var(--color-text);
+}
+
 body {
   margin: 0;
   background: var(--color-bg);
   color: var(--color-text);
   font-family: var(--font-mono);
   font-size: 14px;
+}
+
+/* Loading screen (Startup.jsx): the green bar slides across while the app starts. */
+@keyframes startup-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
 }

@@ -120,9 +120,30 @@ async function request(method, path, body) {
 }
 
 // ---------------------------------------------------------------------
+// GET /api/health   (polled by the loading screen while the app starts)
+// Response: { "ready": false, "models": "warming" | "ready" | "failed", "seconds": 42,
+//             "agent_model": "gemma4:e4b", "judge_model": "gemma4:e4b",
+//             "problem": "...", "fix": "ollama serve" }       (problem / fix only when failed)
+// Throws while the backend isn't running yet.
+// ---------------------------------------------------------------------
+export function getHealth() {
+  if (USE_MOCK) return mock.getHealth();
+  return request("GET", "/health");
+}
+
+// POST /api/health/retry   load the models again after a failed start. Response: as GET /api/health
+export function retryStartup() {
+  if (USE_MOCK) return mock.retryStartup();
+  return request("POST", "/health/retry");
+}
+
+// ---------------------------------------------------------------------
 // GET /api/wallet
-// Response: { "network": "anvil", "address": "0x71C4...9A3e",
-//             "balance": "2.418", "model": "local", "signer": "metamask" }
+// Response: { "network": "anvil", "address": "0x71C4...9A3e", "account_name": "main",
+//             "balance": "2.418", "signer": "metamask",
+//             "agent_model": "gemma4:e4b", "judge_model": "gemma4:e4b",
+//             "models_local": true,            // false if OLLAMA_URL is another machine
+//             "model": "gemma4:e4b (local) · judge gemma4:e4b" }   // older field, same info
 // ---------------------------------------------------------------------
 export function getWallet() {
   if (USE_MOCK) return mock.getWallet();
@@ -149,6 +170,28 @@ export function createSession() {
 }
 
 // ---------------------------------------------------------------------
+// PATCH /api/sessions/{id}
+// Request:  { "title": "rent for march" }   (1-60 characters, one line; no keys / seed phrases)
+// Response: { "id": "s4", "title": "rent for march" }
+// ---------------------------------------------------------------------
+export function renameSession(sessionId, title) {
+  if (USE_MOCK) return mock.renameSession(sessionId, title);
+  return request("PATCH", "/sessions/" + sessionId, { title: title });
+}
+
+// ---------------------------------------------------------------------
+// DELETE /api/sessions/{id}
+// Deletes the chat: messages, placeholder map, the assistant's memory of it and its forms.
+// Its payments stay (they are the spending history); unsigned ones are cancelled.
+// Response: { "ok": true, "cancelled": ["p1a2b3c4", ...] }
+// 409 while the chat is still working (a request running, a payment with the wallet / chain).
+// ---------------------------------------------------------------------
+export function deleteSession(sessionId) {
+  if (USE_MOCK) return mock.deleteSession(sessionId);
+  return request("DELETE", "/sessions/" + sessionId);
+}
+
+// ---------------------------------------------------------------------
 // GET /api/sessions/{id}/messages
 // Response: [ <message>, <message>, ... ]   (full history, oldest first)
 // ---------------------------------------------------------------------
@@ -160,17 +203,39 @@ export function getMessages(sessionId) {
 // ---------------------------------------------------------------------
 // POST /api/sessions/{id}/messages
 // Request:  { "text": "pay ravi 0.05 eth" }
+//           { "text": "pay this invoice", "attachment": { "name": "invoice.pdf", "data": "<base64>" } }
 // Response: { "replies": [ <message>, ... ] }
+//
+// Attachment: one file, at most 1 MB: .txt .md .csv .json .html .htm .pdf.
+// The backend reads its text in memory and treats it as untrusted, like a web page
+// (an "untrusted" reply shows it). The file is never stored; the user's message
+// keeps only { name, size }. Too big → 413, unreadable → 400 (shown as an error).
 //
 // This is where the whole pipeline runs:
 //   judge LLM -> redaction -> local LLM -> substitution -> approval layer
 // Return ONLY the new messages efw adds (not the user's own message,
 // the frontend already shows that).
 // ---------------------------------------------------------------------
-export function sendMessage(sessionId, text) {
-  if (USE_MOCK) return mock.sendMessage(sessionId, text);
-  return request("POST", "/sessions/" + sessionId + "/messages", { text: text });
+export async function sendMessage(sessionId, text, file = null) {
+  if (USE_MOCK) return mock.sendMessage(sessionId, text, file);
+  const body = { text: text };
+  if (file) body.attachment = { name: file.name, data: await fileToBase64(file) };
+  return request("POST", "/sessions/" + sessionId + "/messages", body);
 }
+
+// File → base64 (without the "data:…;base64," prefix FileReader adds).
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+    reader.onerror = () => reject(new Error("could not read " + file.name));
+    reader.readAsDataURL(file);
+  });
+}
+
+// What the file picker accepts (the backend checks again).
+export const UPLOAD_TYPES = [".txt", ".md", ".csv", ".json", ".html", ".htm", ".pdf"];
+export const UPLOAD_MAX_BYTES = 1_000_000; // default; the real limit is upload_max_bytes in getConfig()
 
 // ---------------------------------------------------------------------
 // POST /api/proposals/{id}/cancel
@@ -187,7 +252,11 @@ export function cancelProposal(proposalId) {
 // POST /api/clarifications/{id}/answer
 // Request:  { "values": { "0.arg_1": "0x7099…79C8", "0.arg_2": "1" },  // every field key -> typed value
 //            "confirmed_contacts": ["0.arg_1"],  // found contacts the user confirmed (required to use one)
-//            "save_contacts": ["1.arg_1"] }      // new contacts whose typed address should be saved
+//            "save_contacts": ["1.arg_1"],       // new contacts whose typed address should be saved
+//            "replace_contacts": ["0.arg_1"],    // found contacts the user said are wrong: replace their
+//                                                //   saved address with the typed one
+//            "add_accounts": [ { "key": "0.arg_0", "name": "work",       // a sender the user says is
+//                                "message": "…", "signature": "0x…" } ] } //   theirs: added with this proof
 // Response: { "replies": [ <message>, ... ] }       // same as POST /messages (proposal / info / error)
 // Errors:   400 "Recipient address: Invalid Ethereum address"  -> show it, user can fix and resubmit
 //           400 "Please confirm that Alice (0x…) is the right address" · "The contact Alice was changed…"
@@ -204,6 +273,8 @@ export function answerClarification(clarificationId, values, contacts = {}) {
     values: values,
     confirmed_contacts: contacts.confirmed_contacts || [],
     save_contacts: contacts.save_contacts || [],
+    replace_contacts: contacts.replace_contacts || [],
+    add_accounts: contacts.add_accounts || [],
   });
 }
 
@@ -319,8 +390,8 @@ export function reportResult(proposalId, result) {
 //     "per_tx_max_eth": "0.10",
 //     "daily_max_eth": "0.25",
 //     "typed_confirm_above_eth": "0.01",
-//     "only_address_book": true,          // only pay address-book recipients
-//     "block_unlimited_approvals": true   // refuse ERC-20 approve(max)
+//     "only_address_book": true,          // only pay addresses saved in the address book
+//     "block_unlimited_approvals": true   // no effect yet (no token approvals); shown disabled
 //   }
 // }
 // ---------------------------------------------------------------------
@@ -357,9 +428,160 @@ export function savePolicy(message, signature) {
 }
 
 // Builds the exact text the user signs. Kept here so frontend and backend
-// agree on one format.
-export function buildPolicyMessage(version, limits) {
-  return "efw policy update\nversion: " + version + "\n" + JSON.stringify(limits);
+// agree on one format (backend/app/policy.py).
+//
+// Shared settings (signed by any of your accounts; version = GET /api/policy "version" + 1):
+//     efw policy update
+//     version: 4
+//     {"global_daily_max_eth":null|"0.50","typed_confirm_above_eth":"0.01",
+//      "only_address_book":false,"block_unlimited_approvals":true}
+// (The old one-wallet message with per_tx / daily inside is still accepted by the backend.)
+export function buildPolicyMessage(version, shared) {
+  return "efw policy update\nversion: " + version + "\n" + JSON.stringify(shared);
+}
+
+// One account's own limits, signed BY THAT ACCOUNT (version = its "limits_version" + 1):
+//     efw account limits
+//     account: 0x…
+//     version: 2
+//     {"per_tx_max_eth":"0.10","daily_max_eth":"0.25"}
+export function buildAccountLimitsMessage(address, version, limits) {
+  const body = { per_tx_max_eth: limits.per_tx_max_eth, daily_max_eth: limits.daily_max_eth };
+  return "efw account limits\naccount: " + address + "\nversion: " + version + "\n" + JSON.stringify(body);
+}
+
+// =====================================================================
+//  YOUR ACCOUNTS  (the "your accounts" section of the settings page)
+// =====================================================================
+//
+//  The addresses the user can send FROM, each with a name ("main", "savings").
+//  One is the primary: used when a request names no sender. Adding an account (or
+//  changing its address) needs proof that the user holds it: MetaMask signs
+//  buildOwnershipMessage(name, address) FROM THAT ACCOUNT (no gas).
+//  Names are unique across accounts AND contacts.
+//
+//  GET /api/accounts
+//  Response: { "accounts": [ { "name": "main", "address": "0x…", "primary": true, "added_at": 1764…,
+//                              "limits": { "per_tx_max_eth": "0.10", "daily_max_eth": "0.25" },
+//                              "limits_version": 1 } ],     // 1 = defaults, never signed
+//              "configured_wallet": "0xf39F…",              // ACTIVE_WALLET (MetaMask's account)
+//              "configured_limits": { … },
+//              "setup_done": false }                        // false = show the first-run screen
+//  POST   /api/accounts            { name, address, message, signature }  -> the account
+//  PUT    /api/accounts/{name}     { name, address?, message?, signature? }  (new address needs a proof)
+//  POST   /api/accounts/{name}/primary
+//  DELETE /api/accounts/{name}     pending payments from it are refused afterwards
+//  POST   /api/setup               { done: true }  the first-run screen was finished or skipped
+//  Errors: 400 with a readable reason (bad proof, name taken, …), 404 unknown name.
+// =====================================================================
+
+export function buildOwnershipMessage(name, address) {
+  return "efw account ownership\naccount: " + address + "\nname: " + name;
+}
+
+export function getAccounts() {
+  if (USE_MOCK) return mock.getAccounts();
+  return request("GET", "/accounts");
+}
+
+export function addAccount(name, address, message, signature) {
+  if (USE_MOCK) return mock.addAccount(name, address);
+  return request("POST", "/accounts", { name, address, message, signature });
+}
+
+export function updateAccount(oldName, change) {
+  if (USE_MOCK) return mock.updateAccount(oldName, change);
+  return request("PUT", "/accounts/" + encodeURIComponent(oldName), change);
+}
+
+export function makePrimaryAccount(name) {
+  if (USE_MOCK) return mock.makePrimaryAccount(name);
+  return request("POST", "/accounts/" + encodeURIComponent(name) + "/primary");
+}
+
+export function deleteAccount(name) {
+  if (USE_MOCK) return mock.deleteAccount(name);
+  return request("DELETE", "/accounts/" + encodeURIComponent(name));
+}
+
+export function saveSetup(done) {
+  if (USE_MOCK) return mock.saveSetup(done);
+  return request("POST", "/setup", { done: done });
+}
+
+// =====================================================================
+//  MODEL, SPEED AND CONTENT LIMITS  (settings page, "Model & speed")
+// =====================================================================
+//
+// GET /api/config
+// Response: {
+//   "values":   { "agent_model": "gemma4:e4b", "judge_model": "gemma4:e4b", "llm_num_gpu": 0,
+//                 "llm_num_thread": null, "llm_keep_alive": -1, "llm_num_ctx": 8192, ... },
+//   "defaults": { same keys: the values from the environment / config.py },
+//   "changed":  [ "max_steps" ],                 // keys that differ from the default
+//   "fields":   { "max_steps": { "group": "model" | "content", "label": "Max steps per plan",
+//                 "hint": "...", "kind": "model" | "choice" | "int" | "float" | "auto_int",
+//                 "min": 1, "max": 10, "unit": "", "signed": false, "reloads": false,
+//                 "choices": [ { "value": 8192, "label": "8k" } ] }, ... },
+//   "installed_models": [ "gemma4:e4b", ... ] | null,   // null = Ollama not reachable
+//   "judge_version": 0, "judge_signed_by": "0x…" | null,
+//   "max_page_chars": { "8192": 6576, "16384": 31152, ... },   // page text limit per context size
+//   "read_only": { "ollama_url": "...", "rpc_url": "...", ... },  // set in the environment only
+//   "ollama_num_parallel": "2" | null,
+//   "load_errors": [ "ignored saved max_steps: ..." ] }
+// "auto_int" fields use null for "auto". A change applies from the next request.
+// ---------------------------------------------------------------------
+export function getConfig() {
+  if (USE_MOCK) return mock.getConfig();
+  return request("GET", "/config");
+}
+
+// PUT /api/config   { "values": { "max_steps": 4 } }   -> same as getConfig()
+// Errors: 400 bad value / read-only field, 403 judge_model (must be signed), 503 Ollama unreachable.
+export function updateConfig(values) {
+  if (USE_MOCK) return mock.updateConfig(values);
+  return request("PUT", "/config", { values: values });
+}
+
+// The safety-check (judge) model is changed only with a MetaMask signature from one of your
+// accounts:  "efw judge model\nversion: <judge_version + 1>\nmodel: <name>"
+export function buildJudgeMessage(version, model) {
+  return "efw judge model\nversion: " + version + "\nmodel: " + model;
+}
+
+// POST /api/config/judge   { "message": "...", "signature": "0x…" }   -> same as getConfig()
+export function saveJudgeModel(message, signature) {
+  if (USE_MOCK) return mock.saveJudgeModel(message, signature);
+  return request("POST", "/config/judge", { message: message, signature: signature });
+}
+
+// POST /api/config/reset   -> same as getConfig() (everything back to the defaults, no signature)
+export function resetConfig() {
+  if (USE_MOCK) return mock.resetConfig();
+  return request("POST", "/config/reset");
+}
+
+// GET /api/ollama/status
+// Response: { "reachable": true, "loaded": [ { "name": "gemma4:e4b", "size_bytes": 9600000000,
+//             "gpu_bytes": 0, "on": "CPU" | "GPU" | "40% GPU", "context": 8192,
+//             "unloads_at": "2026-12-01T10:00:00Z" } ] }
+export function getOllamaStatus() {
+  if (USE_MOCK) return mock.getOllamaStatus();
+  return request("GET", "/ollama/status");
+}
+
+// POST /api/ollama/warm-up   -> getOllamaStatus() + { "took_s": 12.3 }   (can take a minute on CPU)
+export function warmUpModels() {
+  if (USE_MOCK) return mock.warmUpModels();
+  return request("POST", "/ollama/warm-up");
+}
+
+// POST /api/ollama/speed-test   { "which": "agent" | "judge" }
+// Response: { "model": "gemma4:e4b", "total_s": 5.1, "load_s": 0.1, "first_token_s": 0.4,
+//             "tokens": 48, "tokens_per_s": 9.6, "prompt_tokens_per_s": 60.2 }
+export function speedTest(which) {
+  if (USE_MOCK) return mock.speedTest(which);
+  return request("POST", "/ollama/speed-test", { which: which });
 }
 
 // =====================================================================
@@ -375,15 +597,17 @@ export function buildPolicyMessage(version, limits) {
 //             unique, ignoring upper/lower case
 //    address: a valid 0x address; stored checksummed
 //
-//  BACKEND: these 4 endpoints don't exist in server.py yet (TODO.md §2, P1).
-//  ContactBook already has list_contacts / add_contact / delete_contact;
-//  "update" = delete the old name + add the new one, in one lock. Audit every change.
+//  BACKEND: server.py "API: ADDRESS BOOK". Same ContactBook the chat uses, so contacts
+//  saved from a "pay Bob" form appear here, and edits here are what "pay Alice" finds.
+//  Every change is audited (names only).
 //  Errors: 400 for ContactError (bad name/address, name taken), 404 unknown name.
 // =====================================================================
 
 // ---------------------------------------------------------------------
 // GET /api/contacts
-// Response: { "contacts": [ { "name": "Alice", "address": "0x7099…79C8" }, ... ] }  sorted by name
+// Response: { "contacts": [ { "name": "Alice", "address": "0x7099…79C8",
+//                              "added_at": 1764316800.5 }, ... ] }  sorted by name
+//           added_at = unix seconds, or null for contacts saved before dates were kept
 // ---------------------------------------------------------------------
 export function getContacts() {
   if (USE_MOCK) return mock.getContacts();
@@ -393,7 +617,7 @@ export function getContacts() {
 // ---------------------------------------------------------------------
 // POST /api/contacts
 // Request:  { "name": "Alice", "address": "0x7099…79c8" }
-// Response: { "name": "Alice", "address": "0x7099…79C8" }   // as saved (checksummed)
+// Response: { "name": "Alice", "address": "0x7099…79C8", "added_at": 1764316800.5 }  // as saved (checksummed)
 // Errors:   400 "a contact named 'Alice' already exists" · "Invalid wallet address"
 // ---------------------------------------------------------------------
 export function addContact(name, address) {
@@ -404,7 +628,7 @@ export function addContact(name, address) {
 // ---------------------------------------------------------------------
 // PUT /api/contacts/{old name}
 // Request:  { "name": "Alice B", "address": "0x…" }   // new name (may be the same) + new address
-// Response: { "name": "Alice B", "address": "0x…" }
+// Response: { "name": "Alice B", "address": "0x…", "added_at": … }   // added_at unchanged by an edit
 // Errors:   404 "Contact 'Alice' not found" · 400 like POST
 // ---------------------------------------------------------------------
 export function updateContact(oldName, name, address) {

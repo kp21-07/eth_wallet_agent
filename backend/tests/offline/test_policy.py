@@ -146,9 +146,21 @@ def test_daily_limit_counts_what_was_already_spent(store):
     assert len(failed(store, 10**17, spent_wei=daily - 10**17 + 1)) == 1
 
 
-def test_only_address_book_fails_closed(store):
+def test_only_address_book_allows_saved_contacts_only(store):
+    book = {"0xAAAA": "Alice"}
+    lookup = book.get
+    assert failed(store, 1) == []  # off: anyone
+    store.limits = {**store.limits, "only_address_book": True}
+    ok = store.check(1, 0, recipient="0xAAAA", contact_for=lookup)
+    assert all(c["ok"] for c in ok) and any("address book (Alice)" in c["name"] for c in ok)
+    refused = [c["name"] for c in store.check(1, 0, recipient="0xBBBB", contact_for=lookup) if not c["ok"]]
+    assert len(refused) == 1 and "not a saved contact" in refused[0]
+
+
+def test_only_address_book_fails_closed_without_a_lookup(store):
     store.limits = {**store.limits, "only_address_book": True}
     assert any("address-book" in name for name in failed(store, 1))
+    assert len([c for c in store.check(1, 0, recipient=None, contact_for=lambda a: "X") if not c["ok"]]) == 1
 
 
 def test_typed_confirmation_only_above_the_threshold(store):

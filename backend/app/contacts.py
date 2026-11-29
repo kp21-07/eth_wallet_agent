@@ -19,6 +19,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 
 from web3 import Web3
 
@@ -59,19 +60,32 @@ class ContactBook:
             CREATE TABLE IF NOT EXISTS contacts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                wallet_address TEXT NOT NULL
+                wallet_address TEXT NOT NULL,
+                added_at REAL
             )
         """)
+        # Books made before added_at existed: add the column (old rows show no date).
+        if "added_at" not in {row[1] for row in self.conn.execute("PRAGMA table_info(contacts)")}:
+            self.conn.execute("ALTER TABLE contacts ADD COLUMN added_at REAL")
         self.conn.commit()
+        # name -> True if it is one of your own accounts (set by server.py): names are unique
+        # across both books, so "send to savings" can't mean two things.
+        self.reserved = None
+
+    def _not_an_account(self, name: str) -> None:
+        if self.reserved and self.reserved(name):
+            raise ContactError(f"'{name}' is one of your own accounts — pick another name for this contact")
 
     def add_contact(self, name, address):
         name = normalise_name(name)
+        self._not_an_account(name)
         if not isinstance(address, str) or not Web3.is_address(address):
             raise ContactError("Invalid wallet address")
         address = Web3.to_checksum_address(address)
         with self._lock:
             try:
-                self.conn.execute("INSERT INTO contacts (name, wallet_address) VALUES (?, ?)", (name, address))
+                self.conn.execute("INSERT INTO contacts (name, wallet_address, added_at) VALUES (?, ?, ?)",
+                                  (name, address, time.time()))
                 self.conn.commit()
             except sqlite3.IntegrityError:
                 raise ContactError(f"a contact named '{name}' already exists") from None
@@ -88,11 +102,57 @@ class ContactBook:
                                     (name,)).fetchone()
         return (row[0], row[1]) if row else None
 
+    def name_for_address(self, address) -> str | None:
+        """Name of a saved contact with this address (first by name if several), else None."""
+        if not isinstance(address, str) or not Web3.is_address(address):
+            return None
+        with self._lock:
+            row = self.conn.execute("SELECT name FROM contacts WHERE lower(wallet_address) = lower(?) "
+                                    "ORDER BY name LIMIT 1", (address,)).fetchone()
+        return row[0] if row else None
+
     def get_contact(self, name):
         found = self.find_contact(name)
         if found is None:
             raise ContactError(f"Contact '{name}' not found")
         return found[1]
+
+    def replace_address(self, name, old_address, new_address) -> tuple[str, str]:
+        """Point an existing contact at a new address, but only if it still holds `old_address`
+        (the one the user was shown), so a change made meanwhile is never silently overwritten."""
+        if not isinstance(new_address, str) or not Web3.is_address(new_address):
+            raise ContactError("Invalid wallet address")
+        new_address = Web3.to_checksum_address(new_address)
+        name = str(name).strip()
+        with self._lock:
+            cursor = self.conn.execute(
+                "UPDATE contacts SET wallet_address = ? WHERE name = ? AND lower(wallet_address) = lower(?)",
+                (new_address, name, str(old_address)))
+            self.conn.commit()
+            row = self.conn.execute("SELECT name FROM contacts WHERE name = ?", (name,)).fetchone()
+        if cursor.rowcount == 0:
+            raise ContactError(f"contact '{name}' was changed meanwhile" if row else f"Contact '{name}' not found")
+        return row[0], new_address
+
+    def update_contact(self, old_name, name, address) -> tuple[str, str]:
+        """Rename and/or re-point a contact in one step (the address book's "edit").
+        The new name may differ from the old one only in upper/lower case."""
+        name = normalise_name(name)
+        self._not_an_account(name)
+        if not isinstance(address, str) or not Web3.is_address(address):
+            raise ContactError("Invalid wallet address")
+        address = Web3.to_checksum_address(address)
+        with self._lock:
+            try:
+                cursor = self.conn.execute("UPDATE contacts SET name = ?, wallet_address = ? WHERE name = ?",
+                                           (name, address, str(old_name).strip()))
+                self.conn.commit()
+            except sqlite3.IntegrityError:
+                self.conn.rollback()
+                raise ContactError(f"a contact named '{name}' already exists") from None
+        if cursor.rowcount == 0:
+            raise ContactError(f"Contact '{old_name}' not found")
+        return name, address
 
     def delete_contact(self, name):
         with self._lock:
@@ -123,12 +183,19 @@ class ContactBook:
             if not isinstance(address, str) or not Web3.is_address(address):
                 continue
             with self._lock:
-                cur = self.conn.execute("INSERT OR IGNORE INTO contacts (name, wallet_address) VALUES (?, ?)",
-                                        (name, Web3.to_checksum_address(address)))
+                cur = self.conn.execute("INSERT OR IGNORE INTO contacts (name, wallet_address, added_at) "
+                                        "VALUES (?, ?, ?)", (name, Web3.to_checksum_address(address), time.time()))
                 self.conn.commit()
             added += cur.rowcount
         os.replace(legacy_path, legacy_path + ".imported")
         return added
+
+    def list_entries(self) -> list[dict]:
+        """For the address book page: name, address and when it was added (unix time, or None
+        for contacts saved before that was recorded), sorted by name."""
+        with self._lock:
+            rows = self.conn.execute("SELECT name, wallet_address, added_at FROM contacts ORDER BY name").fetchall()
+        return [{"name": n, "address": a, "added_at": t} for n, a, t in rows]
 
     def list_contacts(self):
         with self._lock:

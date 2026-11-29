@@ -4,3 +4,15 @@ import os
 os.environ["POLICY_FILE"] = ""
 # ...and away from the real ~/.efw/efw.db (chats, proposals, audit log, contacts): all in memory.
 os.environ["DATA_DB"] = ""
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _setup_done_accounts(monkeypatch):
+    """Every test starts as after the first-run setup: one account, "main" (the configured
+    wallet), so payments are sent from it without asking. Tests of the account flows replace it."""
+    from app import server
+    from tests.fakes import my_accounts
+    monkeypatch.setattr(server, "accounts", my_accounts())
