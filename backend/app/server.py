@@ -15,10 +15,12 @@ import json
 import os
 import logging
 import re
+import secrets
 import threading
 import time
 from contextlib import asynccontextmanager
 from decimal import Decimal
+from functools import wraps
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
@@ -30,7 +32,7 @@ from web3.exceptions import TransactionNotFound
 from . import agent, approval, llm, pipeline
 from .accounts import AccountBook, AccountError
 from .attachments import AttachmentError, extract as extract_attachment, size_text
-from .audit import AuditLog
+from .audit import AuditLog, current_flow
 from .approval import ValidationError, parse_eth_amount, wei_to_eth
 from .config import Config
 from .contacts import ContactBook, ContactError
@@ -39,9 +41,9 @@ from .interface import EthInterface
 from .judge import INJECTION_SIGNALS, LocalJudgeLLM, _span_regex
 from .pipeline import complete_clarification, run_pipeline
 from .policy import PolicyError, PolicyStore
-from .privacy import ExternalContent, RedactionError, Redactor, find_secrets, get_logger
+from .privacy import PLACEHOLDER_RE, ExternalContent, RedactionError, Redactor, find_secrets, get_logger
 from .proposals import ClarificationStore, ProposalError, ProposalStore, action_hash
-from .registry import bind_handlers
+from .registry import BY_INDEX, BY_NAME, ArgType, bind_handlers
 from .runtime_config import ConfigError, RuntimeConfig, judge_message
 
 # ╔═══════════════════════════════════════════════════════════════╗
@@ -56,7 +58,30 @@ log = get_logger("app.server")
 
 w3 = Web3(HTTPProvider(Config.rpc_url))
 eth = EthInterface(w3)
-handlers = bind_handlers(eth)
+
+# Every node call made for a request goes through these handlers. Each call is recorded
+# (per thread: one request per thread) and summarised as one DISCLOSED entry afterwards,
+# because even a read tells the node your address. See _node_disclosure().
+_node_record = threading.local()
+
+
+def _take_node_calls() -> list[tuple[str, tuple]]:
+    """The handler calls recorded on this thread since the last take, and reset."""
+    calls = getattr(_node_record, "calls", [])
+    _node_record.calls = []
+    return calls
+
+
+def _recording(bound: dict) -> dict:
+    def wrap(name, fn):
+        def call(*args):
+            _node_record.__dict__.setdefault("calls", []).append((name, args))  # before: sent even if it fails
+            return fn(*args)
+        return call
+    return {i: wrap(BY_INDEX[i].name, fn) for i, fn in bound.items()}
+
+
+handlers = _recording(bind_handlers(eth))
 judge = LocalJudgeLLM()  # follows Config.judge_model (the settings page can change it)
 # Local SQLite file: chats, proposals (= spending history), clarifications, audit log.
 db = Database(Config.data_db)
@@ -260,13 +285,19 @@ async def log_refusals(request: Request, exc: HTTPException):
 # ╚═══════════════════════════════════════════════════════════════╝
 
 sessions: dict[str, dict] = {}
-busy_sessions: set[str] = set()  # chats with a request running in the pipeline right now
+
+
+def _deleted_seqs() -> list[int]:
+    """Numbers of deleted chats, from their "chat deleted" audit entries (kept across restarts)."""
+    return [int(e["ref"][1:]) for e in audit_log.entries()
+            if e["event"] == "POLICY" and e["text"].startswith("chat deleted") and re.fullmatch(r"s\d+", e["ref"])]
 
 
 def _new_session() -> dict:
-    # Never reuse the id of a deleted chat: its proposals keep their session id.
+    # Never reuse the id of a deleted chat: its proposals and audit entries keep it. Two records,
+    # either is enough: a counter in the settings table, and the "chat deleted" audit entries.
     last = db.get_setting("last_session_seq", 0) if db.enabled else 0
-    seq = max([s["seq"] for s in sessions.values()] + [last]) + 1
+    seq = max([s["seq"] for s in sessions.values()] + [last] + _deleted_seqs()) + 1
     if db.enabled:
         db.set_setting("last_session_seq", seq)
     sid = f"s{seq}"
@@ -484,7 +515,8 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
         "checks": checks,
     }
     p = store.add(session_id=sid, tx=tx, model_args=item["model_args"], recipient_source=source,
-                  tainted=tainted, warning=warning, checks=checks, message=message)
+                  tainted=tainted, warning=warning, checks=checks, message=message,
+                  flow=current_flow.get())
     message["id"] = p.id
     args = item["model_args"]
     audit_log.add("PROPOSED", p.id, f"transfer {args.get('amount_eth')} ETH → {args.get('target_address')}", "model")
@@ -514,7 +546,8 @@ def _replies_for(sid: str, result: dict) -> list[dict]:
                    "action": result["plan"][0].fn_name, "fields": result["fields"],
                    "steps": result["steps"], "status": "open"}
         c = clarifications.add(session_id=sid, plan=result["plan"], fields=result["fields"],
-                               tainted=result.get("tainted", False), message=message)
+                               tainted=result.get("tainted", False), message=message,
+                               flow=current_flow.get())
         message["id"] = c.id
         replies.append(message)
     else:
@@ -525,12 +558,63 @@ def _replies_for(sid: str, result: dict) -> list[dict]:
     return replies
 
 
+def _node_seen(seen: list[str]) -> dict:
+    """Structured form of what the node learned (for the privacy summary)."""
+    node, local = _endpoint(Config.rpc_url)
+    return {"party": "node", "where": node, "level": "local" if local else "remote",
+            "seen": seen + ([] if local else ["your IP address"])}
+
+
+def _node_disclosure(calls: list[tuple[str, tuple]]) -> tuple[str, dict] | None:
+    """One line saying what the node was told during a request, by category (never the raw
+    addresses), e.g. "127.0.0.1:8545 ← your address, the recipient, the amount (prepare_eth_transaction)",
+    plus the same as a structured record."""
+    if not calls:
+        return None
+    told: list[str] = []
+
+    def note(what: str) -> None:
+        if what not in told:
+            told.append(what)
+
+    def address(value: str, name: str) -> None:
+        note("your address" if _is_mine(value)  # any of your accounts, not only the configured wallet
+             else "the recipient" if name in ("target_address", "to") else "an address you asked about")
+
+    for fn_name, args in calls:
+        for (name, kind), value in zip(BY_NAME[fn_name].args, args):
+            if kind == ArgType.ADDRESS and isinstance(value, str):
+                address(value, name)
+            elif kind == ArgType.ETH_AMOUNT:
+                note("the amount")
+            elif kind == ArgType.TX_HASH:
+                note("a transaction hash")
+            elif kind == ArgType.TX_REF and isinstance(value, dict):  # a prepared tx: from, to, value
+                for key in ("from", "to"):
+                    if isinstance(value.get(key), str):
+                        address(value[key], key)
+                if value.get("value"):
+                    note("the amount")
+    node, local = _endpoint(Config.rpc_url)
+    fns = ", ".join(dict.fromkeys(name for name, _ in calls))
+    line = (f"{node} ← {', '.join(told) or 'no address or amount'} ({fns})"
+            + ("" if local else " · a remote node also sees your IP address"))
+    return line, _node_seen(told)
+
+
 def _audit_result(sid: str, result: dict) -> None:
     status, trace = result["status"], result["trace"]
     for item in result.get("external", []):
         src = item["source"]
         if src.startswith("web:"):
-            audit_log.add("DISCLOSED", sid, f"{src[4:].split('/')[0]} ← HTTP request (your IP address, time)")
+            host = src[4:].split("/")[0]
+            audit_log.add("DISCLOSED", sid, f"{host} ← HTTP request (your IP address, time)",
+                          disclosed=[{"party": "website", "where": host, "level": "remote",
+                                      "seen": ["your IP address", "the time"]}])
+    # Reads and unsigned preparations reach the node too, not only signed payments.
+    node = _node_disclosure(_take_node_calls())
+    if node:
+        audit_log.add("DISCLOSED", sid, node[0], disclosed=[node[1]])
     if status == "BLOCKED":
         j = trace.get("judge", {})
         why = "secret-like input withheld (secret gate)" if "secret_gate" in trace \
@@ -642,31 +726,58 @@ def rename_session(sid: str, payload: SessionRename):
     return {"id": sid, "title": title}
 
 
+# Chats with a request still running. Starting a request and deleting its chat are exclusive
+# (chats_lock): a chat is never deleted under a running request, and a request to a deleted
+# chat finds no session (404).
+chats_lock = threading.Lock()
+chats_in_use: dict[str | None, int] = {}
+
+
+def _uses_chat(endpoint):
+    @wraps(endpoint)
+    def run(*args, **kwargs):
+        sid = kwargs.get("sid") or clarifications.session_of(kwargs.get("cid", ""))
+        with chats_lock:
+            chats_in_use[sid] = chats_in_use.get(sid, 0) + 1
+        try:
+            return endpoint(*args, **kwargs)
+        finally:
+            with chats_lock:
+                chats_in_use[sid] -= 1
+                if not chats_in_use[sid]:
+                    del chats_in_use[sid]
+    return run
+
+
 @app.delete("/api/sessions/{sid}")
 def delete_session(sid: str):
-    """Delete a chat: its messages, placeholder map, agent memory and forms, from memory and
-    from efw.db. Its payments stay (they are the spending history the daily limits count);
-    one not signed yet is cancelled first, so it can't be authorised later. Refused while
-    the chat is still working: a request running, a form being answered, or a payment
-    handed to the wallet or waiting for the chain."""
-    _session(sid)
-    if sid in busy_sessions or any(c.session_id == sid and c.status == "answering" for c in clarifications.all()):
-        raise HTTPException(409, "this chat is still working on a request — delete it when that's done")
-    if any(p.session_id == sid and p.status in ("authorised", "submitted") for p in store.all()):
-        raise HTTPException(409, "a payment from this chat is waiting for your wallet or the chain — "
-                                 "delete the chat when it has finished")
-    cancelled = [p for p in store.all() if p.session_id == sid and p.status == "pending"]
-    for p in cancelled:
-        store.set_status(p, "cancelled")
-        audit_log.add("BLOCKED", p.id, "proposal cancelled: its chat was deleted", "user")
-    forms = clarifications.drop_session(sid)
-    count = len(sessions.pop(sid)["messages"])
-    pipeline.sessions.pop(sid, None)  # placeholder map
-    agent.reset_session(sid)          # the assistant's memory of the chat
-    db.delete_session(sid)
-    audit_log.add("POLICY", sid, f"chat deleted: {count} message(s), {forms} form(s)"
-                  + (f", {len(cancelled)} unsigned payment(s) cancelled" if cancelled else ""), "user")
-    log.info("[%s] chat deleted (%d messages, %d forms, %d payments cancelled)", sid, count, forms, len(cancelled))
+    """Delete a chat's content: messages, placeholder map, agent memory and its questions, in
+    memory and in the database (compacted, see Database.delete_session). Its payments stay:
+    they are the spending history. Pending ones are cancelled, since the chat that shows them
+    is gone; while one is with the wallet or the chain, the chat can't be deleted yet."""
+    with chats_lock:
+        session = _session(sid)
+        if chats_in_use.get(sid):
+            raise HTTPException(409, "this chat is still working on a request — try again when it has answered")
+        payments = [p for p in store.all() if p.session_id == sid]
+        if any(p.status in ("authorised", "submitted") for p in payments):
+            raise HTTPException(409, "a payment from this chat is waiting for your wallet or the chain — "
+                                     "finish or reject it first")
+        cancelled = [p for p in payments if p.status == "pending"]
+        for p in cancelled:  # its card is gone with the chat, so it can't be signed any more
+            store.set_status(p, "cancelled")
+            audit_log.add("BLOCKED", p.id, "proposal cancelled: its chat was deleted", "user")
+        messages = len(session["messages"])
+        del sessions[sid]
+        pipeline.sessions.pop(sid, None)
+        agent.history.pop(sid, None)
+        questions = clarifications.remove_session(sid)
+        db.delete_session(sid)
+    # No title: it is made from the user's own words.
+    audit_log.add("POLICY", sid, f"chat deleted: {messages} message(s), {questions} question(s), its placeholder "
+                                 f"map and agent memory removed · {len(payments)} payment(s) kept", "user")
+    log.info("[%s] chat deleted (%d messages, %d questions); %d payment(s) kept", sid, messages, questions,
+             len(payments))
     return {"ok": True, "cancelled": [p.id for p in cancelled]}
 
 
@@ -675,7 +786,23 @@ def get_messages(sid: str):
     return _session(sid)["messages"]
 
 
+def _in_flow(endpoint):
+    """Give the request its own flow id: every audit entry it writes and every proposal it
+    creates carries it (see audit.current_flow). Always cleared afterwards, so it never
+    sticks to a later, unrelated entry on the same worker thread."""
+    @wraps(endpoint)
+    def run(*args, **kwargs):
+        token = current_flow.set("r" + secrets.token_hex(4))
+        try:
+            return endpoint(*args, **kwargs)
+        finally:
+            current_flow.reset(token)
+    return run
+
+
 @app.post("/api/sessions/{sid}/messages")
+@_in_flow
+@_uses_chat
 def post_message(sid: str, payload: UserMessageRequest):
     session = _session(sid)
     text = payload.text.strip()
@@ -697,17 +824,15 @@ def post_message(sid: str, payload: UserMessageRequest):
 
     if pipeline_lock.locked():
         log.info("[%s] waiting: another request is using the local models", sid)
-    busy_sessions.add(sid)  # the chat can't be deleted while its request runs
     try:
         with pipeline_lock:
+            _take_node_calls()  # start this request with an empty node record
             result = run_pipeline(text, sid, handlers, judge=judge, contacts=contacts, accounts=accounts,  # no approve_fn
                                   attachments=[upload[0]] if upload else None)
     except Exception:
         session["messages"].append({"type": "error", "text": "internal error while processing this request"})
         _save_session(sid)
         raise
-    finally:
-        busy_sessions.discard(sid)
 
     if "secret_gate" in result["trace"]:
         user_message["text"] = "[withheld: looked like a key or seed phrase]"  # in case the gate saw more
@@ -757,6 +882,65 @@ def cancel_proposal(pid: str):
     audit_log.add("BLOCKED", pid, "proposal cancelled", "user")
     log.info("[proposal %s] cancelled by the user — can no longer be authorised", pid)
     return {"ok": True}
+
+
+# ── who will see this payment (review & sign) ───────────────────────────────
+# Built from the proposal and the current settings, not a fixed list: the user sees, before
+# signing, exactly which party learns what and why. A remote node or model is named as such.
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _endpoint(url: str) -> tuple[str, bool]:
+    """host[:port] of a configured service, and whether it runs on this machine."""
+    parts = urlsplit(url)
+    return parts.netloc or url, (parts.hostname or "") in LOCAL_HOSTS
+
+
+def _model_saw_recipient(raw: str) -> str:
+    if PLACEHOLDER_RE.fullmatch(raw):
+        return f"the placeholder {raw}, never the real address"
+    if raw.startswith("@"):
+        return f"the contact name {raw[1:]}, never the address"
+    return "the recipient in redacted form"
+
+
+def _disclosures(p) -> dict:
+    tx = p.tx
+    to_short = tx["to"][:6] + "…" + tx["to"][-4:]
+    amount = wei_to_eth(int(tx["value"], 16))
+    data = tx.get("data") or "0x"
+    node, node_local = _endpoint(Config.rpc_url)
+    model, model_local = _endpoint(Config.ollama_url)
+
+    rows = [
+        {"party": "public chain", "where": NETWORKS.get(tx["chainId"], f"chain {tx['chainId']}"),
+         "sees": f"your address → {to_short} · {amount} ETH · gas fee · time",
+         "why": "every Ethereum transfer is public and permanent: anyone can read it, forever. "
+                + ("No memo or note: the data field is empty (0x)." if data == "0x"
+                   else f"The data field carries {(len(data) - 2) // 2} bytes."),
+         "level": "public"},
+        {"party": "node", "where": node + (" · this machine" if node_local else " · remote"),
+         "sees": "the signed transaction (your address, recipient and amount were already sent "
+                 "to it to estimate the gas)",
+         "why": "it broadcasts the payment" + ("" if node_local else "; a remote node also sees your IP address"),
+         "level": "local" if node_local else "remote"},
+        {"party": "model", "where": "local model" if model_local else model + " · remote",
+         "sees": f"the amount and {_model_saw_recipient(p.model_args.get('target_address', ''))}",
+         "why": "nothing new at signing: the model never sees the transaction and cannot sign",
+         "level": "local" if model_local else "remote"},
+    ]
+    # Pages the recipient or amount came from. They saw the fetch, not this payment.
+    for src in (p.message.get("tainted_source") or "").split(", "):
+        if src.startswith("web:"):
+            rows.append({"party": "website", "where": src[4:].split("/")[0],
+                         "sees": "your IP address and the time, when the page was fetched",
+                         "why": "you linked the page; it does not see this payment",
+                         "level": "remote"})
+    return {"disclosures": rows,
+            "never_shared": ["private key / seed (stays in MetaMask)",
+                             "the placeholder → address mapping (stays in this backend)",
+                             "contact names and notes (never on-chain)"]}
 
 
 @app.get("/api/proposals/{pid}/review")
@@ -810,6 +994,7 @@ def review_proposal(pid: str):
         "tainted_source": tainted_source,
         "public": ["your address", "recipient address", "amount", "gas/fee", "time"],
         "private": ["your message", "model prompts and outputs", "address-to-placeholder mapping"],
+        **_disclosures(p),  # who will see this payment, per party (see above)
         "action_hash": p.action_hash,
         "tx": tx,
     }
@@ -952,11 +1137,17 @@ def proposal_result(pid: str, payload: ResultRequest):
              info["gas_used"], info["fee_eth"])
     audit_log.add("SIGNED", pid, f"hash {payload.tx_hash} · MetaMask", "user")
     audit_log.add("CONFIRMED", pid, f"block {info['block']} · fee {info['fee_eth']} ETH")
-    audit_log.add("DISCLOSED", pid, "local node ← signed tx · public chain ← from, to, value, gas, time")
+    node_seen = _node_seen(["the signed transaction"])  # names the real node, local or remote
+    audit_log.add("DISCLOSED", pid, f"{node_seen['where']} ← signed tx · public chain ← from, to, value, gas, time",
+                  disclosed=[node_seen, {"party": "public chain",
+                                         "where": NETWORKS.get(p.tx["chainId"], f"chain {p.tx['chainId']}"),
+                                         "level": "public",
+                                         "seen": ["your address", "the recipient", "the amount", "gas", "the time"]}])
     text = (f"✓ confirmed in block {info['block']} · fee {info['fee_eth']} ETH · tx "
             f"{payload.tx_hash[:10]}…{payload.tx_hash[-4:]}")
-    sessions[p.session_id]["messages"].append({"type": "info", "text": text})
-    _save_session(p.session_id)
+    if p.session_id in sessions:  # its chat may have been deleted (the payment is kept)
+        sessions[p.session_id]["messages"].append({"type": "info", "text": text})
+        _save_session(p.session_id)
     return {"ok": True, "status": "confirmed", "message": text, **info}
 
 
@@ -1285,10 +1476,53 @@ def _privacy_ledger() -> dict:
     }
 
 
+# ── what left this machine ──────────────────────────────────────────────────
+# Summed from the DISCLOSED audit entries (what actually happened), not a fixed table.
+
+PARTY_ORDER = ["public chain", "node", "website", "model"]
+PARTY_WHY = {
+    "public chain": "every Ethereum transfer is public and permanent: anyone can read it, forever",
+    "node": "answers balance, gas and status reads, estimates fees and broadcasts your payments",
+    "website": "you linked the page; fetching it is an ordinary HTTP request",
+    "model": "interprets your requests; it never sees keys or real addresses and cannot sign",
+}
+
+
+def _disclosure_summary() -> dict:
+    rows: dict[tuple[str, str], dict] = {}
+    since = None
+    for entry in audit_log.entries():
+        for d in entry.get("disclosed", []):
+            since = since or entry.get("date")
+            row = rows.setdefault((d["party"], d["where"]), {
+                "party": d["party"], "where": d["where"], "level": d["level"], "count": 0, "seen": [],
+                "why": PARTY_WHY.get(d["party"], "")})
+            row["count"] += 1
+            row["seen"] += [s for s in d["seen"] if s not in row["seen"]]
+    # The model is called on every request but is not a node or web call: shown from the settings.
+    model, model_local = _endpoint(Config.ollama_url)
+    rows[("model", model)] = {"party": "model", "where": "this machine" if model_local else model,
+                              "level": "local" if model_local else "remote", "count": None,
+                              "seen": ["your messages, addresses as placeholders"],
+                              "why": PARTY_WHY["model"]}
+    parties = sorted(rows.values(), key=lambda r: PARTY_ORDER.index(r["party"])
+                     if r["party"] in PARTY_ORDER else len(PARTY_ORDER))
+    return {"since": since, "parties": parties,
+            # each item holds whatever the settings: the model may be remote, so it is named apart
+            "never_left": ["private key / seed",
+                           "real addresses, to the model",
+                           "your messages and contact names, to anyone but the model"]}
+
+
 @app.get("/api/privacy")
 def get_privacy():
+    node, node_local = _endpoint(Config.rpc_url)
+    model, model_local = _endpoint(Config.ollama_url)
+    remote = [f"node {node}"] * (not node_local) + [f"model {model}"] * (not model_local)
     return {"ledger": _privacy_ledger(),
-            "settings": {"node": urlsplit(Config.rpc_url).netloc, "redact_logs": audit_log.redact}}
+            "disclosed": _disclosure_summary(),
+            "settings": {"node": urlsplit(Config.rpc_url).netloc, "redact_logs": audit_log.redact,
+                         "all_local": not remote, "remote": remote}}
 
 
 @app.post("/api/privacy/settings")
@@ -1303,20 +1537,94 @@ def get_audit_log():
     return audit_log.entries()
 
 
+# ── history: the audit log grouped by transaction ───────────────────────────
+# One group per chat request ("flow"), plus everything that later happened to the payments it
+# created (authorise, sign, confirm: matched by proposal id). So a payment signed an hour later,
+# after other payments were started, still lands in its own group. Entries outside any request
+# (settings, contacts, startup checks) and entries written before flows existed stand alone.
+
+def _when(ts: float | None) -> str | None:
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) if ts else None
+
+
+def _history_tx(p) -> dict:
+    """What a transaction history shows for one payment. Addresses and hashes follow the
+    log redaction setting, like the audit log."""
+    def show(value):
+        return value[:6] + "…" + value[-4:] if value and audit_log.redact else value
+    m, src = p.message, p.recipient_source or "user"
+    return {"id": p.id, "status": p.status,
+            "amount": wei_to_eth(int(p.tx["value"], 16)), "asset": "ETH",
+            "to": show(p.tx["to"]), "contact": m.get("contact"),
+            "source": src.removeprefix("external:") if src.startswith("external:")
+                      else "contact" if m.get("contact") else "you",
+            "network": NETWORKS.get(p.tx["chainId"], f"chain {p.tx['chainId']}"),
+            "max_fee": m.get("fee"), "fee": m.get("fee_eth"), "gas_used": m.get("gas_used"),
+            "block": m.get("block"), "tx_hash": show(p.tx_hash),
+            "created": _when(p.created_at), "authorised": _when(p.authorised_at)}
+
+
+def _history_kind(entries: list[dict]) -> tuple[str, str]:
+    """(kind, title) for a group without a payment: the entry that says the most about it."""
+    for kind, event, prefix in (("blocked", "BLOCKED", ""), ("read", "VALIDATED", "read-only"),
+                                ("question", "CLARIFIED", ""), ("setting", "POLICY", "")):
+        hit = next((e for e in entries if e["event"] == event and e["text"].startswith(prefix)), None)
+        if hit:
+            return kind, hit["text"]
+    return "activity", entries[0]["text"]
+
+
+def _history() -> list[dict]:
+    proposals = {p.id: p for p in store.all()}
+    groups: dict[str, dict] = {}
+    for i, e in enumerate(audit_log.entries()):
+        p = proposals.get(e["ref"])
+        key = (p.flow or p.id) if p else e.get("flow") or f"e{i}"
+        g = groups.setdefault(key, {"id": key, "entries": [], "tx_ids": []})
+        g["entries"].append(e)
+        if p and p.id not in g["tx_ids"]:
+            g["tx_ids"].append(p.id)
+    out = []
+    for g in groups.values():
+        entries, txs = g["entries"], [_history_tx(proposals[pid]) for pid in g["tx_ids"]]
+        kind, title = ("payment", "") if txs else _history_kind(entries)
+        first, last = entries[0], entries[-1]
+        out.append({"id": g["id"], "kind": kind, "title": title, "transactions": txs,
+                    "started": f"{first.get('date', '')} {first['time']}".strip(),
+                    "updated": f"{last.get('date', '')} {last['time']}".strip(),
+                    "entries": entries, "_order": (f"{first.get('date', '')} {first['time']}", first.get("ts", 0))})
+    # Newest first by when the group started. Entries older than "ts" sort by date and time only.
+    out.sort(key=lambda g: g["_order"], reverse=True)
+    for g in out:
+        del g["_order"]
+    return out
+
+
+@app.get("/api/history")
+def get_history():
+    """The audit log as a transaction history: newest first, one group per payment or request."""
+    return _history()
+
+
 # ╔═══════════════════════════════════════════════════════════════╗
 # ║             API: STRUCTURED CLARIFICATION ANSWERS             ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
 @app.post("/api/clarifications/{cid}/answer")
+@_in_flow
+@_uses_chat
 def answer_clarification(cid: str, payload: ClarificationAnswer):
     """Complete the stored partial plan with the user's values and run it, with no LLM call."""
     try:
         c = clarifications.take(cid)
     except ProposalError as e:
         raise HTTPException(e.status_code, str(e))
+    if c.flow:
+        current_flow.set(c.flow)  # the answer continues the request that asked the question
     session = _session(c.session_id)
     log.info("[clarification %s] ▶ user answered %d field(s)", cid, len(payload.values))
     with pipeline_lock:  # shares the session's placeholder map and agent memory
+        _take_node_calls()  # start this request with an empty node record
         try:
             result = complete_clarification(c.session_id, c.plan, payload.values, handlers, tainted=c.tainted,
                                             fields=c.fields, contacts=contacts,

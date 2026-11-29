@@ -6,6 +6,8 @@ import { PencilIcon, TrashIcon } from "./Icons.jsx";
 // Rename: the pencil or a double-click on the name; Enter or clicking away saves, Escape cancels.
 // Delete asks first.
 // Drag the right edge to resize it.
+// Each chat has an × (on hover, always on the open one) that asks "delete chat? yes · no"
+// in place. Its messages are removed; its payments stay in the history (privacy page).
 
 const MIN_WIDTH = 140;
 const MAX_WIDTH = 400;
@@ -16,6 +18,7 @@ export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete,
   const [editing, setEditing] = useState(null); // { id, value }: the chat being renamed
   const [error, setError] = useState(null); // { id, text }: why a delete / rename was refused
   const keyHandled = useRef(false); // Enter / Escape already handled: ignore the blur that follows
+  const [deleting, setDeleting] = useState(false); // a delete request is on its way
 
   function startEditing(session) {
     setError(null);
@@ -40,12 +43,16 @@ export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete,
   }
 
   async function remove(id) {
-    setConfirming(null);
     setError(null);
+    setDeleting(true);
     try {
       await onDelete(id);
+      setConfirming(null);
     } catch (e) {
+      setConfirming(null);
       setError({ id: id, text: e.message });
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -117,10 +124,18 @@ export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete,
           return (
             <div key={session.id} className="mb-1 flex items-center gap-3 rounded bg-panel px-2 py-2">
               <span className="min-w-0 flex-1 truncate text-red">delete?</span>
-              <button onClick={() => remove(session.id)} className="text-red hover:brightness-125">
+              <button
+                onClick={() => remove(session.id)}
+                disabled={deleting}
+                className="text-red hover:brightness-125 disabled:opacity-40"
+              >
                 yes
               </button>
-              <button onClick={() => setConfirming(null)} className="text-muted hover:text-text">
+              <button
+                onClick={() => setConfirming(null)}
+                disabled={deleting}
+                className="text-muted hover:text-text disabled:opacity-40"
+              >
                 no
               </button>
             </div>

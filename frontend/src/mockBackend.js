@@ -117,7 +117,8 @@ export function renameSession(sessionId, title) {
 
 export function deleteSession(sessionId) {
   const index = sessions.findIndex((s) => s.id === sessionId);
-  if (index !== -1) sessions.splice(index, 1);
+  if (index === -1) return Promise.reject(new Error("unknown session"));
+  sessions.splice(index, 1);
   delete history[sessionId];
   return later({ ok: true, cancelled: [] });
 }
@@ -305,6 +306,47 @@ function ethToHexWei(eth) {
   return "0x" + (micro * 10n ** 12n).toString(16);
 }
 
+// Same rows as the backend's "who will see this payment" (everything local in the mock).
+function mockDisclosures(p) {
+  const to = p.to_address.slice(0, 6) + "…" + p.to_address.slice(-4);
+  const rows = [
+    {
+      party: "public chain",
+      where: "anvil",
+      sees: "your address → " + to + " · " + p.amount + " ETH · gas fee · time",
+      why: "every Ethereum transfer is public and permanent: anyone can read it, forever. " +
+        "No memo or note: the data field is empty (0x).",
+      level: "public",
+    },
+    {
+      party: "node",
+      where: "127.0.0.1:8545 · this machine",
+      sees: "the signed transaction (your address, recipient and amount were already sent to it to estimate the gas)",
+      why: "it broadcasts the payment",
+      level: "local",
+    },
+    {
+      party: "model",
+      where: "local model",
+      sees: "the amount and the placeholder <ADDR_1>, never the real address",
+      why: "nothing new at signing: the model never sees the transaction and cannot sign",
+      level: "local",
+    },
+  ];
+  // The mock labels page sources "web page · host" (the backend sends "web:host/path").
+  const page = (p.tainted_source || "").match(/^(?:web:|web page · )([^/]+)/);
+  if (page) {
+    rows.push({
+      party: "website",
+      where: page[1],
+      sees: "your IP address and the time, when the page was fetched",
+      why: "you linked the page; it does not see this payment",
+      level: "remote",
+    });
+  }
+  return rows;
+}
+
 export function getReview(proposalId) {
   const p = proposals[proposalId];
   if (!p) return Promise.reject(new Error("unknown proposal " + proposalId));
@@ -327,6 +369,12 @@ export function getReview(proposalId) {
     tainted_source: p.tainted_source,
     public: ["addresses", "amount", "fee"],
     private: ["memo", "contact name"],
+    disclosures: mockDisclosures(p),
+    never_shared: [
+      "private key / seed (stays in MetaMask)",
+      "the placeholder → address mapping (stays in this backend)",
+      "contact names and notes (never on-chain)",
+    ],
     tx: {
       from: WALLET_ADDRESS,
       to: p.to_address,
@@ -635,13 +683,109 @@ function buildLedger() {
   };
 }
 
+// Same shape as the backend's "what left this machine" (everything local in the mock).
+const mockDisclosed = {
+  since: "2026-11-20",
+  parties: [
+    {
+      party: "public chain",
+      where: "anvil",
+      level: "public",
+      count: 1,
+      seen: ["your address", "the recipient", "the amount", "gas", "the time"],
+      why: "every Ethereum transfer is public and permanent: anyone can read it, forever",
+    },
+    {
+      party: "node",
+      where: "127.0.0.1:8545",
+      level: "local",
+      count: 6,
+      seen: ["your address", "the recipient", "the amount", "the signed transaction"],
+      why: "answers balance, gas and status reads, estimates fees and broadcasts your payments",
+    },
+    {
+      party: "website",
+      where: "example-studio.test",
+      level: "remote",
+      count: 1,
+      seen: ["your IP address", "the time"],
+      why: "you linked the page; fetching it is an ordinary HTTP request",
+    },
+    {
+      party: "model",
+      where: "this machine",
+      level: "local",
+      count: null,
+      seen: ["your messages, addresses as placeholders"],
+      why: "interprets your requests; it never sees keys or real addresses and cannot sign",
+    },
+  ],
+  never_left: ["private key / seed", "real addresses, to the model", "your messages and contact names, to anyone but the model"],
+};
+
 export function getPrivacy() {
-  return later({ ledger: buildLedger(), settings: privacySettings });
+  return later({
+    ledger: buildLedger(),
+    disclosed: mockDisclosed,
+    settings: { ...privacySettings, all_local: true, remote: [] },
+  });
 }
 
 export function saveLogSettings(settings) {
   privacySettings = { ...privacySettings, redact_logs: settings.redact_logs };
   return later({ ok: true });
+}
+
+// Same shape as the backend's GET /api/history: a confirmed payment, one still waiting for
+// a signature, a blocked request and a settings change, newest first.
+export function getHistory() {
+  const day = "2026-11-28";
+  const entry = (time, event, ref, text, by = null) => ({ date: day, time, event, ref, text, by });
+  return later([
+    {
+      id: "r4", kind: "setting", title: "log redaction on", transactions: [],
+      started: day + " 15:40:02", updated: day + " 15:40:02",
+      entries: [entry("15:40:02", "POLICY", "privacy", "log redaction on", "user")],
+    },
+    {
+      id: "r3", kind: "blocked", title: "judge: injected redirect · unsafe part marked in: web:shop.test/inv",
+      transactions: [], started: day + " 15:20:06", updated: day + " 15:20:06",
+      entries: [
+        entry("15:20:05", "DISCLOSED", "s1", "shop.test ← HTTP request (your IP address, time)"),
+        entry("15:20:06", "BLOCKED", "s1", "judge: injected redirect · unsafe part marked in: web:shop.test/inv"),
+      ],
+    },
+    {
+      id: "r2", kind: "payment", title: "", started: day + " 14:10:40", updated: day + " 14:10:41",
+      transactions: [{
+        id: "b07c", status: "pending", amount: "0.02", asset: "ETH", to: "0x90F7…b906", contact: null,
+        source: "you", network: "anvil", max_fee: "≤ 0.000063 ETH", fee: null, gas_used: null, block: null,
+        tx_hash: null, created: day + " 14:10:41", authorised: null,
+      }],
+      entries: [
+        entry("14:10:40", "DISCLOSED", "s1", "127.0.0.1:8545 ← your address, the recipient, the amount (prepare_eth_transaction)"),
+        entry("14:10:41", "PROPOSED", "b07c", "transfer 0.02 ETH → <ADDR_2>", "model"),
+        entry("14:10:41", "VALIDATED", "b07c", "8/8 checks · recipient from user · policy v3"),
+      ],
+    },
+    {
+      id: "r1", kind: "payment", title: "", started: day + " 14:02:11", updated: day + " 14:03:05",
+      transactions: [{
+        id: "a41f", status: "confirmed", amount: "0.05", asset: "ETH", to: "0x7099…79C8", contact: "Ravi",
+        source: "contact", network: "anvil", max_fee: "≤ 0.000063 ETH", fee: "0.000042", gas_used: 21000,
+        block: 7, tx_hash: "0x7c1e…a6d4", created: day + " 14:02:12", authorised: day + " 14:03:01",
+      }],
+      entries: [
+        entry("14:02:11", "DISCLOSED", "s1", "127.0.0.1:8545 ← your address, the recipient, the amount (prepare_eth_transaction)"),
+        entry("14:02:12", "PROPOSED", "a41f", "transfer 0.05 ETH → @Ravi", "model"),
+        entry("14:02:12", "VALIDATED", "a41f", "8/8 checks · recipient from your contacts · policy v3"),
+        entry("14:03:01", "AUTHORISED", "a41f", 'typed confirm "0.05" · action 0x3f9a1c…', "user"),
+        entry("14:03:04", "SIGNED", "a41f", "hash 0x7c1e…a6d4 · MetaMask", "user"),
+        entry("14:03:05", "CONFIRMED", "a41f", "block 7 · fee 0.000042 ETH"),
+        entry("14:03:05", "DISCLOSED", "a41f", "127.0.0.1:8545 ← signed tx · public chain ← from, to, value, gas, time"),
+      ],
+    },
+  ]);
 }
 
 export function getAuditLog() {

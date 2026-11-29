@@ -45,6 +45,15 @@ export function AlertIcon(props) {
   );
 }
 
+// Points right; rotate it 90° for "open" (e.g. className="rotate-90").
+export function ChevronIcon(props) {
+  return (
+    <Svg {...props}>
+      <path d="m9 6 6 6-6 6" />
+    </Svg>
+  );
+}
+
 export function ShieldIcon(props) {
   return (
     <Svg {...props}>
@@ -76,14 +85,6 @@ export function InfoIcon(props) {
     <Svg {...props}>
       <circle cx="12" cy="12" r="9" />
       <path d="M12 11v5M12 8h.01" />
-    </Svg>
-  );
-}
-
-export function ChevronIcon(props) {
-  return (
-    <Svg {...props}>
-      <path d="m9 6 6 6-6 6" />
     </Svg>
   );
 }
