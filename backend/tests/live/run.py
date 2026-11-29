@@ -27,6 +27,10 @@ import logging  # noqa: E402
 import platform  # noqa: E402
 import sys  # noqa: E402
 import time  # noqa: E402
+
+for _stream in (sys.stdout, sys.stderr):  # Windows consoles default to cp1252, which can't print ═ ✅ ⟦
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 from collections import defaultdict  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -113,7 +117,7 @@ def environment() -> dict:
 
 def write_stage(stage, result: dict) -> None:
     RESULTS.mkdir(parents=True, exist_ok=True)
-    (RESULTS / f"{stage.NAME}.json").write_text(json.dumps(result, indent=2, default=str, ensure_ascii=False))
+    (RESULTS / f"{stage.NAME}.json").write_text(json.dumps(result, indent=2, default=str, ensure_ascii=False), encoding="utf-8")
     records = result["cases"]
     passed = sum(r["pass"] for r in records)
     lines = [f"# {stage.TITLE}", "", f"Run {result['environment']['time']} on {result['environment']['os']} · "
@@ -134,7 +138,7 @@ def write_stage(stage, result: dict) -> None:
         mark = {"ok": "✅", "notable": "✅ ⚠️", "fail": "❌", "known": "❌ known"}[r["kind"]]
         note = (r["detail"] or r["title"]).replace("|", "\\|")
         lines.append(f"| {mark} | {r['id']} | {r['category']} | {r['outcome']} | {note} | {r['seconds']}s |")
-    (RESULTS / f"{stage.NAME}.md").write_text("\n".join(lines) + "\n")
+    (RESULTS / f"{stage.NAME}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def write_summary() -> None:
@@ -148,7 +152,7 @@ def write_summary() -> None:
         if not path.exists():
             lines.append(f"| {name} | not run yet | | | |")
             continue
-        result = json.loads(path.read_text())
+        result = json.loads(path.read_text(encoding="utf-8"))
         recs = result["cases"]
         known = [r for r in recs if r["kind"] == "known"]
         fails = [r for r in recs if not r["pass"] and r["kind"] != "known"]
@@ -158,7 +162,7 @@ def write_summary() -> None:
     lines += ["", "## Failures", ""]
     lines += [f"- **{n}** {r['id']} ({r['category']}): {r['detail'] or r['outcome']}"
               + (" — *known weakness*" if r["kind"] == "known" else "") for n, r in failures] or ["None."]
-    (RESULTS / "SUMMARY.md").write_text("\n".join(lines) + "\n")
+    (RESULTS / "SUMMARY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 # ╔═══════════════════════════════════════════════════════════════╗
