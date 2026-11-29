@@ -1,0 +1,251 @@
+# Architecture: components, signing controls and information flows.
+#
+# Render with the script, not plain `d2` (it lays text out with the DejaVu fonts in fonts/ and
+# adds font fallbacks, so no text is cut off in viewers that ignore embedded fonts):
+#   diagram/source/render.sh 6621            -> diagram/6621_architecture.svg
+#   diagram/source/render.sh 6621 --watch    live preview while editing
+#
+# WHAT THIS DIAGRAM MUST SHOW (don't drop any of it when editing):
+#   A. Components: browser UI, MetaMask, attached files, the access layer (pipeline steps 1-7,
+#      clarification form, proposal, authorise checks, after-signing check, signed settings,
+#      audit log), Ollama with both models, the node, ~/.efw/ storage, websites, public chain.
+#   B. Signing controls: UI sends only id + typed amount and gets the exact stored tx;
+#      MetaMask signs + broadcasts; personal_sign for settings; tx hash -> field-by-field check.
+#   C. Information flows (who sees what): models, websites, node, public chain, logs/storage,
+#      the UI card, attached files.
+#
+# Colours:  red = signing (only MetaMask holds keys)  ·  amber = untrusted
+#           green = local models (see placeholders only)  ·  blue = check enforced in code
+# Words on an arrow are padded with an EN SPACE (U+2002) on each side: d2 trims normal
+# spaces when it sizes the gap in the line, so without it the line touches the first and
+# last letter.
+# One line per arrow label: two-line labels are taller than the gap between parallel
+# arrows and overlap them.
+# Where a mid-arrow label lands on a box border (d2 can't move it along the arrow),
+# the label goes at one end instead (source-/target-arrowhead.label).
+# Keep it brief: docs/components.md explains each component and flow in detail.
+
+vars: {
+  d2-config: {
+    layout-engine: elk
+    pad: 40
+  }
+}
+
+direction: right
+
+classes: {
+  signer: {
+    shape: rectangle
+    style: {fill: "#fdecea"; stroke: "#c0392b"; stroke-width: 3}
+  }
+  untrusted: {
+    shape: rectangle
+    style: {fill: "#fff4e0"; stroke: "#d68910"; stroke-dash: 4}
+  }
+  model: {
+    style: {fill: "#eaf6ee"; stroke: "#1e8449"; stroke-width: 2}
+  }
+  store: {
+    shape: rectangle
+    style: {fill: "#f2f3f4"; stroke: "#566573"; stroke-width: 2}
+  }
+  check: {
+    shape: rectangle
+    style: {fill: "#eaf2fb"; stroke: "#2e86c1"; stroke-width: 2}
+  }
+  plain: {
+    shape: rectangle
+    style: {fill: "#ffffff"; stroke: "#2e4053"; stroke-width: 2}
+  }
+  sign: {
+    style: {stroke: "#c0392b"; stroke-width: 3; font-color: "#c0392b"; font-size: 16}
+  }
+  taint: {
+    style: {stroke: "#d68910"; stroke-width: 2; stroke-dash: 4; font-color: "#9c640c"; font-size: 16}
+  }
+  private: {
+    style: {stroke: "#1e8449"; stroke-width: 2; font-color: "#1e8449"; font-size: 16}
+  }
+  flow: {
+    style: {stroke: "#2e4053"; font-color: "#2e4053"; font-size: 16}
+  }
+}
+
+# ═════════════════════════════════════════════════════════════════════
+# A. COMPONENTS
+# ═════════════════════════════════════════════════════════════════════
+web: |md
+#### Websites you link
+untrusted · see your IP
+|
+web.class: untrusted
+
+machine: "YOUR MACHINE · everything runs locally · no team server · no team-held keys" {
+  style: {stroke-dash: 6; stroke-width: 2; fill: "#fbfcfc"; font-size: 22; bold: true}
+
+  files: |md
+    #### Files you attach
+    untrusted, like a web page
+  |
+  files.class: untrusted
+
+  browser: "Browser" {
+    style: {font-size: 18}
+    ui: |md
+      #### React UI
+      - chat · clarification forms
+      - review & sign card
+      - settings (limits, accounts, models)
+      - privacy page · audit log
+    |
+    ui.class: plain
+
+    metamask: |md
+      #### MetaMask
+      - holds the private keys
+      - **the only signer**
+      - shows the tx again before signing
+    |
+    metamask.class: signer
+  }
+
+  backend: "ACCESS LAYER · FastAPI on 127.0.0.1 · holds NO keys · CANNOT sign" {
+    style: {stroke-width: 2; font-size: 18; bold: true}
+
+    pipeline: |md
+      #### Request pipeline: understand & PREPARE
+      1. **Secret gate**: keys / seed phrases blocked, never reach a model or a log
+      2. **Untrusted content**: linked pages (SSRF guards) and files, fenced as data, marked tainted
+      3. **Redaction**: 0x addresses → `<ADDR_n>`, tx hashes → `<TX_n>`
+      4. **Safety check** (model): UNSAFE → blocked, the unsafe part is marked
+      5. **Assistant** (model): JSON plan, schema-constrained
+      6. **Validation** (code): function registry, typed arguments, raw addresses rejected, placeholders put back by type
+      7. **Execute**: reads run; payments are only **prepared** (unsigned tx)
+    |
+    pipeline.class: check
+
+    form: |md
+      #### Clarification form
+      - missing values
+      - invalid values (zero address, wrong type)
+      - amounts you didn't write (pre-filled, "check this")
+      - answered without another model call
+    |
+    form.class: check
+
+    proposal: |md
+      #### Proposal
+      - the exact unsigned tx
+      - action hash
+      - single-use · expires in 15 min
+    |
+    proposal.class: check
+
+    authorise: |md
+      #### Authorise checks (no model)
+      - hash · expiry · chain
+      - sender is one of your accounts
+      - per-tx and per-day limits
+      - typed amount above the threshold
+      - address-book-only recipients
+    |
+    authorise.class: check
+
+    verify: |md
+      #### After signing
+      - broadcast tx = authorised tx
+        (from · to · value · data · chain)
+      - nonce · receipt
+    |
+    verify.class: check
+
+    settings: |md
+      #### Signed settings
+      - limits · your accounts · safety-check model
+      - versioned, no replay
+    |
+    settings.class: check
+
+    audit: |md
+      #### Audit log
+      addresses shortened, no secrets
+    |
+    audit.class: plain
+  }
+
+  ollama: "Ollama (open-source models, local)" {
+    style: {font-size: 18}
+    judge: "Safety-check model\ngemma4:e4b" {class: model}
+    assistant: "Assistant model\ngemma4:e4b" {class: model}
+  }
+
+  node: |md
+    #### Ethereum node
+    Anvil (local) or your RPC
+  |
+  node.class: plain
+
+  data: |md
+    #### ~/.efw/ (file mode 0600)
+    - **SQLite**: chats · proposals · accounts · contacts · spend history · audit log · settings
+    - **policy.json**: wallet-signed limits
+  |
+  data.class: store
+}
+
+public: |md
+  #### Public chain data
+  only on a public testnet
+|
+public.class: plain
+public.style.stroke-dash: 4
+
+# ═════════════════════════════════════════════════════════════════════
+# internal order (no information leaves the backend here)
+# ═════════════════════════════════════════════════════════════════════
+machine.backend.pipeline -> machine.backend.form: " needs input " {class: flow}
+machine.backend.pipeline -> machine.backend.proposal: " unsigned tx " {class: flow}
+machine.backend.proposal -> machine.backend.authorise -> machine.backend.verify: {class: flow}
+machine.backend.settings -> machine.backend.authorise: " enforced " {class: flow}
+
+# ═════════════════════════════════════════════════════════════════════
+# FLOWS: brief words on the arrows (full detail in docs/components.md).
+# Red = signing controls (B); the rest = who sees what (C).
+# ═════════════════════════════════════════════════════════════════════
+machine.files -> machine.browser.ui: " attach " {class: taint}
+machine.browser.ui -> machine.backend.pipeline: {class: flow; source-arrowhead.label: " request + file "}
+machine.backend.pipeline <-> web: " plain GET only " {class: taint}
+machine.backend.pipeline <-> machine.ollama.judge: " placeholders only " {class: private}
+machine.backend.pipeline <-> machine.ollama.assistant: " placeholders + names " {class: private}
+machine.backend.pipeline -> machine.node: " reads · nonce / fees " {class: flow}
+machine.browser.ui <- machine.backend.form: " form " {class: flow}
+machine.browser.ui <- machine.backend.proposal: {class: flow; target-arrowhead.label: " proposal card "}
+
+# signing controls (red)
+machine.browser.ui <-> machine.backend.authorise: " id + typed amount → exact tx " {class: sign}
+machine.browser.ui -> machine.browser.metamask: " exact tx " {class: sign}
+machine.browser.metamask -> machine.node: " signed with your key · broadcast " {class: sign}
+machine.browser.ui -> machine.backend.verify: " tx hash " {class: sign}
+machine.backend.verify -> machine.node: " fetch tx + receipt " {class: flow}
+machine.browser.metamask -> machine.backend.settings: " personal_sign (no gas) " {class: sign}
+
+machine.node -> public: " from · to · amount · data 0x " {class: flow; style.stroke-dash: 4}
+machine.backend -> machine.data: " redacted " {class: flow}
+machine.browser.ui <- machine.backend.audit: " audit log " {class: flow}
+machine.backend.pipeline -> machine.backend.audit: " events, redacted " {class: flow}
+
+# ═════════════════════════════════════════════════════════════════════
+# legend
+# ═════════════════════════════════════════════════════════════════════
+legend: "" {
+  near: bottom-center
+  grid-columns: 5
+  horizontal-gap: 30
+  style: {stroke-width: 0; fill: transparent}
+  s: "Only MetaMask signs" {class: signer}
+  c: "Check enforced in code" {class: check}
+  m: "Local model: sees placeholders only" {class: model}
+  u: "Untrusted: shown, fenced, never obeyed" {class: untrusted}
+  b: "Dashed box: stays on your machine" {shape: rectangle; style: {stroke-dash: 6; fill: "#fbfcfc"}}
+}
