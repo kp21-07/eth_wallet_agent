@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   getMessages,
   sendMessage,
   cancelProposal,
   getWallet,
   answerClarification,
+  getProgress,
   UPLOAD_TYPES,
   UPLOAD_MAX_BYTES,
   getConfig,
@@ -12,15 +13,21 @@ import {
 import { COMMANDS } from "../commands.js";
 import { PaperclipIcon, XIcon } from "./Icons.jsx";
 import Message, { formatSize } from "./Message.jsx";
+import { Handled, LiveProgress } from "./Progress.jsx";
 import ReviewSign from "./ReviewSign.jsx";
+
+const POLL_MS = 500; // how often the live progress is asked for while a request runs
 
 // The main chat area for one session.
 // It keeps the list of messages, and an input box at the bottom.
 // Text starting with "/" is a command (see commands.js), handled here.
-export default function Console({ sessionId, sessionTitle, onNewSession, onNavigate, onWalletChanged }) {
+// While a request runs, a live card shows its steps (polled from GET /progress).
+export default function Console({ sessionId, sessionTitle, onNewSession, onNavigate, onWalletChanged, onBusy }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [waiting, setWaiting] = useState(false); // true while backend is thinking
+  const [run, setRun] = useState(null); // live progress of the request being answered
+  const [attached, setAttached] = useState(false); // following a request started before this chat was opened
   const [reviewingId, setReviewingId] = useState(null); // proposal open in review & sign
   const [menuIndex, setMenuIndex] = useState(0); // highlighted row in the command menu
   const [file, setFile] = useState(null); // attached file (one per message), sent with the next message
@@ -37,10 +44,48 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
 
-  // Load this session's history when it opens.
+  // Load this session's history when it opens. If a request is still running here (sent
+  // before switching to another chat), follow its progress until it is answered.
   useEffect(() => {
     getMessages(sessionId).then(setMessages);
+    getProgress(sessionId)
+      .then((r) => {
+        if (r && r.kind === "request" && r.state === "running") {
+          setRun(r);
+          setAttached(true);
+          setWaiting(true);
+          onBusy?.(sessionId);
+        }
+      })
+      .catch(() => {});
   }, [sessionId]);
+
+  // While waiting: ask for the progress every POLL_MS. Only a running request counts, so the
+  // previous (finished) run never shows before this one has started.
+  useEffect(() => {
+    if (!waiting) return;
+    let stopped = false;
+    async function poll() {
+      while (!stopped) {
+        const r = await getProgress(sessionId).catch(() => null);
+        if (stopped) return;
+        if (r && r.kind === "request" && r.state === "running") {
+          setRun(r);
+        } else if (attached) {
+          // the request we were following has been answered: show its replies
+          setMessages(await getMessages(sessionId));
+          setAttached(false);
+          setWaiting(false);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      }
+    }
+    poll();
+    return () => {
+      stopped = true;
+    };
+  }, [waiting, attached, sessionId]);
 
   // Always scroll to the newest message.
   useEffect(() => {
@@ -103,7 +148,9 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     setMessages((old) => [...old, shown]);
     setFile(null);
     setFileError(null);
+    setRun(null);
     setWaiting(true);
+    onBusy?.(sessionId); // the sidebar marks this chat until it has answered
 
     try {
       const result = await sendMessage(sessionId, text, sent);
@@ -225,7 +272,9 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     setReviewingId(null);
     setMessages((old) => [
       ...old.map((m) =>
-        m.type === "proposal" && m.id === proposalId ? { ...m, status: result.status, tx_hash: txHash } : m
+        m.type === "proposal" && m.id === proposalId
+          ? { ...m, status: result.status, tx_hash: txHash, handled: result.handled || m.handled } // + signing steps
+          : m
       ),
       ...(result.message ? [{ type: "info", text: result.message }] : []),
     ]);
@@ -299,19 +348,26 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
           )}
 
           {messages.map((message, index) => (
-            <Message
-              key={index}
-              message={message}
-              isLatest={index === messages.length - 1 && !waiting}
-              superseded={index < lastSentIndex}
-              onAnswer={send}
-              onFill={handleFill}
-              onReview={handleReview}
-              onCancel={handleCancel}
-            />
+            <Fragment key={index}>
+              <Message
+                message={message}
+                isLatest={index === messages.length - 1 && !waiting}
+                superseded={index < lastSentIndex}
+                onAnswer={send}
+                onFill={handleFill}
+                onReview={handleReview}
+                onCancel={handleCancel}
+              />
+              {message.handled && (
+                <Handled
+                  trail={message.handled}
+                  pending={message.type === "proposal" && ["pending", "authorised", undefined].includes(message.status)}
+                />
+              )}
+            </Fragment>
           ))}
 
-          {waiting && <div className="animate-pulse text-muted">efw is thinking…</div>}
+          {waiting && <LiveProgress run={run} />}
           <div ref={bottomRef} />
         </div>
       </div>
@@ -430,6 +486,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
       {reviewingId && (
         <ReviewSign
           proposalId={reviewingId}
+          sessionId={sessionId}
           sessionTitle={sessionTitle}
           onClose={() => setReviewingId(null)}
           onSigned={handleSigned}

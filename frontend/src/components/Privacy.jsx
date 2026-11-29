@@ -266,7 +266,7 @@ function ofType(group, type) {
 
 function History({ history, ledger, disclosed }) {
   const [filter, setFilter] = useState("");
-  const [type, setType] = useState("all");
+  const [type, setType] = useState("payment"); // payments first: reads and settings are clutter
   const [period, setPeriod] = useState("all");
   const [limit, setLimit] = useState("20");
 

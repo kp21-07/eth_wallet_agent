@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from web3 import HTTPProvider, Web3
 from web3.exceptions import TransactionNotFound
 
-from . import agent, approval, llm, pipeline
+from . import agent, approval, llm, pipeline, progress
 from .accounts import AccountBook, AccountError
 from .attachments import AttachmentError, extract as extract_attachment, size_text
 from .audit import AuditLog, current_flow
@@ -772,6 +772,7 @@ def delete_session(sid: str):
         pipeline.sessions.pop(sid, None)
         agent.history.pop(sid, None)
         questions = clarifications.remove_session(sid)
+        progress.board.clear(sid)
         db.delete_session(sid)
     # No title: it is made from the user's own words.
     audit_log.add("POLICY", sid, f"chat deleted: {messages} message(s), {questions} question(s), its placeholder "
@@ -784,6 +785,81 @@ def delete_session(sid: str):
 @app.get("/api/sessions/{sid}/messages")
 def get_messages(sid: str):
     return _session(sid)["messages"]
+
+
+# ── live progress ───────────────────────────────────────────────────────────
+# The steps of the request or payment a chat is working on, polled by the UI while it waits.
+# See progress.py; the pipeline reports its steps itself (StepLog).
+
+@app.get("/api/sessions/{sid}/progress")
+def get_progress(sid: str):
+    """The newest run in this chat (running or finished), or null if none since the server started."""
+    _session(sid)
+    return progress.board.get(sid)
+
+
+def _with_progress(endpoint):
+    """Live progress for a chat request: start a run, show "waiting" while another request holds
+    the local model, and keep the finished steps on the last reply ("how this was handled")."""
+    @wraps(endpoint)
+    def run(*args, **kwargs):
+        sid = kwargs.get("sid") or clarifications.session_of(kwargs.get("cid", ""))
+        if sid not in sessions:
+            return endpoint(*args, **kwargs)  # unknown chat: the endpoint answers 404
+        progress.board.start(sid, "request")
+        if pipeline_lock.locked():
+            progress.board.step(sid, "queue", "running")
+        try:
+            response = endpoint(*args, **kwargs)
+        except BaseException:
+            progress.board.finish(sid, "failed")
+            raise
+        progress.board.finish(sid, "done")  # no-op when the pipeline already ended it
+        trail = progress.board.trail(sid)
+        replies = response.get("replies") if isinstance(response, dict) else None
+        if replies and trail:
+            replies[-1]["handled"] = trail  # the same dict the chat stores
+            _save_session(sid)
+        return response
+    return run
+
+
+def _payment_progress(endpoint):
+    """Live progress for the signing steps (POST /result): an HTTP error ends the step in progress
+    as failed, with the reason the user is shown; otherwise the run ends as done. Either way the
+    attempt's steps join the trail on the payment's card (one "how this was handled" per request)."""
+    @wraps(endpoint)
+    def run(*args, **kwargs):
+        try:
+            p = store.get(kwargs["pid"])
+        except ProposalError:
+            return endpoint(*args, **kwargs)  # unknown proposal: the endpoint answers 404
+        try:
+            response = endpoint(*args, **kwargs)
+        except HTTPException as e:
+            progress.board.fail(p.session_id, str(e.detail))
+            progress.board.finish(p.session_id, "failed")
+            _merge_payment_trail(p)
+            raise
+        progress.board.finish(p.session_id, "done")
+        _merge_payment_trail(p)
+        if isinstance(response, dict):
+            response["handled"] = p.message.get("handled")  # the card's trail, for the UI to update
+        return response
+    return run
+
+
+def _merge_payment_trail(p) -> None:
+    """Add a finished signing attempt's steps after the request's steps on the payment card.
+    A rejected attempt and the retry that worked both stay in it, in order."""
+    attempt = progress.board.take_trail(p.session_id, p.id)
+    if attempt is None:
+        return
+    before = p.message.get("handled") or {"seconds": 0, "steps": []}
+    p.message["handled"] = {"state": attempt["state"], "seconds": round(before["seconds"] + attempt["seconds"], 1),
+                            "steps": before["steps"] + attempt["steps"]}
+    store.save(p)
+    _save_session(p.session_id)
 
 
 def _in_flow(endpoint):
@@ -803,6 +879,7 @@ def _in_flow(endpoint):
 @app.post("/api/sessions/{sid}/messages")
 @_in_flow
 @_uses_chat
+@_with_progress
 def post_message(sid: str, payload: UserMessageRequest):
     session = _session(sid)
     text = payload.text.strip()
@@ -1047,10 +1124,15 @@ def authorise_proposal(pid: str, payload: AuthoriseRequest):
     confirm = f'typed confirm "{typed_text}"' if typed_text else "no typed confirm needed (below threshold)"
     audit_log.add("AUTHORISED", pid, f"{confirm} · action {p.action_hash[:10]}…", "user")
     log.info("[proposal %s] ✓ authorised — exact unsigned tx handed to the browser for MetaMask to sign", pid)
+    # Live progress for review & sign (see POST /result for the next steps).
+    progress.board.start(p.session_id, "payment", proposal=pid)
+    progress.board.step(p.session_id, "checks", "done", "typed amount, limits, chain, wallet, hash, expiry, single use")
+    progress.board.step(p.session_id, "wallet", "running")
     return {"tx": p.tx}
 
 
 @app.post("/api/proposals/{pid}/result")
+@_payment_progress
 def proposal_result(pid: str, payload: ResultRequest):
     p = _get(pid)
 
@@ -1060,12 +1142,16 @@ def proposal_result(pid: str, payload: ResultRequest):
         if p.status == "authorised":  # wallet failed / user rejected: allow another try
             store.set_status(p, "pending")
         audit_log.add("BLOCKED", pid, f"wallet did not sign: {(payload.error or 'unknown')[:80]}", "user")
+        progress.board.step(p.session_id, "wallet", "failed", f"not signed: {(payload.error or 'unknown')[:80]}")
+        progress.board.finish(p.session_id, "failed")
         return {"ok": True}
 
     if p.status != "authorised":
         raise HTTPException(409, f"proposal is {p.status}, not awaiting a signature")
     if not re.fullmatch(r"0x[0-9a-fA-F]{64}", payload.tx_hash):
         raise HTTPException(400, "invalid tx hash")
+    progress.board.step(p.session_id, "wallet", "done", "signed and sent by MetaMask")
+    progress.board.step(p.session_id, "verify", "running")
 
     log.info("[proposal %s] ▶ wallet returned a tx hash — fetching it from the node to compare", pid)
     onchain = None
@@ -1099,6 +1185,8 @@ def proposal_result(pid: str, payload: ResultRequest):
                       + ", ".join(mismatches))
         raise HTTPException(409, "the signed transaction does NOT match what you authorised: "
                                  + ", ".join(mismatches))
+    progress.board.step(p.session_id, "verify", "done", "sender, recipient, amount, data and chain match")
+    progress.board.step(p.session_id, "mine", "running", f"waiting up to {Config.receipt_timeout:.0f}s")
 
     # <----- [ Nonce check ] ----->
     # A nonce ahead of the chain can never be mined (MetaMask out of sync).
@@ -1118,6 +1206,8 @@ def proposal_result(pid: str, payload: ResultRequest):
     except Exception:  # web3 TimeExhausted, RPC errors
         log.warning("[proposal %s] ✗ not mined after %.0fs — left as submitted", pid, Config.receipt_timeout)
         audit_log.add("SIGNED", pid, f"hash {payload.tx_hash} · MetaMask · not mined yet", "user")
+        progress.board.step(p.session_id, "mine", "waiting",
+                            f"not mined after {Config.receipt_timeout:.0f}s — it may still confirm")
         return {"ok": True, "status": "submitted",
                 "message": f"Sent, but not mined after {Config.receipt_timeout:.0f}s. Check the node; "
                            "it may still confirm."}
@@ -1145,6 +1235,7 @@ def proposal_result(pid: str, payload: ResultRequest):
                                          "seen": ["your address", "the recipient", "the amount", "gas", "the time"]}])
     text = (f"✓ confirmed in block {info['block']} · fee {info['fee_eth']} ETH · tx "
             f"{payload.tx_hash[:10]}…{payload.tx_hash[-4:]}")
+    progress.board.step(p.session_id, "mine", "done", f"confirmed in block {info['block']} · fee {info['fee_eth']} ETH")
     if p.session_id in sessions:  # its chat may have been deleted (the payment is kept)
         sessions[p.session_id]["messages"].append({"type": "info", "text": text})
         _save_session(p.session_id)
@@ -1613,6 +1704,7 @@ def get_history():
 @app.post("/api/clarifications/{cid}/answer")
 @_in_flow
 @_uses_chat
+@_with_progress
 def answer_clarification(cid: str, payload: ClarificationAnswer):
     """Complete the stored partial plan with the user's values and run it, with no LLM call."""
     try:

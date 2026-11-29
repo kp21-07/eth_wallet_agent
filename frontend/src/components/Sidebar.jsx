@@ -1,18 +1,18 @@
 import { useRef, useState } from "react";
-import { PencilIcon, TrashIcon } from "./Icons.jsx";
+import { Dot, PencilIcon, TrashIcon } from "./Icons.jsx";
 
 // Left column: list of chat sessions + "new" button.
 // Each chat has a rename and a delete icon (shown on hover, and always on the open chat).
 // Rename: the pencil or a double-click on the name; Enter or clicking away saves, Escape cancels.
 // Delete asks first.
 // Drag the right edge to resize it.
-// Each chat has an × (on hover, always on the open one) that asks "delete chat? yes · no"
-// in place. Its messages are removed; its payments stay in the history (privacy page).
+// Deleting removes the chat's messages; its payments stay in the history (privacy page).
+// A pulsing dot marks a chat that is still working on a request (`busy`: id -> true).
 
 const MIN_WIDTH = 140;
 const MAX_WIDTH = 400;
 
-export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete, onRename }) {
+export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete, onRename, busy = {} }) {
   const [width, setWidth] = useState(208);
   const [confirming, setConfirming] = useState(null); // id of the chat asking "delete?"
   const [editing, setEditing] = useState(null); // { id, value }: the chat being renamed
@@ -156,6 +156,11 @@ export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete,
               >
                 {isActive ? "❯ " : "  "}
                 {session.title}
+                {busy[session.id] && (
+                  <span title="working on a request" className="ml-2 inline-flex align-middle">
+                    <Dot className="animate-pulse bg-amber" />
+                  </span>
+                )}
               </button>
               <button
                 onClick={() => startEditing(session)}

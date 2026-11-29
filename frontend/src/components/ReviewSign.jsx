@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
-import { getReview, authorise, reportResult } from "../api.js";
+import { getReview, authorise, reportResult, getProgress } from "../api.js";
 import { sendWithMetaMask } from "../wallet.js";
 import { CheckIcon, XIcon, AlertIcon, EnterIcon, LogoBar } from "./Icons.jsx";
+import { StepList } from "./Progress.jsx";
+
+const POLL_MS = 500; // how often the signing steps are asked for (GET /progress)
 
 // "review & sign" screen (design 02). Opens over the console.
 //
@@ -14,15 +17,39 @@ import { CheckIcon, XIcon, AlertIcon, EnterIcon, LogoBar } from "./Icons.jsx";
 //   1. backend re-checks and returns the exact tx      (authorise)
 //   2. MetaMask shows its popup, signs and broadcasts   (sendWithMetaMask)
 //   3. backend is told the tx hash                      (reportResult)
-export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned }) {
+export default function ReviewSign({ proposalId, sessionId, sessionTitle, onClose, onSigned }) {
   const [review, setReview] = useState(null);
   const [typed, setTyped] = useState("");
   const [suffix, setSuffix] = useState(""); // last 6 characters of an untrusted recipient
   const [showRaw, setShowRaw] = useState(false);
   const [step, setStep] = useState("idle"); // "idle" | "checking" | "metamask"
   const [error, setError] = useState(null);
+  const [payRun, setPayRun] = useState(null); // live signing steps, once the approval layer said yes
 
   const busy = step !== "idle";
+
+  // While signing: follow this payment's steps (wallet, on-chain check, mining). After a failure,
+  // one last read, so the failed step stays on screen next to the error. While signing, only a
+  // run in progress counts: a failed earlier attempt must not show as the current one.
+  useEffect(() => {
+    if (!sessionId || (!busy && !error)) return;
+    let stopped = false;
+    async function poll() {
+      while (!stopped) {
+        const r = await getProgress(sessionId).catch(() => null);
+        if (stopped) return;
+        if (r && r.kind === "payment" && r.proposal === proposalId && (r.state === "running" || !busy)) {
+          setPayRun(r);
+        }
+        if (!busy) return;
+        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      }
+    }
+    poll();
+    return () => {
+      stopped = true;
+    };
+  }, [busy, error, sessionId, proposalId]);
 
   // Load the review data.
   useEffect(() => {
@@ -59,6 +86,7 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
     let inMetaMask = false; // true only while MetaMask is handling the tx
 
     try {
+      setPayRun(null);
       setStep("checking");
       const { tx } = await authorise(proposalId, typed.trim(), suffix.trim());
 
@@ -273,6 +301,13 @@ export default function ReviewSign({ proposalId, sessionTitle, onClose, onSigned
                 {step === "checking" && <span className="text-muted">checking with approval layer…</span>}
                 {step === "metamask" && <span className="text-amber">confirm in MetaMask…</span>}
               </form>
+
+              {/* What is happening to the payment: wallet, on-chain check, mining */}
+              {payRun && (
+                <div className="border-t border-line px-5 py-3">
+                  <StepList steps={payRun.steps} />
+                </div>
+              )}
             </>
           )}
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { getWallet, getSessions, createSession, deleteSession, renameSession, getAccounts } from "./api.js";
+import { getWallet, getSessions, createSession, deleteSession, renameSession, getAccounts, getProgress } from "./api.js";
 import TopBar from "./components/TopBar.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import Console from "./components/Console.jsx";
@@ -26,6 +26,30 @@ export default function App() {
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const [started, setStarted] = useState(false); // backend up and models loaded (or "continue anyway")
+  const [busy, setBusy] = useState({}); // chat id -> true while it works on a request (sidebar dot)
+
+  // A chat is marked busy when it sends a request, and unmarked once its progress says the
+  // request is over. Checked here (not in the chat) so it also clears after switching chats.
+  const markBusy = useCallback((id) => setBusy((old) => ({ ...old, [id]: true })), []);
+  useEffect(() => {
+    const ids = Object.keys(busy);
+    if (ids.length === 0) return;
+    const timer = setInterval(() => {
+      for (const id of ids) {
+        getProgress(id)
+          .catch(() => null)
+          .then((run) => {
+            if (run && run.kind === "request" && run.state === "running") return;
+            setBusy((old) => {
+              const rest = { ...old };
+              delete rest[id];
+              return rest;
+            });
+          });
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [busy]);
   const handleStarted = useCallback(() => setStarted(true), []);
 
   // Load wallet info and the session list once, when the backend is ready.
@@ -88,6 +112,7 @@ export default function App() {
               onNew={handleNewSession}
               onDelete={handleDeleteSession}
               onRename={handleRenameSession}
+              busy={busy}
             />
             {activeId && (
               <Console
@@ -97,6 +122,7 @@ export default function App() {
                 onNewSession={handleNewSession}
                 onNavigate={setPage}
                 onWalletChanged={() => getWallet().then(setWallet)}
+                onBusy={markBusy}
               />
             )}
         </div>

@@ -18,6 +18,13 @@
   --color-blue: #79c0ff;     /* labels from efw */
   --color-red: #f47067;      /* blocked, errors */
   --color-purple: #d2a8ff;   /* "disclosed" events in the audit log */
+
+  /* Work in progress (live request steps): text drifts slowly between grey and amber. */
+  --animate-glow: glow 2.4s ease-in-out infinite;
+  @keyframes glow {
+    0%, 100% { color: var(--color-muted); }
+    50% { color: var(--color-amber); }
+  }
 }
 
 /* Dark page: tells the browser to draw its own controls dark too (the open list of a

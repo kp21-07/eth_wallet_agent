@@ -204,6 +204,36 @@ export function getMessages(sessionId) {
 }
 
 // ---------------------------------------------------------------------
+// GET /api/sessions/{id}/progress
+// What this chat is doing right now (or did last): the newest request or payment, step by
+// step. The UI polls it (~every 0.5 s) while it waits. null = nothing ran since the server started.
+// Response:
+// { "kind": "request",                  // "request" (chat message / form answer) | "payment" (after review)
+//   "proposal": "a41f",                 // payment runs only
+//   "state": "running",                 // running | done | failed
+//   "seconds": 6.2,                     // so far, or in total once finished
+//   "steps": [
+//     { "name": "judge", "label": "Safety check", "state": "done",   // running | done | failed | waiting
+//       "detail": "SAFE", "notes": [], "seconds": 0.9 },
+//     { "name": "agent", "label": "Model is working out what you want", "state": "running",
+//       "detail": "running gemma4:e4b to build a JSON plan …", "notes": [], "seconds": 4.1 } ] }
+// Step names: queue, request, secrets, fetch, external, redact, judge, explain, agent, validate,
+//   clarify, execute, approval, fill, contacts, accounts  ·  payments: checks, wallet, verify, mine
+// "waiting" = stopped without a result yet (e.g. "not mined after 60s — it may still confirm").
+// Details never hold the message text or real addresses.
+//
+// A finished request also leaves its steps on its LAST reply (one trail per request):
+//   "handled": { "state": "done", "seconds": 8.4, "steps": [ ...same as above... ] }
+// For a payment, each signing attempt (POST /result) adds its steps (checks, wallet, verify,
+// mine) to that same trail on the payment card; POST /result answers with the updated
+// "handled". The UI labels it "yet to be signed" while the payment is pending.
+// ---------------------------------------------------------------------
+export function getProgress(sessionId) {
+  if (USE_MOCK) return mock.getProgress(sessionId);
+  return request("GET", "/sessions/" + sessionId + "/progress");
+}
+
+// ---------------------------------------------------------------------
 // POST /api/sessions/{id}/messages
 // Request:  { "text": "pay ravi 0.05 eth" }
 //           { "text": "pay this invoice", "attachment": { "name": "invoice.pdf", "data": "<base64>" } }

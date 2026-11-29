@@ -198,9 +198,72 @@ export function sendMessage(sessionId, text, file = null) {
   if (!history[sessionId]) history[sessionId] = [];
   const userMessage = { type: "user", text: text };
   if (file) userMessage.attachment = { name: file.name, size: file.size };
+  replies[replies.length - 1].handled = { state: "done", seconds: MOCK_TOTAL_SECONDS, steps: mockSteps(Infinity) };
   history[sessionId].push(userMessage, ...replies);
 
-  return later({ replies: replies });
+  // Answer after the simulated steps, so the live progress can be seen (GET /progress).
+  const run = { kind: "request", started: Date.now() };
+  mockRuns[sessionId] = run;
+  return new Promise((resolve) =>
+    setTimeout(() => {
+      run.finished = Date.now();
+      resolve(JSON.parse(JSON.stringify({ replies: replies })));
+    }, MOCK_TOTAL_SECONDS * 1000)
+  );
+}
+
+// ---------------- live progress ----------------
+// The real pipeline's steps, played back: [name, label, detail, seconds].
+const MOCK_STEPS = [
+  ["request", "Request received", "received: 40 chars, 0 attachment(s)", 0.1],
+  ["secrets", "Checking your message for keys or seed phrases", "none found", 0.1],
+  ["redact", "Hiding addresses behind placeholders", "1 new placeholder(s), 1 known this session", 0.1],
+  ["judge", "Safety check", "SAFE", 0.6],
+  ["agent", "Model is working out what you want", "plan received (182 chars)", 1.3],
+  ["validate", "Checking the model's plan", "1 step(s) OK: prepare_eth_transaction", 0.1],
+  ["execute", "Reading from the node / preparing the transaction", "0 read(s) done, 1 unsigned transaction(s) built", 0.3],
+];
+const MOCK_TOTAL_SECONDS = MOCK_STEPS.reduce((sum, step) => sum + step[3], 0);
+const mockRuns = {}; // session id -> { kind, started, finished } or a payment run (fixed steps)
+
+// The steps as they look `elapsed` seconds into the request.
+function mockSteps(elapsed) {
+  const steps = [];
+  let start = 0;
+  for (const [name, label, detail, seconds] of MOCK_STEPS) {
+    if (elapsed < start) break;
+    const done = elapsed >= start + seconds;
+    steps.push({
+      name, label, notes: [],
+      state: done ? "done" : "running",
+      detail: done ? detail : "",
+      seconds: Math.round(10 * (done ? seconds : elapsed - start)) / 10,
+    });
+    start += seconds;
+  }
+  return steps;
+}
+
+export function getProgress(sessionId) {
+  const run = mockRuns[sessionId];
+  if (!run) return Promise.resolve(null);
+  if (run.kind === "payment") return Promise.resolve(JSON.parse(JSON.stringify(run)));
+  const elapsed = ((run.finished || Date.now()) - run.started) / 1000;
+  return Promise.resolve({
+    kind: "request",
+    state: run.finished ? "done" : "running",
+    seconds: Math.round(10 * elapsed) / 10,
+    steps: mockSteps(elapsed),
+  });
+}
+
+// Payment steps (review & sign): set by authorise / reportResult below.
+function mockPaymentStep(name, label, state, detail = "") {
+  return { name, label, state, detail, notes: [], seconds: 0.1 };
+}
+
+function sessionOfProposal(proposalId) {
+  return Object.keys(history).find((sid) => history[sid].some((m) => m.id === proposalId));
 }
 
 function paymentProposal(address, amount) {
@@ -405,21 +468,65 @@ export async function authorise(proposalId, typedAmount, recipientSuffix = "") {
   }
 
   proposalState[proposalId] = "authorised";
+  const sid = sessionOfProposal(proposalId);
+  if (sid) {
+    mockRuns[sid] = {
+      kind: "payment", proposal: proposalId, state: "running", seconds: 0.1,
+      steps: [
+        mockPaymentStep("checks", "Approval layer re-checked the payment", "done",
+          "typed amount, limits, chain, wallet, hash, expiry, single use"),
+        mockPaymentStep("wallet", "Waiting for you to sign in MetaMask", "running"),
+      ],
+    };
+  }
   const review = await getReview(proposalId);
   return { tx: review.tx };
 }
 
+// Like the backend: a finished signing attempt's steps are added to the trail on the payment
+// card (one "how this was handled" per request). Returns the card's updated trail.
+function mergeIntoCard(proposalId, payment) {
+  const sid = sessionOfProposal(proposalId);
+  const card = sid && history[sid].find((m) => m.id === proposalId);
+  if (!card || !payment) return null;
+  const before = card.handled || { seconds: 0, steps: [] };
+  card.handled = {
+    state: payment.state,
+    seconds: before.seconds + payment.steps.length * 0.1,
+    steps: [...before.steps, ...payment.steps],
+  };
+  return card.handled;
+}
+
 // Real backend looks the tx up on-chain first; the mock just says "confirmed".
 export function reportResult(proposalId, result) {
+  const run = mockRuns[sessionOfProposal(proposalId)];
+  const payment = run && run.kind === "payment" && run.proposal === proposalId ? run : null;
   if (!result.tx_hash) {
     proposalState[proposalId] = "pending"; // MetaMask failed: the user can try again
-    return later({ ok: true });
+    if (payment) {
+      payment.state = "failed";
+      payment.steps[1] = mockPaymentStep("wallet", "Waiting for you to sign in MetaMask", "failed",
+        "not signed: " + (result.error || "unknown"));
+    }
+    return later({ ok: true, handled: mergeIntoCard(proposalId, payment) });
   }
   proposalState[proposalId] = "confirmed";
+  if (payment) {
+    payment.state = "done";
+    payment.steps = [
+      payment.steps[0],
+      mockPaymentStep("wallet", "Waiting for you to sign in MetaMask", "done", "signed and sent by MetaMask"),
+      mockPaymentStep("verify", "Checking the sent transaction matches what you authorised", "done",
+        "sender, recipient, amount, data and chain match"),
+      mockPaymentStep("mine", "Waiting for the transaction to be mined", "done", "confirmed in block 12 · fee 0.000042 ETH"),
+    ];
+  }
   return later({
     ok: true,
     status: "confirmed",
     message: "✓ confirmed in block 12 · fee 0.000042 ETH · tx " + shortAddress(result.tx_hash),
+    handled: mergeIntoCard(proposalId, payment),
   });
 }
 
