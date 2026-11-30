@@ -1,5 +1,6 @@
+import Logo from "./Logo.jsx";
 import { useState } from "react";
-import { Dot, LogoBar } from "./Icons.jsx";
+import { Dot } from "./Icons.jsx";
 
 // Top bar, three parts:
 //   left: logo + page tabs   ·   centre: network, address, balance   ·   right: empty
@@ -24,9 +25,7 @@ export default function TopBar({ wallet, page, onNavigate }) {
     <header className="grid grid-cols-1 items-center gap-3 border-b border-line px-5 py-3 md:grid-cols-[1fr_auto_1fr]">
       {/* Left: logo + tabs */}
       <div className="flex items-center gap-5">
-        <span className="flex items-center gap-2 font-bold text-green">
-          <LogoBar /> efw
-        </span>
+        <Logo />
 
         <nav className="flex gap-1">
           {PAGES.map((p) => (

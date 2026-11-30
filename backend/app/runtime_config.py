@@ -9,7 +9,7 @@ and written onto `Config`, so every module that reads `Config.x` sees it from it
     off the machine, trust a different node, or turn off the SSRF block.
   * The safety-check (judge) model is signed, like the spending limits: a weaker judge means
     weaker protection, so it changes only with a MetaMask signature from one of your accounts
-    ("efw judge model", with a version so an old signature can't be replayed). Reset to the
+    ("sawal judge model", with a version so an old signature can't be replayed). Reset to the
     default (the model that was tested) needs no signature.
   * Every value is checked (type, range, allowed choices) when saved AND when loaded, so a value
     edited into the database by hand that is out of range is ignored.
@@ -30,7 +30,8 @@ from .config import Config, _Config
 log = logging.getLogger(__name__)
 
 DEFAULTS = _Config()  # the values from the environment (or config.py's defaults)
-JUDGE_HEADER = "efw judge model"
+JUDGE_HEADER = "sawal judge model"
+OLD_JUDGE_HEADER = "efw judge model"  # signed before the rename: still valid
 SETTING_KEY = "config_overrides"
 JUDGE_KEY = "judge_model_signed"
 
@@ -261,7 +262,7 @@ class RuntimeConfig:
 
     def _verify_judge(self, message: str, signature: str, check_version: bool) -> dict:
         lines = str(message).split("\n")
-        if (len(lines) != 3 or lines[0] != JUDGE_HEADER or not re.fullmatch(r"version: [0-9]+", lines[1])
+        if (len(lines) != 3 or lines[0] not in (JUDGE_HEADER, OLD_JUDGE_HEADER) or not re.fullmatch(r"version: [0-9]+", lines[1])
                 or not lines[2].startswith("model: ")):
             raise ConfigError("the safety-check model message has the wrong format")
         version, model = int(lines[1].split(": ")[1]), _check("judge_model", lines[2][len("model: "):])

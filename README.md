@@ -1,4 +1,6 @@
-# MP2: Access Layer for AI and Ethereum Wallets
+# SAWAL — Secure AI Wallet Access Layer
+
+*sawāl* (सवाल) means "question": SAWAL asks before it acts. MP2: Access Layer for AI and Ethereum Wallets.
 
 ## Overview
 An access layer between an existing open-source LLM and an Ethereum wallet. Users type natural-language requests; the system interprets them, prepares transactions, enforces checks, and executes **only** what the user explicitly authorises — signing always happens in the user's own wallet (MetaMask). Everything runs locally: models (Ollama), chain (Anvil), backend, frontend.
@@ -43,7 +45,7 @@ An access layer between an existing open-source LLM and an Ethereum wallet. User
        "arg_0": "$ACTIVE_WALLET", "arg_1": "<ADDR_1>", "arg_2": "0.1"}}
 ```
 Functions (registry): balances (ETH/wei), gas price (wei/gwei), gas & fee estimates, prepare ETH transfer, transaction details/status, request clarification.
-A person the user names instead of an address ("pay Alice") is written as `"@Alice"`. The app looks it up in the local contact book (a table in `~/.efw/efw.db`). A saved contact is shown with its name and full address for the user to confirm. An unknown name asks for the address and saves it. The model never sees a contact's address.
+A person the user names instead of an address ("pay Alice") is written as `"@Alice"`. The app looks it up in the local contact book (a table in `~/.sawal/sawal.db`). A saved contact is shown with its name and full address for the user to confirm. An unknown name asks for the address and saves it. The model never sees a contact's address.
 
 ---
 
@@ -51,7 +53,7 @@ A person the user names instead of an address ("pay Alice") is written as `"@Ali
 
 | PS requirement | Status |
 |---|---|
-| Users keep control (local models/chain/wallet, no team service, no team-held keys) | ✅ fully local; backend cannot sign; chats, proposals, policy and audit log persist locally (`~/.efw/`) |
+| Users keep control (local models/chain/wallet, no team service, no team-held keys) | ✅ fully local; backend cannot sign; chats, proposals, policy and audit log persist locally (`~/.sawal/`) |
 | Understands the request, asks when unclear | ✅ agent + clarification; missing values asked in one form for the whole plan (one block per step), answered without another model call; conditional requests → clarify · ⏳ live re-run of the 80-case benchmark |
 | Respects permission (explain vs prepare vs sign; matches what was authorised; limits; ongoing permissions) | ✅ review & sign, hash-bound single-use approvals, on-chain verification, receipt check, **spending limits enforced** · ⏳ "explain" mode · ongoing permissions (grants) deliberately left out for now, see Known limitations |
 | Protects private information | ✅ secret gate, placeholders, redacted logs, privacy ledger, audit log, local-only storage (mode 0600) · ⏳ who-sees-what from the real settings, per-request disclosures, written on-chain analysis |
@@ -75,10 +77,10 @@ backend/
     interface.py   EthInterface (web3.py): reads + unsigned EIP-1559 tx building (no signing)
     privacy.py     secret detection, placeholder Redactor, log redaction, safe_fetch
     proposals.py   approval requests (single-use, expiring, action-hash-bound) and clarification forms
-    policy.py      wallet-signed policy (limits enforced at authorise; saved to ~/.efw/policy.json)
+    policy.py      wallet-signed policy (limits enforced at authorise; saved to ~/.sawal/policy.json)
     audit.py       audit log (privacy page)
-    contacts.py    local contact book (name → address) for "pay Alice"; a table in ~/.efw/efw.db
-    db.py          local SQLite store (~/.efw/efw.db): sessions, proposals, clarifications, audit log
+    contacts.py    local contact book (name → address) for "pay Alice"; a table in ~/.sawal/sawal.db
+    db.py          local SQLite store (~/.sawal/sawal.db): sessions, proposals, clarifications, audit log
     llm.py         Ollama client (shared load options, warm-up)
     config.py      all settings, env-overridable
     sysprompts/main.txt   agent system prompt ({{FUNCTION_REGISTRY}} generated)
@@ -158,7 +160,7 @@ Makefile           run targets (anvil/server/frontend) + agent test suite
 | Agent LLM | `gemma4:e4b` via Ollama (local, CPU by default) |
 | Judge LLM | `gemma4:e4b`, the same loaded model (chosen over `llama3.2` by measurement; `JUDGE_MODEL` to change) |
 | Blockchain | Anvil (local, chain id 31337, state persisted in `.anvil/`) |
-| Local storage | SQLite file `~/.efw/efw.db` (chats, proposals, audit log) + signed `~/.efw/policy.json` |
+| Local storage | SQLite file `~/.sawal/sawal.db` (chats, proposals, audit log) + signed `~/.sawal/policy.json` |
 | Wallet / signer | MetaMask (browser extension) — the only component that holds keys |
 | Blockchain interaction | web3.py (reads + unsigned tx building only) |
 
@@ -206,7 +208,7 @@ cd backend
 uv sync                                          # or: python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
 uv run uvicorn app.server:app --port 8000        # waits for "models ready — accepting requests" (~30 s to ~4 min, see RUNNING.md)
 ```
-Useful settings (env vars): `AGENT_MODEL`, `JUDGE_MODEL`, `RPC_URL` (default `http://127.0.0.1:8545`), `ACTIVE_WALLET` (default anvil account #0), `LOG_LEVEL=DEBUG`, `FETCH_ALLOW_HOSTS=localhost:8090` (only for the local invoice demo), `DATA_DB` (default `~/.efw/efw.db`; empty = keep nothing on disk), `POLICY_FILE` (default `~/.efw/policy.json`). The terminal shows a step-by-step log per request (`[s1#3] ▶ judge … ✓ SAFE (0.9s)`).
+Useful settings (env vars): `AGENT_MODEL`, `JUDGE_MODEL`, `RPC_URL` (default `http://127.0.0.1:8545`), `ACTIVE_WALLET` (default anvil account #0), `LOG_LEVEL=DEBUG`, `FETCH_ALLOW_HOSTS=localhost:8090` (only for the local invoice demo), `DATA_DB` (default `~/.sawal/sawal.db`; empty = keep nothing on disk), `POLICY_FILE` (default `~/.sawal/policy.json`). The terminal shows a step-by-step log per request (`[s1#3] ▶ judge … ✓ SAFE (0.9s)`).
 
 ### 5. Frontend
 ```bash
@@ -237,7 +239,7 @@ Results: `backend/tests/results/SUMMARY.md`. What runs when: [backend/tests/READ
 ## Known limitations (current)
 - **No ongoing permissions ("grants")**: every payment is authorised on its own (review & sign + MetaMask), within the signed limits. Standing permissions were removed until they can be built properly (TODO.md, P1); this also means a page or a model can never obtain one.
 - "Block unlimited approvals" does nothing (no token approvals exist), so it is hidden on the settings page (commented out in `Settings.jsx`; still stored in the signed policy). "Only address-book recipients" refuses any recipient that isn't a saved contact, but saving a new contact from a chat form is still allowed while it is on (the user types and saves the address themselves).
-- Local data (`~/.efw/efw.db`, mode 0600) is **not encrypted at rest**: it holds your chats and the addresses you typed. Delete the file to wipe it, or run with `DATA_DB=` to keep nothing on disk. There is no per-chat delete yet.
+- Local data (`~/.sawal/sawal.db`, mode 0600) is **not encrypted at rest**: it holds your chats and the addresses you typed. Delete the file to wipe it, or run with `DATA_DB=` to keep nothing on disk. There is no per-chat delete yet.
 - A recipient taken from a web page must be confirmed by its last 6 characters before signing; an *amount* taken from a page is not gated (spending limits cover it).
 - The judge missed 3/61 attacks on the held-out set (fake chat turns, system-style injection in content, an attack inside a condition); later layers (placeholders, validation, user approval) are the backstop.
 - Conditional or scheduled requests ("if my balance is above X, send Y") are not supported; the agent asks instead.

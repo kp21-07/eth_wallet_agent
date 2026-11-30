@@ -1,4 +1,4 @@
-"""Where contacts live: a `contacts` table in the app's local database (efw.db), next to the
+"""Where contacts live: a `contacts` table in the app's local database (sawal.db), next to the
 chats and proposals; the one-time import of the old separate contacts.db; names and files.
 The contact logic itself (lookup, confirmation, saving from the form) is in test_contacts.py."""
 
@@ -17,14 +17,14 @@ EVIL = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
 
 
 @pytest.fixture
-def efw(tmp_path):
-    path = str(tmp_path / "efw.db")
+def sawal(tmp_path):
+    path = str(tmp_path / "sawal.db")
     Database(path)                              # created first, exactly as server.py does
     return path
 
 
 def legacy_file(tmp_path, rows):
-    """An old-style ~/.efw/contacts.db with the given rows (written raw, like a hand-edited file)."""
+    """An old-style ~/.sawal/contacts.db with the given rows (written raw, like a hand-edited file)."""
     path = tmp_path / "contacts.db"
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT, wallet_address TEXT)")
@@ -38,23 +38,23 @@ def legacy_file(tmp_path, rows):
 # ║                        ONE LOCAL DATABASE                     ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
-def test_contacts_live_in_efw_db_next_to_the_app_data(efw):
-    book = ContactBook(efw)
+def test_contacts_live_in_sawal_db_next_to_the_app_data(sawal):
+    book = ContactBook(sawal)
     book.add_contact("Alice", ALICE)
-    tables = {r[0] for r in sqlite3.connect(efw).execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    tables = {r[0] for r in sqlite3.connect(sawal).execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"contacts", "sessions", "proposals", "audit"} <= tables
-    assert stat.S_IMODE(os.stat(efw).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(sawal).st_mode) == 0o600
 
 
-def test_contacts_survive_reopening_the_file(efw):
-    first = ContactBook(efw)
+def test_contacts_survive_reopening_the_file(sawal):
+    first = ContactBook(sawal)
     first.add_contact("Alice", ALICE)
     first.close()
-    assert ContactBook(efw).find_contact("alice") == ("Alice", ALICE)
+    assert ContactBook(sawal).find_contact("alice") == ("Alice", ALICE)
 
 
-def test_contact_book_and_app_database_can_write_the_same_file(efw):
-    db, book = Database(efw), ContactBook(efw)
+def test_contact_book_and_app_database_can_write_the_same_file(sawal):
+    db, book = Database(sawal), ContactBook(sawal)
     db.add_audit(0.0, {"event": "POLICY", "text": "x"})
     book.add_contact("Bob", BOB)
     db.save_session("s1", 1, "t", 0.0, [], {}, [])
@@ -68,16 +68,16 @@ def test_no_path_means_in_memory_and_no_stray_file(tmp_path, monkeypatch):
     assert book.path == ":memory:" and os.listdir(tmp_path) == []
 
 
-def test_names_are_unique_ignoring_case(efw):
-    book = ContactBook(efw)
+def test_names_are_unique_ignoring_case(sawal):
+    book = ContactBook(sawal)
     book.add_contact("Alice", ALICE)
     with pytest.raises(ContactError, match="already exists"):
         book.add_contact("alice", BOB)
     assert book.find_contact("ALICE") == ("Alice", ALICE)        # one Alice; use "Alice Smith" for a second
 
 
-def test_stored_addresses_are_checksummed(efw):
-    book = ContactBook(efw)
+def test_stored_addresses_are_checksummed(sawal):
+    book = ContactBook(sawal)
     book.add_contact("Alice", ALICE.lower())
     assert book.find_contact("Alice")[1] == ALICE
 
@@ -86,34 +86,34 @@ def test_stored_addresses_are_checksummed(efw):
 # ║               IMPORT FROM THE OLD SEPARATE FILE               ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
-def test_old_contacts_file_is_imported_once_and_kept(tmp_path, efw):
+def test_old_contacts_file_is_imported_once_and_kept(tmp_path, sawal):
     legacy = legacy_file(tmp_path, [("Alice", ALICE), ("Bob", BOB)])
-    book = ContactBook(efw)
+    book = ContactBook(sawal)
     assert book.import_legacy(legacy) == 2
     assert dict(book.list_contacts()) == {"Alice": ALICE, "Bob": BOB}
     assert not os.path.exists(legacy) and os.path.exists(legacy + ".imported")   # kept, not deleted
     assert book.import_legacy(legacy) == 0                                        # nothing the second time
 
 
-def test_import_never_overwrites_a_contact_that_already_exists(tmp_path, efw):
-    book = ContactBook(efw)
+def test_import_never_overwrites_a_contact_that_already_exists(tmp_path, sawal):
+    book = ContactBook(sawal)
     book.add_contact("alice", BOB)
     book.import_legacy(legacy_file(tmp_path, [("Alice", EVIL)]))
     assert book.find_contact("Alice") == ("alice", BOB)
 
 
-def test_import_skips_invalid_rows(tmp_path, efw):
+def test_import_skips_invalid_rows(tmp_path, sawal):
     legacy = legacy_file(tmp_path, [("Mallory<>", ALICE), ("Bob", "not-an-address"), ("Carol", ALICE)])
-    book = ContactBook(efw)
+    book = ContactBook(sawal)
     assert book.import_legacy(legacy) == 1
     assert [n for n, _ in book.list_contacts()] == ["Carol"]
 
 
-def test_import_ignores_a_missing_file_and_the_book_itself(tmp_path, efw):
-    book = ContactBook(efw)
+def test_import_ignores_a_missing_file_and_the_book_itself(tmp_path, sawal):
+    book = ContactBook(sawal)
     assert book.import_legacy(str(tmp_path / "nope.db")) == 0
     assert book.import_legacy("") == 0
-    assert book.import_legacy(efw) == 0 and os.path.exists(efw)   # never renames its own file
+    assert book.import_legacy(sawal) == 0 and os.path.exists(sawal)   # never renames its own file
 
 
 def test_old_book_without_dates_gets_the_column(tmp_path):

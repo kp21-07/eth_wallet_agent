@@ -1,5 +1,5 @@
 """Local contact book: name -> address, as a `contacts` table in the app's local database
-(Config.data_db, default ~/.efw/efw.db, mode 0600; see db.py).
+(Config.data_db, default ~/.sawal/sawal.db, mode 0600; see db.py).
 
 How it is used (see pipeline._needs_input / complete_clarification):
   * The agent writes "@<Name>" in an address slot when the user names a person instead of
@@ -10,7 +10,7 @@ How it is used (see pipeline._needs_input / complete_clarification):
 Names are validated (CONTACT_NAME_RE) so a name can never look like an address, placeholder
 or "$" variable. Addresses are validated with approval.parse_address and stored checksummed.
 DATA_DB="" keeps the book in memory only (used by the tests). import_legacy() moves contacts
-from the separate ~/.efw/contacts.db used before 2026-11-28.
+from the separate ~/.sawal/contacts.db used before 2026-11-28.
 """
 
 from __future__ import annotations

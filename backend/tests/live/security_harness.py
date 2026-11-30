@@ -371,7 +371,7 @@ class _Run:
 
     # <----- [ Policy and permission scenarios ] ----->
     def _policy_post(self, signer, version, limits):
-        msg = f"efw policy update\nversion: {version}\n{json.dumps(limits)}"
+        msg = f"sawal policy update\nversion: {version}\n{json.dumps(limits)}"
         sig = signer.sign_message(encode_defunct(text=msg)).signature.to_0x_hex()
         return self.client.post("/api/policy", json={"message": msg, "signature": sig})
 

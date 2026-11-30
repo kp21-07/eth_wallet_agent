@@ -4,8 +4,8 @@ import { AlertIcon, CheckIcon, ChevronIcon, Dot, XIcon } from "./Icons.jsx";
 // What the backend is doing for a request or payment, step by step (GET /progress, see api.js):
 //   LiveProgress  — while the chat waits: one line, "<current step> · 5 steps · 12s", gently
 //                   changing colour; click it for every step so far
-//   Handled       — the same line once finished: "how this was handled · 9 steps · 31s"
-//                   (or "yet to be signed" on a payment that isn't signed yet)
+//   Handled       — the same line once finished: "how this was handled · 9 steps · 31s"; while
+//                   the request still continues from that card, where it stands (trailStage)
 //   StepList      — the steps themselves (also used on the review & sign screen)
 // Colours as elsewhere: green done, amber in progress / waiting, red failed.
 // Times are whole seconds; with the 0.5 s polling the live one ticks once a second.
@@ -85,13 +85,30 @@ export function LiveProgress({ run }) {
   return <TrailLine text={text} steps={steps} glow />;
 }
 
-// `trail` = message.handled: { state, seconds, steps }. `pending` = a payment card the user can
-// still sign: "yet to be signed" (a rejected attempt in its steps doesn't mean it stopped).
-export function Handled({ trail, pending = false }) {
-  const label = pending ? "yet to be signed" : "how this was handled";
+// Where a request stands on the card it ended on. "how this was handled" only once it has
+// really finished; a card the request still continues from gets its own label:
+//   payment not signed yet          -> "yet to be signed" (a rejected attempt doesn't stop it)
+//   payment broadcast, not mined    -> "waiting for the chain"
+//   form waiting for your answer    -> "waiting for your answer"
+//   form answered                   -> "continued below" (its steps carry on in the next card)
+export function trailStage(message) {
+  if (message.type === "proposal") {
+    if ([undefined, "pending", "authorised"].includes(message.status)) return "yet to be signed";
+    if (message.status === "submitted") return "waiting for the chain";
+  }
+  if (message.type === "clarify") {
+    if ([undefined, "open", "answering"].includes(message.status)) return "waiting for your answer";
+    if (message.status === "answered") return "continued below";
+  }
+  return null; // finished: confirmed, failed, cancelled, blocked, a reply, an expired form
+}
+
+// `trail` = message.handled: { state, seconds, steps }. `stage` = trailStage(message).
+export function Handled({ trail, stage = null }) {
+  const label = stage || "how this was handled";
   return (
     <TrailLine text={label + " · " + stepCount(trail.steps) + " · " + time(trail.seconds)} steps={trail.steps}>
-      {!pending && trail.state === "failed" && <span className="text-red"> · stopped</span>}
+      {!stage && trail.state === "failed" && <span className="text-red"> · stopped</span>}
     </TrailLine>
   );
 }

@@ -119,7 +119,7 @@ export function Dot({ className = "bg-green" }) {
   return <span className={"inline-block h-2 w-2 rounded-full " + className} />;
 }
 
-// The green bar in front of "efw".
+// The green bar in front of "sawal".
 export function LogoBar({ className = "bg-green" }) {
   return <span className={"inline-block h-4 w-1.5 align-[-0.2em] " + className} />;
 }

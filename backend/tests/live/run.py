@@ -13,7 +13,7 @@ At the end every failed case is listed, across all stages.
 
 import os
 
-# Before any app import: the tests never touch the user's real ~/.efw data.
+# Before any app import: the tests never touch the user's real ~/.sawal data.
 os.environ["DATA_DB"] = ""
 os.environ["POLICY_FILE"] = ""
 

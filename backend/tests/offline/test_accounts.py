@@ -108,7 +108,7 @@ def test_primary_rename_change_address_and_remove():
 
 
 def test_an_account_edited_into_the_file_by_hand_is_ignored(tmp_path):
-    path = str(tmp_path / "efw.db")
+    path = str(tmp_path / "sawal.db")
     AccountBook(path).add("main", ANVIL0.address, *account_proof(ANVIL0, "main"))
     import sqlite3
     with sqlite3.connect(path) as conn:                                           # attacker swaps the address

@@ -32,7 +32,7 @@ def _restore_config():
 
 @pytest.fixture
 def db(tmp_path):
-    return Database(str(tmp_path / "efw.db"))
+    return Database(str(tmp_path / "sawal.db"))
 
 
 def make(db):

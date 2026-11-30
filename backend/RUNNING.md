@@ -84,8 +84,8 @@ uv run python -m tests.live.run        # live tests with the real models (= make
 ```
 
 ## What is kept between restarts
-Chats (messages, the `<ADDR_n>` placeholder map, the model's redacted history), proposals and their status (this is also the spending history behind "max per day", so a restart can't reset it), open clarification forms, the audit log, the log-redaction setting and your contacts are saved in `~/.efw/efw.db` (SQLite, mode 0600); the signed policy is in `~/.efw/policy.json`. Keys and seed phrases are never stored (the secret gate withholds them first).
-- Start fresh: stop the backend and delete `~/.efw/efw.db*` (and `~/.efw/policy.json` for default limits).
+Chats (messages, the `<ADDR_n>` placeholder map, the model's redacted history), proposals and their status (this is also the spending history behind "max per day", so a restart can't reset it), open clarification forms, the audit log, the log-redaction setting and your contacts are saved in `~/.sawal/sawal.db` (SQLite, mode 0600); the signed policy is in `~/.sawal/policy.json`. Keys and seed phrases are never stored (the secret gate withholds them first).
+- Start fresh: stop the backend and delete `~/.sawal/sawal.db*` (and `~/.sawal/policy.json` for default limits).
 - Keep nothing on disk: `DATA_DB= uv run uvicorn app.server:app --port 8000`.
 - A proposal you authorised before a restart can still be signed in MetaMask afterwards; one left "submitted" is checked against the chain at startup.
 

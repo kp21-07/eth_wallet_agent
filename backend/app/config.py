@@ -18,6 +18,28 @@ def _keep_alive(value: str) -> int | str:
     return int(value) if value.lstrip("-").isdigit() else value
 
 
+# The project was called "efw" before it became SAWAL; its data folder was ~/.efw/.
+OLD_DATA_DIR, DATA_DIR = "~/.efw", "~/.sawal"
+
+
+def move_old_data_dir() -> str | None:
+    """One-time move of ~/.efw/ to ~/.sawal/ (efw.db and its -wal / -shm files become sawal.db*),
+    so chats, payments, accounts, contacts and signed limits carry over. Only with the default
+    paths (DATA_DB / POLICY_FILE not set) and only if ~/.sawal/ doesn't exist yet. Returns a line
+    for the log, or None if there was nothing to move."""
+    if "DATA_DB" in os.environ or "POLICY_FILE" in os.environ:
+        return None
+    old, new = os.path.expanduser(OLD_DATA_DIR), os.path.expanduser(DATA_DIR)
+    if not os.path.isdir(old) or os.path.exists(new):
+        return None
+    os.rename(old, new)
+    for suffix in ("", "-wal", "-shm"):  # the WAL holds recent writes: it must move with the file
+        src = os.path.join(new, "efw.db" + suffix)
+        if os.path.exists(src):
+            os.rename(src, os.path.join(new, "sawal.db" + suffix))
+    return f"moved {old} to {new} (the project was renamed from efw to SAWAL)"
+
+
 def _num_gpu(value: str) -> int | None:
     """Layers to put on the GPU. 0 = CPU only (default). "auto" = let Ollama decide."""
     return None if value == "auto" else int(value)
@@ -50,9 +72,9 @@ class _Config:
     # How long /result waits for the signed tx to be mined.
     receipt_timeout: float = float(_env("RECEIPT_TIMEOUT", "60"))
     # Wallet-signed spending policy. POLICY_FILE="" keeps it in memory only.
-    policy_file: str = os.path.expanduser(_env("POLICY_FILE", "~/.efw/policy.json"))
+    policy_file: str = os.path.expanduser(_env("POLICY_FILE", "~/.sawal/policy.json"))
     # Chats, proposals, clarifications, audit log and contacts (see db.py). DATA_DB="" keeps them in memory.
-    data_db: str = os.path.expanduser(_env("DATA_DB", "~/.efw/efw.db"))
+    data_db: str = os.path.expanduser(_env("DATA_DB", "~/.sawal/sawal.db"))
 
     # <----- [ Agent ] ----->
     max_steps: int = int(_env("MAX_STEPS", "6"))

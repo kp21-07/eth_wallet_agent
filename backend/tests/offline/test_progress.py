@@ -195,3 +195,17 @@ def test_nothing_yet_unknown_chat_and_deleted_chat(client, monkeypatch, handlers
     client.post("/api/sessions", json={})
     client.delete("/api/sessions/s1")
     assert server.progress.board.get("s1") is None                            # cleared with the chat
+
+
+def test_an_answered_form_hands_its_steps_on_to_the_card_the_request_ends_on(client, monkeypatch, handlers):
+    """A form is a stop in the middle of a request, not its end: after the answer, the payment
+    card's trail holds the steps before the form, then the answer's steps."""
+    [form] = chat(client, monkeypatch, handlers, send("<ADDR_1>", "?"))     # amount missing -> form
+    assert form["type"] == "clarify" and form["handled"]["steps"]
+    before = [s["name"] for s in form["handled"]["steps"]]
+    r = client.post(f"/api/clarifications/{form['id']}/answer", json={"values": {"0.arg_1": TO, "0.arg_2": "0.1"}})
+    card = r.json()["replies"][-1]
+    assert card["type"] == "proposal"
+    steps = [s["name"] for s in card["handled"]["steps"]]
+    assert steps[:len(before)] == before and "fill" in steps[len(before):]   # the whole request, in order
+    assert card["handled"]["seconds"] >= form["handled"]["seconds"]

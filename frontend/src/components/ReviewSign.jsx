@@ -1,8 +1,10 @@
+import Logo from "./Logo.jsx";
 import { useEffect, useState } from "react";
 import { getReview, authorise, reportResult, getProgress } from "../api.js";
 import { sendWithMetaMask } from "../wallet.js";
-import { CheckIcon, XIcon, AlertIcon, EnterIcon, LogoBar } from "./Icons.jsx";
+import { CheckIcon, XIcon, AlertIcon, EnterIcon } from "./Icons.jsx";
 import { StepList } from "./Progress.jsx";
+import { Section } from "./Fields.jsx";
 
 const POLL_MS = 500; // how often the signing steps are asked for (GET /progress)
 
@@ -21,7 +23,6 @@ export default function ReviewSign({ proposalId, sessionId, sessionTitle, onClos
   const [review, setReview] = useState(null);
   const [typed, setTyped] = useState("");
   const [suffix, setSuffix] = useState(""); // last 6 characters of an untrusted recipient
-  const [showRaw, setShowRaw] = useState(false);
   const [step, setStep] = useState("idle"); // "idle" | "checking" | "metamask"
   const [error, setError] = useState(null);
   const [payRun, setPayRun] = useState(null); // live signing steps, once the approval layer said yes
@@ -112,9 +113,7 @@ export default function ReviewSign({ proposalId, sessionId, sessionTitle, onClos
     <div className="fixed inset-0 z-10 flex flex-col bg-bg">
       {/* Header */}
       <header className="flex items-center gap-4 border-b border-line px-5 py-3">
-        <span className="flex items-center gap-2 font-bold text-muted">
-          <LogoBar className="bg-muted" /> efw
-        </span>
+        <Logo muted />
         <span className="text-muted">{sessionTitle}</span>
       </header>
 
@@ -206,12 +205,7 @@ export default function ReviewSign({ proposalId, sessionId, sessionTitle, onClos
 
               {/* Who will see this payment, per party. Older backends only send public / private. */}
               {review.disclosures ? (
-                <Disclosures
-                  rows={review.disclosures}
-                  neverShared={review.never_shared}
-                  showRaw={showRaw}
-                  onToggleRaw={() => setShowRaw(!showRaw)}
-                />
+                <Disclosures rows={review.disclosures} neverShared={review.never_shared} />
               ) : (
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-5 py-4">
                   <span>
@@ -222,17 +216,10 @@ export default function ReviewSign({ proposalId, sessionId, sessionTitle, onClos
                     <span className="text-green">private</span>{" "}
                     <span className="text-muted">{review.private.join(", ")}</span>
                   </span>
-                  <button onClick={() => setShowRaw(!showRaw)} className="ml-auto text-muted underline">
-                    {showRaw ? "hide raw tx" : "raw tx"}
-                  </button>
                 </div>
               )}
 
-              {showRaw && (
-                <pre className="overflow-x-auto border-b border-line px-5 py-4 text-xs text-muted">
-                  {JSON.stringify(review.tx, null, 2)}
-                </pre>
-              )}
+              <RawTx tx={review.tx} />
 
               {/* Typed amount + sign / cancel */}
               <form
@@ -333,35 +320,45 @@ function shortAddress(text) {
 // Colours as on the privacy page: amber = leaves this machine, green = stays on this machine.
 const LEVEL_COLORS = { public: "text-amber", remote: "text-amber", local: "text-green" };
 
-function Disclosures({ rows, neverShared, showRaw, onToggleRaw }) {
+function Disclosures({ rows, neverShared }) {
+  // Collapsible like the settings sections (open by default; the choice is remembered).
+  // Closed, the header still names every party that will see the payment.
+  const parties = [...new Set(rows.map((row) => row.party))].join(" · ");
   return (
     <div className="border-b border-line px-5 py-4">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <span className="text-xs tracking-widest text-muted">WHO WILL SEE THIS</span>
-        <button onClick={onToggleRaw} className="text-muted underline">
-          {showRaw ? "hide raw tx" : "raw tx"}
-        </button>
-      </div>
+      <Section id="review-who-will-see" title="WHO WILL SEE THIS" summary={parties} defaultOpen>
+        <ul className="flex flex-col gap-3">
+          {rows.map((row, i) => (
+            <li key={i} className="flex flex-col gap-0.5 sm:flex-row sm:gap-4">
+              <span className={"shrink-0 sm:w-28 " + (LEVEL_COLORS[row.level] || "text-text")}>{row.party}</span>
+              <div className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
+                <span className="text-xs text-muted">{row.where}</span>
+                <span>{row.sees}</span>
+                <span className="text-xs text-muted">{row.why}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
 
-      <ul className="flex flex-col gap-3">
-        {rows.map((row, i) => (
-          <li key={i} className="flex flex-col gap-0.5 sm:flex-row sm:gap-4">
-            <span className={"shrink-0 sm:w-28 " + (LEVEL_COLORS[row.level] || "text-text")}>{row.party}</span>
-            <div className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
-              <span className="text-xs text-muted">{row.where}</span>
-              <span>{row.sees}</span>
-              <span className="text-xs text-muted">{row.why}</span>
-            </div>
-          </li>
-        ))}
-      </ul>
+        {neverShared && neverShared.length > 0 && (
+          <div className="mt-3 border-t border-line pt-3 text-xs wrap-anywhere">
+            <span className="text-green">never shared</span>{" "}
+            <span className="text-muted">{neverShared.join(" · ")}</span>
+          </div>
+        )}
+      </Section>
+    </div>
+  );
+}
 
-      {neverShared && neverShared.length > 0 && (
-        <div className="mt-3 border-t border-line pt-3 text-xs wrap-anywhere">
-          <span className="text-green">never shared</span>{" "}
-          <span className="text-muted">{neverShared.join(" · ")}</span>
-        </div>
-      )}
+// The exact transaction MetaMask will be asked to sign, as JSON. Collapsible like the section
+// above, closed by default (the comparison columns already show what matters).
+function RawTx({ tx }) {
+  return (
+    <div className="border-b border-line px-5 py-4">
+      <Section id="review-raw-tx" title="RAW TRANSACTION" summary="what MetaMask will sign, as JSON">
+        <pre className="overflow-x-auto text-xs text-muted">{JSON.stringify(tx, null, 2)}</pre>
+      </Section>
     </div>
   );
 }

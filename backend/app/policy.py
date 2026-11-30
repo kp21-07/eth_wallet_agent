@@ -6,11 +6,11 @@ Enforced in server.py at proposal time, on the review screen and at authorise (t
 Saved as message + signature and re-verified on load.
 
 Two kinds of signed message:
-  * account limits ("efw account limits"): max per transaction and max per 24 h for ONE of your
+  * account limits ("sawal account limits"): max per transaction and max per 24 h for ONE of your
     accounts, signed by that account. An account that never signed any uses DEFAULT_ACCOUNT.
-  * shared settings ("efw policy update"): an optional total per 24 h across all accounts, the
+  * shared settings ("sawal policy update"): an optional total per 24 h across all accounts, the
     typed-confirmation threshold and the two switches; signed by any of your accounts.
-The older one-wallet message ("efw policy update" with per_tx / daily in it) is still accepted:
+The older one-wallet message ("sawal policy update" with per_tx / daily in it) is still accepted:
 its amounts become the limits of the account that signed it.
 
 only_address_book: a payment is allowed only if its recipient is a saved contact or one of your
@@ -36,8 +36,14 @@ from decimal import Decimal
 from eth_account import Account
 from eth_account.messages import encode_defunct
 
-HEADER = "efw policy update"           # shared settings (and the old one-wallet format)
-ACCOUNT_HEADER = "efw account limits"  # one account's amounts
+HEADER = "sawal policy update"           # shared settings (and the old one-wallet format)
+ACCOUNT_HEADER = "sawal account limits"  # one account's amounts
+# Signed before the project was renamed from "efw": still valid, so nobody has to re-sign.
+OLD_HEADERS = {HEADER: "efw policy update", ACCOUNT_HEADER: "efw account limits"}
+
+
+def _is_header(line: str, header: str) -> bool:
+    return line in (header, OLD_HEADERS[header])
 ETH_RE = re.compile(r"(0|[1-9][0-9]{0,6})(\.[0-9]{1,18})?")
 
 ACCOUNT_FIELDS = ("per_tx_max_eth", "daily_max_eth")
@@ -179,7 +185,7 @@ class PolicyStore:
     def _verify(self, message: str, signature: str) -> dict:
         """-> {"kind": "shared"|"legacy"|"account", "version", "limits", "signer", "account"?}"""
         lines = message.split("\n")
-        if len(lines) == 3 and lines[0] == HEADER and re.fullmatch(r"version: [0-9]+", lines[1]):
+        if len(lines) == 3 and _is_header(lines[0], HEADER) and re.fullmatch(r"version: [0-9]+", lines[1]):
             version, limits = int(lines[1].split(": ")[1]), _parse_json(lines[2])
             if set(limits) == set(LEGACY_FIELDS):
                 kind = "legacy"
@@ -199,7 +205,7 @@ class PolicyStore:
             if not self._may_sign(signer):
                 raise PolicyError("policy must be signed by one of your accounts", 403)
             return {"kind": kind, "version": version, "limits": limits, "signer": signer}
-        if (len(lines) == 4 and lines[0] == ACCOUNT_HEADER and lines[1].startswith("account: ")
+        if (len(lines) == 4 and _is_header(lines[0], ACCOUNT_HEADER) and lines[1].startswith("account: ")
                 and re.fullmatch(r"version: [0-9]+", lines[2])):
             account = lines[1][len("account: "):]
             limits = _check_account_limits(_parse_json(lines[3]))

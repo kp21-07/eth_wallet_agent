@@ -234,8 +234,8 @@ def test_disclosures_survive_a_restart(tmp_path):
     from app.audit import AuditLog
     from app.db import Database
     record = {"party": "node", "where": "127.0.0.1:8545", "level": "local", "seen": ["your address"]}
-    AuditLog(Database(str(tmp_path / "efw.db"))).add("DISCLOSED", "s1", "node line", disclosed=[record])
-    [entry] = AuditLog(Database(str(tmp_path / "efw.db"))).entries()
+    AuditLog(Database(str(tmp_path / "sawal.db"))).add("DISCLOSED", "s1", "node line", disclosed=[record])
+    [entry] = AuditLog(Database(str(tmp_path / "sawal.db"))).entries()
     assert entry["disclosed"] == [record]
 
 

@@ -66,10 +66,23 @@ let nextId = 1;
 const mockStarted = Date.now();
 
 export function getHealth() {
-  const seconds = Math.round((Date.now() - mockStarted) / 1000);
-  const ready = Date.now() - mockStarted > 2000;
-  return later({ ready: ready, models: ready ? "ready" : "warming", seconds: seconds,
-    agent_model: "gemma4:e4b", judge_model: "gemma4:e4b" });
+  const elapsed = (Date.now() - mockStarted) / 1000;
+  const ready = elapsed > 2;
+  // The same three steps as the backend; here they take 0.5 s, 0.5 s and 1 s.
+  const plan = [
+    ["load", "Loading gemma4:e4b into memory", 0, 0.5],
+    ["judge", "Safety check reads its instructions", 0.5, 1],
+    ["agent", "Assistant reads its instructions (about 5,000 tokens)", 1, 2],
+  ];
+  const steps = plan
+    .filter(([, , from]) => elapsed >= from)
+    .map(([name, label, from, to]) => ({
+      name, label, detail: "", notes: [],
+      state: elapsed >= to ? "done" : "running",
+      seconds: Math.round(10 * (Math.min(elapsed, to) - from)) / 10,
+    }));
+  return later({ ready: ready, models: ready ? "ready" : "warming", seconds: Math.round(elapsed),
+    agent_model: "gemma4:e4b", judge_model: "gemma4:e4b", steps: steps, model_loaded: elapsed >= 0.5 });
 }
 
 export function retryStartup() {
@@ -314,6 +327,20 @@ export function answerClarification(clarificationId, values) {
   if (question) Object.assign(question, { status: "answered", values: values });
 
   const replies = [paymentProposal(address, amount)];
+  // Like the backend: the form was a stop in the middle of the request, so the card it ends on
+  // gets the steps before the form, then the answer's steps (the form says "continued below").
+  if (question && question.handled) {
+    const answerSteps = [
+      { name: "fill", label: "Applying your answers", detail: "2 field(s)", state: "done", notes: [], seconds: 0.1 },
+      { name: "execute", label: "Reading from the node / preparing the transaction", detail: "1 step", state: "done", notes: [], seconds: 0.3 },
+      { name: "approval", label: "Ready for your review", detail: "", state: "done", notes: [], seconds: 0 },
+    ];
+    replies[replies.length - 1].handled = {
+      state: "done",
+      seconds: Math.round(10 * (question.handled.seconds + 0.4)) / 10,
+      steps: [...question.handled.steps, ...answerSteps],
+    };
+  }
   history[sessionId].push(...replies);
   return later({ replies: replies });
 }
@@ -408,6 +435,27 @@ function mockDisclosures(p) {
     });
   }
   return rows;
+}
+
+// Same sentences as the backend's _explanation() (server.py), from the mock proposal.
+function mockExplanation(p) {
+  const name = contactNameFor(p.to_address);
+  const to = (name || shortAddress(p.to_address)) + (name ? " (" + shortAddress(p.to_address) + ")" : " (not in your address book)");
+  const lines = [
+    "Sends " + p.amount + " ETH from main (" + shortAddress(WALLET_ADDRESS) + ") to " + to + ", once.",
+    "Network fee: at most 0.000042 ETH, paid on top of the amount.",
+    "Public on anvil, forever: your address, the recipient, the amount and the time. Nothing else is attached (the data field is empty).",
+  ];
+  if (p.tainted) {
+    lines.push("The recipient was taken from " + p.tainted_source + " (untrusted): type its last 6 characters below to confirm it.");
+  }
+  return lines;
+}
+
+export function getExplanation(proposalId) {
+  const p = proposals[proposalId];
+  if (!p) return Promise.reject(new Error("unknown proposal " + proposalId));
+  return later({ id: p.id, explanation: mockExplanation(p) });
 }
 
 export function getReview(proposalId) {
@@ -533,7 +581,7 @@ export function reportResult(proposalId, result) {
 // ---------------- permissions & limits ----------------
 
 let policy = {
-  file: "~/.efw/policy.json",
+  file: "~/.sawal/policy.json",
   version: 3,
   limits: {
     per_tx_max_eth: "0.10",
@@ -563,7 +611,7 @@ export async function savePolicy(message, signature) {
   if (!signature.startsWith("0x")) throw new Error("missing signature");
   if (version !== policy.version + 1) throw new Error("policy version out of date — reload the page");
 
-  if (lines[0] === "efw account limits") {
+  if (lines[0] === "sawal account limits") {
     const address = lines[1].replace("account: ", "").toLowerCase();
     const account = accounts.find((a) => a.address.toLowerCase() === address);
     if (account) account.limits = JSON.parse(lines[3]);
@@ -671,8 +719,8 @@ function configResponse() {
     judge_version: judgeVersion,
     judge_signed_by: configValues.judge_model !== CONFIG_DEFAULTS.judge_model ? WALLET_ADDRESS : null,
     max_page_chars: { 8192: 6576, 16384: 31152, 32768: 80304 },
-    read_only: { ollama_url: "http://localhost:11434", rpc_url: "http://127.0.0.1:8545", data_db: "~/.efw/efw.db",
-      policy_file: "~/.efw/policy.json", fetch_allow_hosts: "" },
+    read_only: { ollama_url: "http://localhost:11434", rpc_url: "http://127.0.0.1:8545", data_db: "~/.sawal/sawal.db",
+      policy_file: "~/.sawal/policy.json", fetch_allow_hosts: "" },
     ollama_num_parallel: null,
     load_errors: [],
   });

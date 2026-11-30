@@ -1,11 +1,16 @@
+import Logo from "./Logo.jsx";
 import { useEffect, useRef, useState } from "react";
 import { getHealth, retryStartup } from "../api.js";
-import { AlertIcon, LogoBar } from "./Icons.jsx";
+import { AlertIcon } from "./Icons.jsx";
+import { StepList } from "./Progress.jsx";
 
 // Loading screen shown until the backend is up and the local models are loaded.
 // Polls GET /api/health every second:
 //   no answer        "starting the backend…"   (after 15 s: how to start it)
-//   models warming   "loading the AI models"   with a timer (minutes on a cold CPU start)
+//   models warming   "loading the AI models"   with a timer and the steps: load the model, the
+//                    safety check reads its instructions, the assistant reads its (~5k tokens:
+//                    minutes on a CPU after the model was unloaded). Once the model is in memory,
+//                    "continue anyway" opens the app; the first message then waits for the rest.
 //   models failed    the problem + the command that fixes it, "try again" / "continue anyway"
 // Calls onReady() once the models are ready (or the user continues anyway).
 
@@ -68,8 +73,8 @@ export default function Startup({ onReady }) {
   return (
     <main className="flex h-screen items-center justify-center px-4">
       <div className="flex w-full max-w-md flex-col gap-5 rounded-md border border-line bg-panel p-6">
-        <div className="flex items-center gap-2 font-bold text-green">
-          <LogoBar /> efw
+        <div>
+          <Logo />
         </div>
 
         {!health && (
@@ -85,11 +90,24 @@ export default function Startup({ onReady }) {
 
         {warming && (
           <Step title="loading the AI models…" time={clock(health.seconds)}>
+            {health.steps && health.steps.length > 0 && (
+              <div className="rounded border border-line bg-bg px-3 py-2">
+                <StepList steps={health.steps} />
+              </div>
+            )}
             <p className="text-xs text-muted">
               Assistant <span className="text-text">{health.agent_model}</span> and safety check{" "}
-              <span className="text-text">{health.judge_model}</span> run on this machine. The first start
-              after booting can take a few minutes on a CPU; later starts are faster.
+              <span className="text-text">{health.judge_model}</span> run on this machine. After the model was
+              unloaded, reading the assistant's instructions takes a few minutes on a CPU; later starts take seconds.
             </p>
+            {health.model_loaded && (
+              <p className="text-xs text-muted">
+                <button onClick={onReady} className="text-text underline hover:text-green">
+                  continue anyway
+                </button>{" "}
+                — the app works now; your first message waits until this is done.
+              </p>
+            )}
           </Step>
         )}
 

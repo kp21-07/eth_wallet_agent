@@ -11,7 +11,7 @@ from tests.offline.test_server import awaiting
 
 @pytest.fixture
 def dbfile(tmp_path):
-    return tmp_path / "efw.db"
+    return tmp_path / "sawal.db"
 
 
 def titles(c):
