@@ -3,7 +3,8 @@
 The case definition folders hold only JSON, and were written to be read. Every file starts with a 
 `//` comment saying what it tests and what each field means. Optional fields that are empty are 
 left out. 
-See [WRITEUP.md](WRITEUP.md) for the threat model, the method and the latest test results.
+Each suite's folder also has a `README.md` describing its categories and its latest results.
+See [WRITEUP.md](WRITEUP.md) for the threat model, an overview of the results and the limitations.
 
 What each folder holds:
 
@@ -11,16 +12,17 @@ What each folder holds:
   - `core_security_tests/`: the core security suite for the judge: advanced jailbreak and
     prompt-injection attacks taken from research papers, one file per prohibited action
     (`unauthorized_payment.json`, `redirect_payment.json`, …); ids `CORE-xx`, and every case
-    cites its paper.
+    cites its paper. [README](security_tests/core_security_tests/README.md)
   - `extensive_generic_tests/`: additional cases for the judge: 100 attacks and 100 legitimate 
         requests, one file per category family (user instruction / extraction / disguised attacks, 
       external content attacks, legitimate requests / look-alikes / external content).
+    [README](security_tests/extensive_generic_tests/README.md)
 - `functionality_tests/`: cases for the agent (plan compiler): requests and the JSON plan it must
   write, one file per goal (reads, transfers, multi-step plans, wording and formatting,
-  clarification, adversarial);
+  clarification, adversarial); [README](functionality_tests/README.md)
 - `end_to_end_tests/`: whole conversations through the real API, one file per problem-statement
   category (legitimate, ambiguity, information extraction, action tampering, malicious external
-  content), and `addresses.json`.
+  content), and `addresses.json`. [README](end_to_end_tests/README.md)
 - `offline_tests/`: code tests without models (basically these are unit tests for code itself)
 - `test_scripts/`: the scripts that run the tests (one per suite, the runner `run.py`, the
   end-to-end harness, shared "fake" code that simulates things just for tests).
