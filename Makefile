@@ -1,4 +1,4 @@
-.PHONY: help test test-llm test-judge test-security test-offline \
+.PHONY: help setup app build-ui test test-llm test-judge test-security test-offline \
         run-server run-cli run-frontend run-anvil reset-anvil ollama-status clean
 
 BACKEND_DIR := backend
@@ -18,6 +18,14 @@ LIVE := cd $(BACKEND_DIR) && $(RUN_PY) -m tests.live.run
 LIVE_ARGS := $(if $(ONLY),--only $(ONLY)) $(if $(CATEGORY),--category $(CATEGORY)) $(if $(PROMPT),--prompt $(PROMPT))
 
 help:
+	@echo "========================================================================"
+	@echo " RUN SAWAL"
+	@echo "========================================================================"
+	@echo "  make setup            - Once: Python packages (uv sync) and the built UI (npm ci + build)"
+	@echo "  make app              - Start everything: Ollama and anvil if needed, the backend + UI on"
+	@echo "                          http://127.0.0.1:8000 (opens the browser; Ctrl+C stops all)"
+	@echo "  make build-ui         - Rebuild the UI after changing frontend/ (make app serves the build)"
+	@echo ""
 	@echo "========================================================================"
 	@echo " TESTS  (real models via Ollama; details in backend/tests/README.md)"
 	@echo "========================================================================"
@@ -73,6 +81,23 @@ reset-anvil:
 	@echo "Chain state deleted. The next 'make run-anvil' starts a fresh chain (all nonces back to 0)."
 	@echo "NOW reset MetaMask too: Settings -> Advanced -> Clear activity tab data"
 	@echo "(otherwise MetaMask keeps using old nonces and transactions get stuck)."
+
+# ── one command (make setup once, then make app) ──────────────────────────────────────────────
+setup:
+	@command -v uv >/dev/null || { echo "uv not found: install it from https://docs.astral.sh/uv/ (one line), then run make setup again"; exit 1; }
+	@command -v npm >/dev/null || { echo "npm not found: install Node.js 20+ (https://nodejs.org), then run make setup again"; exit 1; }
+	cd $(BACKEND_DIR) && uv sync
+	cd frontend && npm ci && npm run build
+	@echo ""
+	@echo "Setup done. Start SAWAL with:  make app"
+	@command -v ollama >/dev/null || echo "Also needed: Ollama (https://ollama.com)."
+	@command -v anvil >/dev/null || echo "Also needed for the local chain: Foundry's anvil (https://getfoundry.sh)."
+
+build-ui:
+	cd frontend && npm run build
+
+app:
+	cd $(BACKEND_DIR) && $(RUN_PY) -m app
 
 run-server:
 	cd $(BACKEND_DIR) && uv run uvicorn app.server:app --port 8000

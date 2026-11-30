@@ -76,6 +76,10 @@ class _Config:
     # Chats, proposals, clarifications, audit log and contacts (see db.py). DATA_DB="" keeps them in memory.
     data_db: str = os.path.expanduser(_env("DATA_DB", "~/.sawal/sawal.db"))
 
+    # Host names the API answers to (TrustedHostMiddleware in server.py): blocks DNS rebinding.
+    allowed_hosts: tuple = tuple(h.strip() for h in _env("ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",")
+                                 if h.strip())
+
     # <----- [ Agent ] ----->
     max_steps: int = int(_env("MAX_STEPS", "6"))
     max_history_turns: int = int(_env("MAX_HISTORY_TURNS", "3"))  # user+assistant pairs

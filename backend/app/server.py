@@ -24,6 +24,8 @@ from functools import wraps
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.exception_handlers import http_exception_handler
 from pydantic import BaseModel
 from web3 import HTTPProvider, Web3
@@ -291,11 +293,16 @@ async def lifespan(_app):
 
 
 app = FastAPI(
-    title="Ethereum AI Access Layer API",
+    title="SAWAL API (Secure AI Wallet Access Layer)",
     description="Runs the judge/LLM pipeline, stores proposals, and verifies what the wallet signed.",
     version="0.2.0",
     lifespan=lifespan,
 )
+
+# Only requests addressed to this machine by name: a website can't reach the API through DNS
+# rebinding (its own domain re-pointed at 127.0.0.1 would send its own name as the Host). The
+# backend listens on 127.0.0.1 only; ALLOWED_HOSTS can add names (comma-separated).
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(Config.allowed_hosts))
 
 
 @app.exception_handler(HTTPException)
@@ -1856,3 +1863,16 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
     log.info("[clarification %s] → sent %d reply message(s): %s", cid, len(replies),
              ", ".join(r["type"] for r in replies))
     return {"replies": replies}
+
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                     THE UI (make app)                         ║
+# ╚═══════════════════════════════════════════════════════════════╝
+# The built React app (frontend/dist, made by `make setup`) is served at / next to /api, so one
+# process and one port do everything: http://127.0.0.1:8000. Mounted last, so every /api route
+# above wins. Without a build (development with Vite on :5173) nothing is mounted.
+
+UI_DIST = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                       "frontend", "dist")
+if os.path.isfile(os.path.join(UI_DIST, "index.html")):
+    app.mount("/", StaticFiles(directory=UI_DIST, html=True), name="ui")

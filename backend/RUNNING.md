@@ -1,5 +1,28 @@
 # Running the full stack locally
 
+## One command (recommended)
+
+```bash
+make setup     # once: Python packages (uv sync) and the built UI (npm ci + build); needs uv and Node
+make app       # every time: opens http://127.0.0.1:8000 — Ctrl+C stops everything it started
+```
+
+`make app` (= `cd backend && uv run python -m app`, which also works on Windows without make):
+- checks the UI is built (else: run `make setup`) and port 8000 is free (`PORT=8001 make app` for another)
+- **Ollama**: uses it if it answers; else starts `ollama serve` with `OLLAMA_NUM_PARALLEL=2` (log:
+  `~/.sawal/ollama.log`). A model that isn't downloaded is pulled only after you say yes.
+- **chain**: uses the node at `RPC_URL` if it answers; else starts `anvil --state .anvil/state.json`
+  (the same file as `make run-anvil`; log: `~/.sawal/anvil.log`)
+- starts the backend on 127.0.0.1 only, which also serves the UI; opens the browser (`NO_BROWSER=1`:
+  just print the address). The loading screen covers the model warm-up: seconds when Ollama still
+  has the model, a few minutes on a cold CPU start ("continue anyway" once the model is loaded).
+- Ctrl+C: stops the backend, then only what it started; anvil gets SIGINT, so it saves the chain.
+
+After changing `frontend/`, run `make build-ui` (or develop with Vite: `make run-frontend`, below).
+The API only answers to `localhost` / `127.0.0.1` (DNS-rebinding protection; `ALLOWED_HOSTS` adds names).
+
+## By hand (development)
+
 Four processes, each in its own terminal. Nothing here holds a private key; MetaMask signs.
 
 ```bash

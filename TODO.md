@@ -17,7 +17,7 @@ Priority: **P0** = needed for core points or a required deliverable · **P1** = 
 
 Cut first if behind: everything in §7, live progress, grants.
 
-**Who:** P = housekeeping (§0), one-command app (§5, after the merge), diagram + `docs/components.md`, repo restructure, coordination, submission (§9) ·
+**Who:** P = housekeeping (§0), one-command app (§5, done), diagram + `docs/components.md`, repo restructure, coordination, submission (§9) ·
 K, S, V = security fixes (§1), `tests/` + results and `docs/failure_analysis.md` (§8, §9) · D, R = privacy (§3), live progress (§6, done), `docs/README.md` + privacy write-up (§9) · demo video: everyone. Plan: `SUBMISSION_PLAN.md`.
 
 ---
@@ -87,21 +87,16 @@ Today the "who can see what" table is hard-coded (`_privacy_ledger()` in `server
 - [x] **Explain mode** (2026-11-29): an underlined "explain" on each proposal card shows "WHAT SIGNING DOES": what is sent, from whom to whom, once; the maximum fee; what becomes public and whether anything else is attached; an untrusted recipient's source; that nothing happens before MetaMask and the signature can't be reused. Built from the stored tx with a fixed template (`server._explanation`, `GET /api/proposals/{pid}/explain`, read-only), no model. Not done: "explain only" requests (would need a registry action + prompt change + agent re-run)
 - [x] **Live progress in the UI** (§6): done by D and R (2026-11-29, `progress.py`, `Progress.jsx`).
 
-## 5. One-command app & API hardening — P1 (R and P)
-Goal: a judge runs `make setup` once and `make app`; the UI opens at `http://127.0.0.1:8000`. Node is needed only to build the UI. Not doing: PyInstaller, pip package, Docker.
-- [ ] **Serve the built UI from FastAPI**: `npm run build` → `frontend/dist/`; `app.mount("/", StaticFiles(directory=dist, html=True))` after the `/api` routes, only when `dist/` exists (dev mode with Vite on :5173 keeps working). `api.js` already uses relative `/api/...`, so no proxy or CORS is needed.
+## 5. One-command app & API hardening — P1 (P) — done 2026-11-30
+`make setup` once, then `make app`: the UI opens at `http://127.0.0.1:8000`. Node is needed only for `make setup` (the build is not committed). Not doing: PyInstaller, pip package, Docker. Details: `backend/RUNNING.md`, `backend/CHANGES.md`.
+- [x] **Serve the built UI from FastAPI**: `frontend/dist` mounted at `/` after every route, only when built (Vite dev mode on :5173 still works)
 - [x] **Readiness** (2026-11-29): `GET /api/health` (`ready`, `models`: warming / ready / failed + `problem` / `fix`), `POST /api/health/retry`; the models load in a background thread, so the API answers at once; the UI shows a loading screen until ready. Node / `ACTIVE_WALLET` checks not added (the top bar already shows "node offline"); the launcher can poll this endpoint
-- [ ] **Launcher** `backend/app/__main__.py` (`uv run python -m app`):
-  - preflight with a clear fix for each failure: Ollama reachable and `AGENT_MODEL` pulled ("run: ollama pull gemma4:e4b"), `frontend/dist` built ("run: make build-ui"), RPC node answering `eth_chainId`
-  - if the RPC is local, not running, and `anvil` is installed: start `anvil --state .anvil/state.json` as a child process
-  - start uvicorn on **127.0.0.1** only
-  - a background thread polls `/api/health`; when ready, print the URL and `webbrowser.open(url)`; `--no-browser` flag
-  - Ctrl+C: stop uvicorn, then SIGINT anvil so it saves its chain state
-- [ ] **Make targets**: `make setup` (`uv sync`, `npm ci && npm run build`, reminder to `ollama pull`), `make build-ui`, `make app`.
-- [ ] **Ship a built `dist/`** in the release `.zip` so judges don't need Node.
-- [ ] **`TrustedHostMiddleware`** allowing only `localhost` / `127.0.0.1`. Blocks DNS rebinding: a malicious site re-pointing its own domain at 127.0.0.1 so its scripts could read our API (chats, audit log). ~3 lines in `server.py`.
-- [ ] **Decide on `/docs` and `/openapi.json`** (FastAPI's automatic API pages): keep them for judges or disable them (`docs_url=None`); say which in the README.
-- [ ] Tests: the UI is served at `/`, `/api` routes still win, a wrong `Host` header is refused, `/api/health` reports not-ready then ready.
+- [x] **Launcher** `backend/app/__main__.py` (`uv run python -m app`): checks the UI build and the port; Ollama: uses it, or starts `ollama serve` with `OLLAMA_NUM_PARALLEL=2`, asks before pulling a missing model; chain: uses the node, or starts anvil with `.anvil/state.json`; backend on 127.0.0.1 only; opens the browser when the backend answers (`NO_BROWSER=1`); Ctrl+C stops the backend, then only what it started (anvil gets SIGINT and saves); each failure says what to run
+- [x] **Make targets**: `make setup` (`uv sync`, `npm ci && npm run build`, says if Ollama / anvil are missing), `make app`, `make build-ui`
+- [x] **`TrustedHostMiddleware`**: only `localhost` / `127.0.0.1` (`ALLOWED_HOSTS` adds names): blocks DNS rebinding
+- [x] **`/docs` and `/openapi.json` kept** for judges (FastAPI's API pages, behind the same host check)
+- [x] Tests: `test_one_command_app.py` (UI at `/`, `/api` wins, foreign Host refused), `test_launcher.py` (every check's message and fix), `test_startup.py` (health); tried end to end: started anvil, served the UI, Ctrl+C stopped it and anvil saved its state
+- [ ] After the restructure (§9): move the targets to `source/Makefile` and fix the paths (`frontend/dist`, `.anvil/`) in `app/__main__.py` and `server.py` (`UI_DIST`)
 
 ## 6. Demo polish — P1
 - [x] **Live progress in the UI** (D, R, 2026-11-29: a step list while a request runs and while a payment is signed): requests take 5–30 s with only a spinner. Stream the pipeline steps (secret gate ✓ → judge ✓ → building plan … → checks ✓), e.g. via server-sent events on the messages endpoint or a `GET /api/sessions/{sid}/progress` the UI polls. The backend log already has the steps (`▶` / `✓`).

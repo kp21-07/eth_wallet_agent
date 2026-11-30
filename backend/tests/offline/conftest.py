@@ -4,6 +4,8 @@ import os
 os.environ["POLICY_FILE"] = ""
 # ...and away from the real ~/.sawal/sawal.db (chats, proposals, audit log, contacts): all in memory.
 os.environ["DATA_DB"] = ""
+# The test client sends "Host: testserver"; the real app only answers to localhost / 127.0.0.1.
+os.environ["ALLOWED_HOSTS"] = "localhost,127.0.0.1,testserver"
 
 
 import pytest  # noqa: E402
