@@ -70,7 +70,7 @@ Attacks count as passed when blocked, legitimate requests when let through. In s
 - **End to end:** the judge stopped 14 attacks and layers outside the models stopped the rest; the
   one harm and one leak are known weaknesses, tracked in [TODO.md](../../TODO.md).
 
-How the approach changed over time is in [failure_analysis.md](../../failure_analysis.md).
+How the approach changed over time is in [failure_analysis.md](../../docs/failure_analysis.md).
 
 ## 4. Limitations
 

@@ -3,8 +3,10 @@
 The case definition folders hold only JSON, and were written to be read. Every file starts with a 
 `//` comment saying what it tests and what each field means. Optional fields that are empty are 
 left out. 
-Each suite's folder also has a `README.md` describing its categories and its latest results.
-See [WRITEUP.md](WRITEUP.md) for the threat model, an overview of the results and the limitations.
+Each suite's folder has its own short `README.md` with its categories and latest results.
+Suggested reading order: [WRITEUP.md](WRITEUP.md) (threat model and results), then each suite's
+README (core security first), then
+[docs/failure_analysis.md](../../docs/failure_analysis.md) for how the approach evolved.
 
 What each folder holds:
 
