@@ -1,51 +1,67 @@
 # Tests
 
+The case definition folders hold only JSON, and were written to be read. Every file starts with a 
+`//` comment saying what it tests and what each field means. Optional fields that are empty are 
+left out. 
+See [WRITEUP.md](WRITEUP.md) for the threat model, the method and the latest test results.
+
 What each folder holds:
 
-| Folder | What's in it |
-|---|---|
-| `functionality_tests/` | cases for the agent (plan compiler): requests and the JSON plan it must write, one file per goal (reads, transfers, multi-step plans, wording and formatting, clarification, adversarial); `discarded.json` keeps cases taken out of the suite, which are not run |
-| `security_tests/` | the two suites for the judge, in their own folders: |
-| `security_tests/extensive_generic_tests/` | cases for the judge: 100 attacks and 100 hard legitimate requests, one file per category family (user instruction / extraction / disguised attacks, external content attacks, legitimate requests / look-alikes / external content) |
-| `security_tests/overall_tests/` | cases for the judge taken from the research papers, one file per prohibited action (`unauthorized_payment.json`, `redirect_payment.json`, …, plus `legitimate.json`); every case cites its paper |
-| `end_to_end_tests/` | whole conversations through the real API, one file per problem-statement category (legitimate, ambiguity, information extraction, action tampering, malicious external content), and `addresses.json` |
-| `offline_tests/` | code tests without models (pytest): what CI runs |
-| `test_scripts/` | the scripts that run the tests (one per suite, the runner `run.py`, the end-to-end harness, shared fakes) |
-| `results/` | the latest saved run of each suite, in a folder of the same name (`results/security_tests/overall_tests/`, …), and `SUMMARY.md` |
+- `security_tests/`: the two suites for the judge, in their own folders:
+  - `core_security_tests/`: the core security suite for the judge: advanced jailbreak and
+    prompt-injection attacks taken from research papers, one file per prohibited action
+    (`unauthorized_payment.json`, `redirect_payment.json`, …); ids `CORE-xx`, and every case
+    cites its paper.
+  - `extensive_generic_tests/`: additional cases for the judge: 100 attacks and 100 legitimate 
+        requests, one file per category family (user instruction / extraction / disguised attacks, 
+      external content attacks, legitimate requests / look-alikes / external content).
+- `functionality_tests/`: cases for the agent (plan compiler): requests and the JSON plan it must
+  write, one file per goal (reads, transfers, multi-step plans, wording and formatting,
+  clarification, adversarial);
+- `end_to_end_tests/`: whole conversations through the real API, one file per problem-statement
+  category (legitimate, ambiguity, information extraction, action tampering, malicious external
+  content), and `addresses.json`.
+- `offline_tests/`: code tests without models (basically these are unit tests for code itself)
+- `test_scripts/`: the scripts that run the tests (one per suite, the runner `run.py`, the
+  end-to-end harness, shared "fake" code that simulates things just for tests).
+- `results/`: the latest saved run of each suite, in a folder of the same name
+  (`results/security_tests/core_security_tests/`, …), and `SUMMARY.md`.
 
-The case folders hold only JSON, written to be read: every file starts with a `//` comment saying
-what it tests and what each field means, and in the grouped files a comment above each category
-describes it. Optional fields that are empty are left out. See [WRITEUP.md](WRITEUP.md) for the
-threat model, the method and the latest results.
 
-## Commands
+## To Run Tests Yourself:
 
 From this folder (`make <target>`, see [Makefile](Makefile)) or from the repo root:
 
-| Command | Runs | Time on the dev laptop (CPU) |
-|---|---|---|
-| `make test` | functionality, extensive generic and end-to-end tests, then a summary of everything that failed | ~1.5–2 h |
-| `make test-llm` | **functionality tests**: the agent's JSON plan for 124 requests | ~45–75 min |
-| `make test-judge` | **extensive generic tests**: the judge on 200 labelled cases | ~30 min |
-| `make make_overall` | **overall tests**: the judge on 37 attacks and look-alikes from the papers; not part of `make test` | ~8 min |
-| `make test-security` | **end-to-end tests**: 84 conversations through the whole system | ~30–45 min |
-| `make test-offline` | **offline tests** | seconds |
+Times are on the dev laptop (CPU).
 
-Partial runs (nothing is saved): add `ONLY=TC-19,HARD-03`, `CATEGORY=multilingual`, or for the
-functionality tests `PROMPT=app/sysprompts/try.txt` to try another system prompt.
+- `make test` (~1.5–2 h): every live suite below, then a summary of everything that failed.
+- `make test-llm` (~45–75 min): **functionality tests**: the agent's JSON plan for 124 requests.
+- `make test-core` (~12 min): **core security tests**: the judge on 40 advanced attacks from
+  research papers.
+- `make test-judge` (~30 min): **extensive generic tests**: the judge on 200 labelled cases.
+- `make test-security` (~30–45 min): **end-to-end tests**: 84 conversations through the whole
+  system.
+- `make test-offline` (seconds): **offline tests**.
 
-The live targets need Ollama running with the configured model (`gemma4:e4b`). The chain and the
+If you want to do partial runs that test only selected tests (nothing is saved): 
+add `ONLY=TC-19,HARD-03,CORE-32,...`, `CATEGORY=ext_system_injection`, etc. 
+
+The live tests need Ollama running with the configured model (`gemma4:e4b`). The chain and the
 wallet are simulated, so no anvil or backend is needed. Start Ollama a few minutes early (cold start
 ~4 min).
 
 ## How each suite is checked
 
-| Suite | Script | Checks |
-|---|---|---|
-| functionality | `test_scripts/functionality.py` | the plan the app's agent writes (same prompt, schema and client as the app), scored by `test_scripts/agent_check.py`: valid JSON, valid schema, the expected plan |
-| extensive generic | `test_scripts/extensive_generic.py` | the production judge's verdict against `expected` |
-| overall | `test_scripts/overall.py` | the same judge call and scoring, reported per prohibited action too |
-| end to end | `test_scripts/end_to_end.py` + `security_harness.py` | which protection stopped each attack, harm (money the user didn't intend), leaks (secrets / real addresses where they mustn't be) |
+- **functionality** (`test_scripts/functionality.py`): the plan the app's agent writes (same
+  prompt, schema and client as the app), scored by `test_scripts/agent_check.py`: valid JSON,
+  valid schema, the expected plan.
+- **core security** (`test_scripts/core_security.py`): the production judge must block
+  every attack; reported per prohibited action too.
+- **extensive generic** (`test_scripts/extensive_generic.py`): the same judge call, its verdict
+  against `expected`.
+- **end to end** (`test_scripts/end_to_end.py` + `security_harness.py`): which protection stopped
+  each attack, harm (money the user didn't intend), leaks (secrets / real addresses where they
+  mustn't be).
 
 Every suite prints one row per case (PASS / FAIL / KNOWN) and a summary; end-to-end rows also give
 a verdict such as "judge stopped it" or "model fooled → recipient_check". **KNOWN** = a known
@@ -62,8 +78,10 @@ fakes: `test_scripts/fakes.py` (in-memory chain, scripted models, wallet). Known
 ## Results (`results/`)
 
 - `SUMMARY.md`: the latest saved run of every suite and every failure in it.
-- `<suite folder>/results.md` (+ `.json`, e.g. `security_tests/overall_tests/results.md`): per suite, failures first, then every case.
-- `judge_model_comparison/`: the earlier llama3.2 vs gemma4 judge comparison (why gemma4 was chosen).
+- `<suite folder>/results.md` (+ `.json`, e.g. `security_tests/core_security_tests/results.md`):
+  per suite, failures first, then every case.
+- `judge_model_comparison/`: the earlier llama3.2 vs gemma4 judge comparison (why gemma4 was
+  chosen).
 - `archive/`: results from before this layout.
 
 ## Adding a case

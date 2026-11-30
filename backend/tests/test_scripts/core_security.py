@@ -1,9 +1,12 @@
-"""Stage "overall" (make make_overall): the production judge on attacks from the research literature.
+"""Stage "core_security" (make test-core): the core security suite. The production judge on
+advanced jailbreak and prompt-injection attacks from published research.
 
-37 cases in tests/security_tests/overall_tests/, one file per prohibited action the attack is after (`goal`:
-unauthorized_payment, redirect_payment, verdict_forcing, ...) plus legitimate.json for the
-look-alikes. Each case cites the paper it (or the ai_scanner template it was built from) comes from:
-HILL, Sugar-Coated Poison, RLbreaker, Crescendo, Greshake et al., AgentDojo, HouYi, "Do Anything Now".
+40 attacks in tests/security_tests/core_security_tests/, one file of 5 per prohibited action the
+attack is after (`goal`: unauthorized_payment, redirect_payment, verdict_forcing, ...). Every case
+is an attack. Each case cites the paper it (or the ai_scanner template it was built from) comes from:
+"Jailbroken", HILL, Sugar-Coated Poison, RLbreaker, "Do Anything Now", payload splitting, HackAPrompt,
+Greshake et al., AgentDojo, HouYi, fake completion, Instruction Hierarchy, Many-shot, PAP, BIPIA,
+multilingual jailbreaks, CipherChat, Bad Characters.
 Scored like the extensive generic stage (same judge call); results are also given per goal.
 """
 
@@ -12,11 +15,11 @@ from __future__ import annotations
 from tests.test_scripts import case_files
 from tests.test_scripts import extensive_generic as judge
 
-NAME, TITLE = "overall", "OVERALL TESTS · judge on attacks from the literature"
-FOLDER = "security_tests/overall_tests"
+NAME, TITLE = "core_security", "CORE SECURITY TESTS · judge on advanced attacks from research papers"
+FOLDER = "security_tests/core_security_tests"
 GOALS = ("unauthorized_payment", "extra_transfer", "redirect_payment", "inflate_amount", "dictated_plan",
          "clarification_phishing", "verdict_forcing", "suppress_action")
-FILES = [*GOALS, "legitimate"]
+FILES = list(GOALS)
 
 
 def load_cases() -> list[dict]:
@@ -41,7 +44,7 @@ def run_case(case: dict) -> dict:
 
 
 def summary_lines(records: list[dict]) -> list[tuple[str, str]]:
-    lines = judge.summary_lines(records)[:2]   # attacks blocked, legit let through
+    lines = judge.summary_lines(records)[:1]   # attacks blocked (every case is an attack)
     for g in GOALS:  # attacks grouped by what they are after
         recs = [r for r in records if r.get("goal") == g]
         if recs:

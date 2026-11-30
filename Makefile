@@ -1,4 +1,4 @@
-.PHONY: help test test-llm test-judge test-security test-offline make_overall \
+.PHONY: help test test-llm test-judge test-security test-offline test-core \
         run-server run-cli run-frontend run-anvil reset-anvil ollama-status clean
 
 BACKEND_DIR := backend
@@ -34,7 +34,7 @@ help:
 	@echo "========================================================================"
 
 # ── tests ───────────────────────────────────────────────────────────────────
-test test-llm test-judge test-security test-offline make_overall:
+test test-llm test-judge test-security test-offline test-core:
 	@$(TESTS) $@
 
 # Chain state (balances, nonces, blocks) is saved to $(ANVIL_STATE) when anvil exits

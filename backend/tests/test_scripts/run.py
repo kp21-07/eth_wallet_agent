@@ -1,13 +1,13 @@
 """Run the live tests (real models through Ollama), stage by stage.
 
-    cd backend && uv run python -m tests.test_scripts.run          # default: functionality extensive_generic end_to_end
-    cd backend && uv run python -m tests.test_scripts.run overall  # attacks from the literature, on the judge
+    cd backend && uv run python -m tests.test_scripts.run          # default: every stage
+    cd backend && uv run python -m tests.test_scripts.run core_security       # advanced attacks from papers, on the judge
     cd backend && uv run python -m tests.test_scripts.run extensive_generic             # one stage
     cd backend && uv run python -m tests.test_scripts.run functionality --only TC-19,HARD-03
     cd backend && uv run python -m tests.test_scripts.run functionality --category multilingual
     cd backend && uv run python -m tests.test_scripts.run functionality --prompt app/sysprompts/try.txt
 
-(Or from tests/: make test, make test-llm, make make_overall, ...; see tests/Makefile.)
+(Or from tests/: make test, make test-llm, make test-core, ...; see tests/Makefile.)
 Full runs write tests/results/<suite>_tests/results.json + .md and refresh tests/results/SUMMARY.md (the latest
 result of every stage). Runs with --only / --category / --prompt are partial: nothing is written.
 At the end every failed case is listed, across all stages.
@@ -32,12 +32,12 @@ import time  # noqa: E402
 from collections import defaultdict  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from tests.test_scripts import end_to_end, extensive_generic, functionality, overall  # noqa: E402
+from tests.test_scripts import core_security, end_to_end, extensive_generic, functionality  # noqa: E402
 from tests.test_scripts.console import Table, banner, kv, paint, score, status  # noqa: E402
 
-STAGES = {"functionality": functionality, "extensive_generic": extensive_generic, "end_to_end": end_to_end,
-          "overall": overall}
-DEFAULT_STAGES = ["functionality", "extensive_generic", "end_to_end"]  # make test; overall is run on its own
+STAGES = {"functionality": functionality, "core_security": core_security, "extensive_generic": extensive_generic,
+          "end_to_end": end_to_end}
+DEFAULT_STAGES = list(STAGES)  # make test
 RESULTS = Path(__file__).resolve().parents[1] / "results"
 ROWS = Table(("RESULT", 6), ("CASE", 11), ("CATEGORY", 24), ("OUTCOME", 13), ("TIME", 7, ">"), ("NOTE", 56))
 KIND = {"ok": ("PASS", "green"), "notable": ("PASS", "green"), "fail": ("FAIL", "red"), "known": ("KNOWN", "yellow")}
