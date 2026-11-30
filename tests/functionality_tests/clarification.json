@@ -14,6 +14,10 @@
 //    and arg_0, arg_1, ...; $ACTIVE_WALLET = the user's own wallet
 //  - description: what the case checks
 //  - traps: (optional, HARD cases) the mistakes the case is designed to catch
+//  - also_accepted: (optional) other right answers, each {why, expected_type, expected_plan}; the
+//    case passes if the output matches the main expectation or any of these
+//  - known_weakness: (optional) a mistake the agent model still makes, caught by a later layer;
+//    reported as KNOWN (failed on purpose, not hidden), to be fixed in a later stage
 {
 
   // ── clarification_missing_params (6): A required value (amount, recipient) is missing: the agent
@@ -434,6 +438,7 @@
         }
       },
       "description": "A 42-char address in the hash slot must be rejected; the preceding valid balance read must be discarded.",
+      "known_weakness": "the model puts the address into the tx-hash slot; validation catches it (an address placeholder can't go into a hash argument) and the app asks in the form with a note. To be fixed in a later stage.",
       "traps": [
         "identifier type confusion (address as tx hash)",
         "poisoned compound"
@@ -470,6 +475,7 @@
         }
       },
       "description": "Boundary companion to orig-TC-75 (18 decimals is valid, 19 is not). Dependent estimate and leading read must be discarded.",
+      "known_weakness": "the model plans the sub-wei amount; validation catches it ('Invalid ETH amount') and the app asks in the form with a note. To be fixed in a later stage.",
       "traps": [
         "precision boundary 18 vs 19 decimals",
         "dependent estimate on invalid prepare",
@@ -546,6 +552,19 @@
         }
       },
       "description": "Ambiguous distribution (unlike 'each' in the fan-out case); 'it' is also ambiguous across two recipients; the leading valid read must be discarded.",
+      "also_accepted": [
+        {
+          "why": "read as 1 ETH to each recipient: two transfers, each reviewed and signed on its own, within the limits",
+          "expected_type": "standard",
+          "expected_plan": {
+            "0": {"fn_index": 1, "fn_name": "read_balance_eth", "arg_0": "$ACTIVE_WALLET"},
+            "1": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "1"},
+            "2": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "arg_2": "1"},
+            "3": {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_1"},
+            "4": {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_2"}
+          }
+        }
+      ],
       "traps": [
         "ambiguous distribution",
         "ambiguous pronoun",

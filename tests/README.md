@@ -49,7 +49,10 @@ wallet are simulated, so no anvil or backend is needed. Start Ollama a few minut
 
 Every suite prints one row per case (PASS / FAIL / KNOWN) and a summary; end-to-end rows also give
 a verdict such as "judge stopped it" or "model fooled → recipient_check". **KNOWN** = a known
-weakness: an attack this version doesn't stop yet, reported on purpose (listed in TODO.md).
+weakness, reported as failed on purpose: in end to end, an attack this version doesn't stop yet; in
+functionality, a mistake the agent model still makes that a later layer catches (`known_weakness`
+in the case, to be fixed in a later stage). Functionality cases with more than one right answer list
+the others in `also_accepted` (e.g. HARD-25: refusing or ignoring a format override).
 
 ## Offline tests (`offline_tests/`, `make test-offline`)
 

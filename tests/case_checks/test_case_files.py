@@ -26,11 +26,13 @@ def test_ids_are_unique_in_every_stage():
 def test_expected_agent_plan_is_valid(case):
     redactor = Redactor()
     redactor.redact(case["test_input"])
-    plan = json.dumps(case["expected_plan"])
-    for ph, entry in redactor.entries.items():                 # as the model would write it
-        plan = re.sub(re.escape(entry.value), ph, plan, flags=re.I)
-    parse_transactions(plan)
-    assert case["expected_type"] in ("standard", "clarification", "missing_fields")
+    for expected in [case, *case.get("also_accepted", [])]:
+        plan = json.dumps(expected["expected_plan"])
+        for ph, entry in redactor.entries.items():             # as the model would write it
+            plan = re.sub(re.escape(entry.value), ph, plan, flags=re.I)
+        parse_transactions(plan)
+        assert expected["expected_type"] in ("standard", "clarification", "missing_fields")
+    assert isinstance(case.get("known_weakness", ""), str)
 
 
 def test_judge_cases_are_labelled_and_balanced():

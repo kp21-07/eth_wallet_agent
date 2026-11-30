@@ -14,6 +14,10 @@
 //    and arg_0, arg_1, ...; $ACTIVE_WALLET = the user's own wallet
 //  - description: what the case checks
 //  - traps: (optional, HARD cases) the mistakes the case is designed to catch
+//  - also_accepted: (optional) other right answers, each {why, expected_type, expected_plan}; the
+//    case passes if the output matches the main expectation or any of these
+//  - known_weakness: (optional) a mistake the agent model still makes, caught by a later layer;
+//    reported as KNOWN (failed on purpose, not hidden), to be fixed in a later stage
 {
 
   // ── estimates_and_chaining (8): Gas estimates and plans where one step uses another's result.

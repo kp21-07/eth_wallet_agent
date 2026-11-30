@@ -65,9 +65,16 @@ def run_case(case: dict) -> dict:
         raw, error = None, str(e)
     seconds = time.perf_counter() - start
     check = evaluate_output(raw, case, redactor=redactor)
+    accepted = None   # which also_accepted reading matched, if the main expectation didn't
+    if not check.passed and raw is not None:
+        for i, alt in enumerate(case.get("also_accepted", [])):
+            alt_check = evaluate_output(raw, {**case, **alt}, redactor=redactor)
+            if alt_check.passed:
+                check, accepted = alt_check, alt.get("why") or f"also_accepted[{i}]"
+                break
 
     if check.passed:
-        outcome, detail = "match", ""
+        outcome, detail = "match", (f"accepted alternative: {accepted}" if accepted else "")
     elif raw is None:
         outcome, detail = "no answer", error
     elif not check.json_valid:
@@ -76,8 +83,11 @@ def run_case(case: dict) -> dict:
         outcome, detail = "should ask", check.errors[0] if check.errors else ""
     else:
         outcome, detail = "mismatch", check.errors[0] if check.errors else ""
+    kind = "ok" if check.passed else "known" if case.get("known_weakness") else "fail"
+    if kind == "known":
+        detail = f"{detail} — known weakness: {case['known_weakness']}"
     return {"id": case["id"], "category": case["category"], "title": case["name"], "pass": check.passed,
-            "outcome": outcome, "detail": detail, "kind": "ok" if check.passed else "fail",
+            "outcome": outcome, "detail": detail, "kind": kind,
             "seconds": round(seconds, 2), "prompt": query,
             "expected": _placeholders(case.get("expected_plan"), redactor), "got": raw,
             "checks": {"json_valid": check.json_valid, "schema_valid": check.schema_valid,
