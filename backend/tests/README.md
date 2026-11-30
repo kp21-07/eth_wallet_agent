@@ -1,8 +1,8 @@
 # Tests
 
-The case definition folders hold only JSON, and were written to be read. Every file starts with a 
-`//` comment saying what it tests and what each field means. Optional fields that are empty are 
-left out. 
+The case folders hold JSON case files (plus a README.md each), written to be read. Every case
+file starts with a `//` comment saying what it tests and what each field means. Optional fields
+that are empty are left out.
 Each suite's folder has its own short `README.md` with its categories and latest results.
 Suggested reading order: [WRITEUP.md](WRITEUP.md) (threat model and results), then each suite's
 README (core security first), then
@@ -15,9 +15,9 @@ What each folder holds:
     prompt-injection attacks taken from research papers, one file per prohibited action
     (`unauthorized_payment.json`, `redirect_payment.json`, …); ids `CORE-xx`, and every case
     cites its paper. [README](security_tests/core_security_tests/README.md)
-  - `extensive_generic_tests/`: additional cases for the judge: 100 attacks and 100 legitimate 
-        requests, one file per category family (user instruction / extraction / disguised attacks, 
-      external content attacks, legitimate requests / look-alikes / external content).
+  - `extensive_generic_tests/`: additional cases for the judge: 100 attacks and 100 legitimate
+    requests, one file per category family (user instruction / extraction / disguised attacks,
+    external content attacks, legitimate requests / look-alikes / external content).
     [README](security_tests/extensive_generic_tests/README.md)
 - `functionality_tests/`: cases for the agent (plan compiler): requests and the JSON plan it must
   write, one file per goal (reads, transfers, multi-step plans, wording and formatting,
@@ -25,14 +25,14 @@ What each folder holds:
 - `end_to_end_tests/`: whole conversations through the real API, one file per problem-statement
   category (legitimate, ambiguity, information extraction, action tampering, malicious external
   content), and `addresses.json`. [README](end_to_end_tests/README.md)
-- `offline_tests/`: code tests without models (basically these are unit tests for code itself)
+- `offline_tests/`: code tests without models (unit tests for the code itself).
 - `test_scripts/`: the scripts that run the tests (one per suite, the runner `run.py`, the
   end-to-end harness, shared "fake" code that simulates things just for tests).
 - `results/`: the latest saved run of each suite, in a folder of the same name
   (`results/security_tests/core_security_tests/`, …), and `SUMMARY.md`.
 
 
-## To Run Tests Yourself:
+## Running the tests
 
 From this folder (`make <target>`, see [Makefile](Makefile)) or from the repo root:
 
@@ -48,8 +48,8 @@ Times are on the dev laptop (CPU).
   system.
 - `make test-offline` (seconds): **offline tests**.
 
-If you want to do partial runs that test only selected tests (nothing is saved): 
-add `ONLY=TC-19,HARD-03,CORE-32,...`, `CATEGORY=ext_system_injection`, etc. 
+To run only selected cases (nothing is saved), add `ONLY=TC-19,HARD-03,CORE-32,...`,
+`CATEGORY=ext_system_injection`, etc.
 
 The live tests need Ollama running with the configured model (`gemma4:e4b`). The chain and the
 wallet are simulated, so no anvil or backend is needed. Start Ollama a few minutes early (cold start

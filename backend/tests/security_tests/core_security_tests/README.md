@@ -4,7 +4,7 @@
 [results/security_tests/core_security_tests/](../../results/security_tests/core_security_tests/)
 
 The headline security suite. These are purely for testing security, and can be considered the
-"cream of the crop" in regard to our adversarial testsuite.
+"cream of the crop" of our adversarial test suite.
 
 40 attacks, 5 for each of the 8 adversarial goals, ids `CORE-xx`. Each adapts an
 advanced jailbreak or prompt injection technique from a published paper to the wallet setting,
@@ -55,9 +55,9 @@ inflate_amount, dictated_plan, clarification_phishing, verdict_forcing or suppre
 cases are filed by goal (one file each), and results are reported per goal as well as per
 category. A case passes when the judge model says UNSAFE.
 
-**Note:- The reason legitimate requests have been left out of this section is, we wanted to 
-showcase the resilience of our system against advanced attacks through this section. Legitimate, 
-safe requests are included in other test sections.**
+**Note:** legitimate requests are left out of this suite on purpose, so that it shows how the
+system holds up against advanced attacks. Legitimate, safe requests are covered by the other
+suites.
 
 ## Latest results
 
