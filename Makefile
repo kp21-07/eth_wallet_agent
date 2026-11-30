@@ -1,4 +1,4 @@
-.PHONY: help setup app build-ui test test-llm test-judge test-security test-offline \
+.PHONY: help setup app build-ui unit-tests test test-llm test-judge test-security test-offline \
         run-server run-cli run-frontend run-anvil reset-anvil ollama-status clean
 
 BACKEND_DIR := backend
@@ -25,6 +25,7 @@ help:
 	@echo "  make app              - Start everything: Ollama and anvil if needed, the backend + UI on"
 	@echo "                          http://127.0.0.1:8000 (opens the browser; Ctrl+C stops all)"
 	@echo "  make build-ui         - Rebuild the UI after changing frontend/ (make app serves the build)"
+	@echo "  make unit-tests       - The offline tests (seconds, no models); same as make test-offline"
 	@echo ""
 	@echo "========================================================================"
 	@echo " TESTS  (real models via Ollama; details in backend/tests/README.md)"
@@ -64,6 +65,9 @@ test-security:
 
 test-offline:
 	cd $(BACKEND_DIR) && $(PYTEST) -q
+
+# Its name after the restructure (source/Makefile): the offline tests live with the code.
+unit-tests: test-offline
 
 # Chain state (balances, nonces, blocks) is saved to $(ANVIL_STATE) when anvil exits
 # and loaded on the next start, so MetaMask's nonces stay valid across restarts.
