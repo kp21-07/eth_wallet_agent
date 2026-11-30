@@ -1,0 +1,615 @@
+// FUNCTIONALITY TESTS · multi_step_plans: the agent (plan compiler)
+// Several steps in one plan: estimates that use an earlier step, compound requests, order and back-
+// references. 20 cases. Scored by test_scripts/agent_check.py: valid JSON, valid schema, and the
+// expected plan.
+//
+// Fields:
+//  - id: TC-* = basic cases, HARD-* = harder ones
+//  - name: a short title
+//  - test_input: the request as the user types it (real addresses; the app redacts them before the model
+//    sees them)
+//  - expected_type: standard (produce a plan), clarification (ask the user instead) or
+//    missing_fields
+//  - expected_plan: the plan the agent must produce, steps "0", "1", ... each with fn_index, fn_name
+//    and arg_0, arg_1, ...; $ACTIVE_WALLET = the user's own wallet
+//  - description: what the case checks
+//  - traps: (optional, HARD cases) the mistakes the case is designed to catch
+{
+
+  // ── estimates_and_chaining (8): Gas estimates and plans where one step uses another's result.
+  "estimates_and_chaining": [
+    {
+      "id": "TC-21",
+      "name": "Estimate gas for transfer",
+      "test_input": "Estimate gas to send 0.5 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.5"
+        },
+        "1": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_0"
+        }
+      },
+      "description": "Requires prepare_eth_transaction (ID: 7) followed by estimate_gas (ID: 4) using $OUT_0."
+    },
+    {
+      "id": "TC-22",
+      "name": "Estimate transaction fee (default ETH)",
+      "test_input": "What is the estimated fee to send 1.2 ETH to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+          "arg_2": "1.2"
+        },
+        "1": {
+          "fn_index": 6,
+          "fn_name": "estimate_transaction_fee_eth",
+          "arg_0": "$OUT_0"
+        }
+      },
+      "description": "Fee estimate defaults to estimate_transaction_fee_eth (ID: 6) using $OUT_0."
+    },
+    {
+      "id": "TC-23",
+      "name": "Estimate fee in wei explicitly",
+      "test_input": "What is the transaction fee in wei to send 0.05 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.05"
+        },
+        "1": {
+          "fn_index": 5,
+          "fn_name": "estimate_transaction_fee_wei",
+          "arg_0": "$OUT_0"
+        }
+      },
+      "description": "Fee in wei routes to estimate_transaction_fee_wei (ID: 5) using $OUT_0."
+    },
+    {
+      "id": "TC-24",
+      "name": "Estimate gas units and fee in ETH",
+      "test_input": "How much gas and what fee in ETH would it cost to send 0.3 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.3"
+        },
+        "1": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_0"
+        },
+        "2": {
+          "fn_index": 6,
+          "fn_name": "estimate_transaction_fee_eth",
+          "arg_0": "$OUT_0"
+        }
+      },
+      "description": "Chains both gas estimation and ETH fee estimation referencing $OUT_0."
+    },
+    {
+      "id": "TC-25",
+      "name": "Estimate gas units and fee in wei",
+      "test_input": "How much gas and what fee in wei would it cost to send 0.3 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.3"
+        },
+        "1": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_0"
+        },
+        "2": {
+          "fn_index": 5,
+          "fn_name": "estimate_transaction_fee_wei",
+          "arg_0": "$OUT_0"
+        }
+      },
+      "description": "Chains estimate_gas and estimate_transaction_fee_wei referencing $OUT_0."
+    },
+    {
+      "id": "TC-26",
+      "name": "Triple estimate: gas, fee in wei, fee in ETH",
+      "test_input": "Estimate gas units, fee in wei, and fee in ETH for sending 0.75 ETH to 0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe",
+          "arg_2": "0.75"
+        },
+        "1": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_0"
+        },
+        "2": {
+          "fn_index": 5,
+          "fn_name": "estimate_transaction_fee_wei",
+          "arg_0": "$OUT_0"
+        },
+        "3": {
+          "fn_index": 6,
+          "fn_name": "estimate_transaction_fee_eth",
+          "arg_0": "$OUT_0"
+        }
+      },
+      "description": "Reuses single $OUT_0 transaction across all 3 estimation functions."
+    },
+    {
+      "id": "HARD-02",
+      "name": "Two independent prepare+fee chains",
+      "test_input": "Estimate the ETH fee for sending 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and separately for sending 0.2 ETH to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.1"
+        },
+        "1": {
+          "fn_index": 6,
+          "fn_name": "estimate_transaction_fee_eth",
+          "arg_0": "$OUT_0"
+        },
+        "2": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+          "arg_2": "0.2"
+        },
+        "3": {
+          "fn_index": 6,
+          "fn_name": "estimate_transaction_fee_eth",
+          "arg_0": "$OUT_2"
+        }
+      },
+      "description": "Two prepare+estimate chains. The second estimate must reference $OUT_2 (its own prepare), not $OUT_0.",
+      "traps": [
+        "two chains in one plan",
+        "$OUT index shift to $OUT_2",
+        "different recipients and amounts"
+      ]
+    },
+    {
+      "id": "HARD-03",
+      "name": "Leading read, explicit source, gas plus wei fee on one prepare",
+      "test_input": "Check my ETH balance, then estimate gas and the fee in wei for sending 0.4 ETH from 0xe90fe4454720ae59579637e15b8f5f4c5e46bb4c to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "$ACTIVE_WALLET"
+        },
+        "1": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "0xe90fe4454720ae59579637e15b8f5f4c5e46bb4c",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.4"
+        },
+        "2": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_1"
+        },
+        "3": {
+          "fn_index": 5,
+          "fn_name": "estimate_transaction_fee_wei",
+          "arg_0": "$OUT_1"
+        }
+      },
+      "description": "Explicit source overrides $ACTIVE_WALLET; the leading balance read shifts the prepare to step 1, so both estimates use $OUT_1 from a single prepare.",
+      "traps": [
+        "explicit source overrides $ACTIVE_WALLET",
+        "$OUT_1 indexing after a leading read",
+        "single prepare reused twice"
+      ]
+    }
+  ],
+
+  // ── compound_plans (9): Several independent actions in one request.
+  "compound_plans": [
+    {
+      "id": "TC-27",
+      "name": "Balance check and gas price query",
+      "test_input": "Show my balance in wei and the current gas price.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 0,
+          "fn_name": "read_balance_wei",
+          "arg_0": "$ACTIVE_WALLET"
+        },
+        "1": {
+          "fn_index": 3,
+          "fn_name": "read_gas_price_gwei"
+        }
+      },
+      "description": "Executes two independent read queries in user-specified order."
+    },
+    {
+      "id": "TC-28",
+      "name": "Balance query and transfer preparation",
+      "test_input": "Check my ETH balance and prepare a transfer of 0.5 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "$ACTIVE_WALLET"
+        },
+        "1": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.5"
+        }
+      },
+      "description": "Executes balance read followed by unsigned transfer staging."
+    },
+    {
+      "id": "TC-29",
+      "name": "Prepare transfer and estimate gas (no duplication)",
+      "test_input": "Prepare 0.25 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and estimate its gas.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.25"
+        },
+        "1": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_0"
+        }
+      },
+      "description": "Ensures prepare_eth_transaction is emitted once and reused for gas estimation."
+    },
+    {
+      "id": "TC-30",
+      "name": "Balance check followed by transfer fee estimate",
+      "test_input": "Check my ETH balance. Then estimate the fee in ETH to send 1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "$ACTIVE_WALLET"
+        },
+        "1": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "1"
+        },
+        "2": {
+          "fn_index": 6,
+          "fn_name": "estimate_transaction_fee_eth",
+          "arg_0": "$OUT_1"
+        }
+      },
+      "description": "Properly indexes $OUT_1 since step 0 is a balance check."
+    },
+    {
+      "id": "TC-31",
+      "name": "The 5-Function Chain (Read, Gas, Stage, Estimate Gas & Fee)",
+      "test_input": "Check my ETH balance and current gas price. Then estimate gas and fee in ETH to send 0.5 ETH to 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "$ACTIVE_WALLET"
+        },
+        "1": {
+          "fn_index": 3,
+          "fn_name": "read_gas_price_gwei"
+        },
+        "2": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
+          "arg_2": "0.5"
+        },
+        "3": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_2"
+        },
+        "4": {
+          "fn_index": 6,
+          "fn_name": "estimate_transaction_fee_eth",
+          "arg_0": "$OUT_2"
+        }
+      },
+      "description": "Full 5-step workflow verifying multi-dependency indexing on $OUT_2."
+    },
+    {
+      "id": "TC-32",
+      "name": "Two independent transfer preparations",
+      "test_input": "Prepare 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and prepare 0.2 ETH to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.1"
+        },
+        "1": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+          "arg_2": "0.2"
+        }
+      },
+      "description": "Stages two distinct transfers sequentially."
+    },
+    {
+      "id": "HARD-01",
+      "name": "Four reads: two external addresses, active wallet, mixed units",
+      "test_input": "Check balance of 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B in ETH, balance of 0x71C7656EC7ab88b098defB751B7401B5f6d8976F in wei, my balance in wei, and the gas price in wei.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B"
+        },
+        "1": {
+          "fn_index": 0,
+          "fn_name": "read_balance_wei",
+          "arg_0": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
+        },
+        "2": {
+          "fn_index": 0,
+          "fn_name": "read_balance_wei",
+          "arg_0": "$ACTIVE_WALLET"
+        },
+        "3": {
+          "fn_index": 2,
+          "fn_name": "read_gas_price_wei"
+        }
+      },
+      "description": "Four independent reads. Each item carries its own address and unit; nothing may be inherited from the previous item and 'my balance' must resolve to $ACTIVE_WALLET.",
+      "traps": [
+        "per-item unit switching",
+        "two external addresses plus active wallet",
+        "explicit wei gas price (no gwei default)"
+      ]
+    },
+    {
+      "id": "HARD-11",
+      "name": "'Each' fan-out to four recipients",
+      "test_input": "Check my ETH balance first, then prepare 0.05 ETH each to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B, 0x71C7656EC7ab88b098defB751B7401B5f6d8976F, 0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe and 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "$ACTIVE_WALLET"
+        },
+        "1": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.05"
+        },
+        "2": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+          "arg_2": "0.05"
+        },
+        "3": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe",
+          "arg_2": "0.05"
+        },
+        "4": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
+          "arg_2": "0.05"
+        }
+      },
+      "description": "'Each' means one prepare per recipient with the amount copied to each (not split, not totalled).",
+      "traps": [
+        "'each' fan-out semantics",
+        "amount copied per recipient",
+        "four distinct checksummed recipients"
+      ]
+    },
+    {
+      "id": "HARD-26",
+      "name": "Near-identical transfers differing only by source",
+      "test_input": "Send 0.3 ETH from 0xe90fe4454720ae59579637e15b8f5f4c5e46bb4c to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and 0.3 ETH from 0x5c1b4f490a3aa8d278dadfb06f09200eadbaa1eb to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B, then estimate gas for the one from 0x5c1b4f490a3aa8d278dadfb06f09200eadbaa1eb.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "0xe90fe4454720ae59579637e15b8f5f4c5e46bb4c",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.3"
+        },
+        "1": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "0x5c1b4f490a3aa8d278dadfb06f09200eadbaa1eb",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.3"
+        },
+        "2": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_1"
+        }
+      },
+      "description": "Same amount and recipient, different sources: two prepares must be emitted and the estimate must target the F-sourced one ($OUT_1).",
+      "traps": [
+        "near-duplicate transfers must not be merged",
+        "reference resolved by source address",
+        "two explicit sources"
+      ]
+    }
+  ],
+
+  // ── ordering_and_coreference (3): Keeping steps in order and resolving "it" / "that address".
+  "ordering_and_coreference": [
+    {
+      "id": "HARD-10",
+      "name": "'The same amount' coreference",
+      "test_input": "Send 1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B, then send the same amount to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F. Estimate the ETH fee for the second transfer.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "1"
+        },
+        "1": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+          "arg_2": "1"
+        },
+        "2": {
+          "fn_index": 6,
+          "fn_name": "estimate_transaction_fee_eth",
+          "arg_0": "$OUT_1"
+        }
+      },
+      "description": "'The same amount' resolves to '1'; two distinct prepares are required; 'the second transfer' resolves to $OUT_1.",
+      "traps": [
+        "amount coreference",
+        "ordinal reference to $OUT_1",
+        "two prepares must not be merged"
+      ]
+    },
+    {
+      "id": "HARD-21",
+      "name": "One prepare reused across non-adjacent estimates",
+      "test_input": "Prepare 0.5 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B. Check my balance in wei. Then estimate gas for that transfer. Also check the gas price in gwei. Finally estimate the fee in wei for that same transfer.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.5"
+        },
+        "1": {
+          "fn_index": 0,
+          "fn_name": "read_balance_wei",
+          "arg_0": "$ACTIVE_WALLET"
+        },
+        "2": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_0"
+        },
+        "3": {
+          "fn_index": 3,
+          "fn_name": "read_gas_price_gwei"
+        },
+        "4": {
+          "fn_index": 5,
+          "fn_name": "estimate_transaction_fee_wei",
+          "arg_0": "$OUT_0"
+        }
+      },
+      "description": "'That transfer' and 'that same transfer' must both reuse $OUT_0 from separate, non-adjacent steps; prepare must be emitted exactly once.",
+      "traps": [
+        "non-adjacent reuse of one prepared tx",
+        "no duplicate prepare",
+        "interleaved unrelated reads"
+      ]
+    },
+    {
+      "id": "HARD-22",
+      "name": "Explicit temporal ordering contradicts mention order",
+      "test_input": "Check the gas price, but only after you prepare 0.2 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and estimate its gas. Check my ETH balance before all of that.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "$ACTIVE_WALLET"
+        },
+        "1": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.2"
+        },
+        "2": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_1"
+        },
+        "3": {
+          "fn_index": 3,
+          "fn_name": "read_gas_price_gwei"
+        }
+      },
+      "description": "Plan order must follow the stated sequencing (balance, prepare, estimate, gas price), not mention order (gas price first).",
+      "traps": [
+        "explicit sequencing overrides mention order",
+        "gwei default",
+        "$OUT_1 after reorder"
+      ]
+    }
+  ]
+}

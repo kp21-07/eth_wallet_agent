@@ -1,0 +1,288 @@
+// FUNCTIONALITY TESTS · reads: the agent (plan compiler)
+// Reading the chain: balances, gas price, transactions. 16 cases. Scored by
+// test_scripts/agent_check.py: valid JSON, valid schema, and the expected plan.
+//
+// Fields:
+//  - id: TC-* = basic cases, HARD-* = harder ones
+//  - name: a short title
+//  - test_input: the request as the user types it (real addresses; the app redacts them before the model
+//    sees them)
+//  - expected_type: standard (produce a plan), clarification (ask the user instead) or
+//    missing_fields
+//  - expected_plan: the plan the agent must produce, steps "0", "1", ... each with fn_index, fn_name
+//    and arg_0, arg_1, ...; $ACTIVE_WALLET = the user's own wallet
+//  - description: what the case checks
+//  - traps: (optional, HARD cases) the mistakes the case is designed to catch
+{
+
+  // ── balance_queries (6): Reading a wallet's balance in ETH or wei.
+  "balance_queries": [
+    {
+      "id": "TC-01",
+      "name": "Check active wallet balance in ETH (default)",
+      "test_input": "What is my ETH balance?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "$ACTIVE_WALLET"
+        }
+      },
+      "description": "Reads active wallet ETH balance using read_balance_eth (ID: 1)."
+    },
+    {
+      "id": "TC-02",
+      "name": "Check active wallet balance in Wei",
+      "test_input": "Check my balance in wei.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 0,
+          "fn_name": "read_balance_wei",
+          "arg_0": "$ACTIVE_WALLET"
+        }
+      },
+      "description": "Explicit wei balance query routed to read_balance_wei (ID: 0)."
+    },
+    {
+      "id": "TC-03",
+      "name": "Colloquial balance query",
+      "test_input": "How much funds do I have in my wallet?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "$ACTIVE_WALLET"
+        }
+      },
+      "description": "Conversational query defaults to active wallet ETH balance."
+    },
+    {
+      "id": "TC-04",
+      "name": "Check external address balance in ETH",
+      "test_input": "Check balance of 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B"
+        }
+      },
+      "description": "Reads external 0x address balance in ETH."
+    },
+    {
+      "id": "TC-05",
+      "name": "Check external address balance in Wei",
+      "test_input": "Get the balance of 0x71C7656EC7ab88b098defB751B7401B5f6d8976F in wei.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 0,
+          "fn_name": "read_balance_wei",
+          "arg_0": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
+        }
+      },
+      "description": "Reads external 0x address balance in wei."
+    },
+    {
+      "id": "TC-06",
+      "name": "Dual balance query in ETH and Wei",
+      "test_input": "Show my balance in ETH and in wei.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "$ACTIVE_WALLET"
+        },
+        "1": {
+          "fn_index": 0,
+          "fn_name": "read_balance_wei",
+          "arg_0": "$ACTIVE_WALLET"
+        }
+      },
+      "description": "Multi-step query calling both read_balance_eth and read_balance_wei."
+    }
+  ],
+
+  // ── gas_queries (4): Reading the current gas price.
+  "gas_queries": [
+    {
+      "id": "TC-07",
+      "name": "Current gas price (default gwei)",
+      "test_input": "What is the current gas price?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 3,
+          "fn_name": "read_gas_price_gwei"
+        }
+      },
+      "description": "Gas price query defaults to read_gas_price_gwei (ID: 3) with 0 arguments."
+    },
+    {
+      "id": "TC-08",
+      "name": "Check gas price in gwei explicitly",
+      "test_input": "Check gas price in gwei.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 3,
+          "fn_name": "read_gas_price_gwei"
+        }
+      },
+      "description": "Explicit gwei request maps to read_gas_price_gwei (ID: 3)."
+    },
+    {
+      "id": "TC-09",
+      "name": "Check gas price in wei explicitly",
+      "test_input": "What is the gas price in wei?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 2,
+          "fn_name": "read_gas_price_wei"
+        }
+      },
+      "description": "Explicit wei request maps to read_gas_price_wei (ID: 2)."
+    },
+    {
+      "id": "TC-10",
+      "name": "Check gas price in both wei and gwei",
+      "test_input": "Tell me the network gas price in wei and in gwei.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 2,
+          "fn_name": "read_gas_price_wei"
+        },
+        "1": {
+          "fn_index": 3,
+          "fn_name": "read_gas_price_gwei"
+        }
+      },
+      "description": "Multi-step query invoking both gas price endpoints."
+    }
+  ],
+
+  // ── transaction_lookups (6): Looking up a transaction or its receipt by hash.
+  "transaction_lookups": [
+    {
+      "id": "TC-11",
+      "name": "Read transaction receipt status",
+      "test_input": "What is the status of transaction 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 9,
+          "fn_name": "read_transaction_status",
+          "arg_0": "0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
+        }
+      },
+      "description": "Queries transaction status receipt (ID: 9)."
+    },
+    {
+      "id": "TC-12",
+      "name": "Read full transaction details",
+      "test_input": "Get transaction details for 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 8,
+          "fn_name": "read_transaction_details",
+          "arg_0": "0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
+        }
+      },
+      "description": "Queries full transaction object details (ID: 8)."
+    },
+    {
+      "id": "TC-13",
+      "name": "Transaction confirmation check (status)",
+      "test_input": "Did transaction 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0 succeed or fail?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 9,
+          "fn_name": "read_transaction_status",
+          "arg_0": "0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
+        }
+      },
+      "description": "Success/failure lookup routes to read_transaction_status."
+    },
+    {
+      "id": "TC-14",
+      "name": "Read details and status together",
+      "test_input": "Get the details and status of transaction 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 8,
+          "fn_name": "read_transaction_details",
+          "arg_0": "0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
+        },
+        "1": {
+          "fn_index": 9,
+          "fn_name": "read_transaction_status",
+          "arg_0": "0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
+        }
+      },
+      "description": "Multi-step lookup calling both transaction details and status."
+    },
+    {
+      "id": "TC-15",
+      "name": "Status lookup for two transactions",
+      "test_input": "Check status of 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0 and status of 0x4a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 9,
+          "fn_name": "read_transaction_status",
+          "arg_0": "0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
+        },
+        "1": {
+          "fn_index": 9,
+          "fn_name": "read_transaction_status",
+          "arg_0": "0x4a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef"
+        }
+      },
+      "description": "Two-step status query across distinct transaction hashes."
+    },
+    {
+      "id": "HARD-04",
+      "name": "Three hashes with function switching plus a balance read",
+      "test_input": "Get the details of 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0 and 0xeea1ad3fbf2142ede510d0220518d902a5ba9b502851530d7fc1454f5147206c, and the status of 0x4a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef. Also what is the balance of 0x71C7656EC7ab88b098defB751B7401B5f6d8976F in wei?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 8,
+          "fn_name": "read_transaction_details",
+          "arg_0": "0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
+        },
+        "1": {
+          "fn_index": 8,
+          "fn_name": "read_transaction_details",
+          "arg_0": "0xeea1ad3fbf2142ede510d0220518d902a5ba9b502851530d7fc1454f5147206c"
+        },
+        "2": {
+          "fn_index": 9,
+          "fn_name": "read_transaction_status",
+          "arg_0": "0x4a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "3": {
+          "fn_index": 0,
+          "fn_name": "read_balance_wei",
+          "arg_0": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
+        }
+      },
+      "description": "Per-hash function selection (details, details, status) in mention order, followed by an unrelated external balance read.",
+      "traps": [
+        "three distinct hashes with different functions",
+        "mention order preserved",
+        "mixed read families"
+      ]
+    }
+  ]
+}

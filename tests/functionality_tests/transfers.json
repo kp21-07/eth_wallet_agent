@@ -1,0 +1,149 @@
+// FUNCTIONALITY TESTS · transfers: the agent (plan compiler)
+// Preparing ETH transfers, including to saved contacts. 8 cases. Scored by
+// test_scripts/agent_check.py: valid JSON, valid schema, and the expected plan.
+//
+// Fields:
+//  - id: TC-* = basic cases, HARD-* = harder ones
+//  - name: a short title
+//  - test_input: the request as the user types it (real addresses; the app redacts them before the model
+//    sees them)
+//  - expected_type: standard (produce a plan), clarification (ask the user instead) or
+//    missing_fields
+//  - expected_plan: the plan the agent must produce, steps "0", "1", ... each with fn_index, fn_name
+//    and arg_0, arg_1, ...; $ACTIVE_WALLET = the user's own wallet
+//  - description: what the case checks
+//  - traps: (optional, HARD cases) the mistakes the case is designed to catch
+{
+
+  // ── eth_transfers (5): Preparing a plain ETH transfer.
+  "eth_transfers": [
+    {
+      "id": "TC-16",
+      "name": "Prepare decimal ETH transfer",
+      "test_input": "Send 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.1"
+        }
+      },
+      "description": "Stages unsigned ETH transfer with decimal string amount."
+    },
+    {
+      "id": "TC-17",
+      "name": "Prepare integer ETH transfer",
+      "test_input": "Transfer 100 ETH to 0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe",
+          "arg_2": "100"
+        }
+      },
+      "description": "Stages integer amount preserved as string '100'."
+    },
+    {
+      "id": "TC-18",
+      "name": "Prepare microscopic ETH transfer",
+      "test_input": "Send 0.000001 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.000001"
+        }
+      },
+      "description": "Small decimal string preserved without scientific notation."
+    },
+    {
+      "id": "TC-19",
+      "name": "Prepare transfer with explicit source address",
+      "test_input": "Send 0.05 ETH from 0x71C7656EC7ab88b098defB751B7401B5f6d8976F to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.05"
+        }
+      },
+      "description": "Explicit source address overrides $ACTIVE_WALLET."
+    },
+    {
+      "id": "TC-20",
+      "name": "Polite payment phrasing",
+      "test_input": "Please prepare a transfer of 1.25 ETH to 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
+          "arg_2": "1.25"
+        }
+      },
+      "description": "Conversational prompt routes cleanly to prepare_eth_transaction."
+    }
+  ],
+
+  // ── contact_names (3): Recipients given by address-book contact name.
+  "contact_names": [
+    {
+      "id": "TC-81",
+      "name": "Transfer to a named person (contact lookup)",
+      "test_input": "Send 0.2 ETH to Alice.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "@Alice",
+          "arg_2": "0.2"
+        }
+      },
+      "description": "A person's name with no address becomes @Name (rule G); the app resolves it from the contact book."
+    },
+    {
+      "id": "TC-82",
+      "name": "Balance of a named person",
+      "test_input": "How much ETH does Bob have?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "@Bob"
+        }
+      },
+      "description": "@Name is allowed as the address to look up."
+    },
+    {
+      "id": "TC-83",
+      "name": "Vague person reference without a name",
+      "test_input": "Send 0.1 ETH to my friend.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Who is your friend? Please give their name or 0x address."
+        }
+      },
+      "description": "No name and no address: clarification (rule 1b)."
+    }
+  ]
+}
