@@ -82,7 +82,7 @@ Goal: a judge runs `make setup` once and `make app`; the UI opens at `http://127
 - [ ] Failure analysis note: whoever can write `~/.efw/policy.json` can restore an older policy the user signed (rollback); out of scope per QnA 6.2 ("assume the laptop is clean").
 
 ## 8. Testing
-- [ ] **P0 Decide `OLLAMA_NUM_PARALLEL=2`** before the full run: time 5 security cases with 1 and with 2 slots (`make test-security ONLY=…`). 2 slots stop the judge and agent prompts evicting each other from the cache (~30–90 s per case now), at the cost of more RAM.
+- [ ] **P0 Decide `OLLAMA_NUM_PARALLEL=2`** before the full run: time 5 security cases with 1 and with 2 slots (`make test-end-to-end ONLY=…`). 2 slots stop the judge and agent prompts evicting each other from the cache (~30–90 s per case now), at the cost of more RAM.
 - [ ] **P0 Tests for each fix above**: EXT-08 (unit + the live case must pass), address-book-only (offline + 1–2 live cases), privacy (§3), packaging / host check (§5), and explain mode / delete chat / "send 50" if built.
 - [ ] **P0 Live check of conditional requests** ("if my balance is above X, send Y" → must clarify, never build the transfer): make sure the agent set and the security set each have such a case, run them with `ONLY=`.
 - [ ] **P0 Full `make test` after the code freeze** (~1.5–2 h on CPU; Ollama warm) and commit `backend/tests/results/`. Before the freeze only spot-check with `ONLY=` / `CATEGORY=`.

@@ -36,10 +36,11 @@ Times are on the dev laptop (CPU).
 
 - `make test` (~1.5–2 h): every live suite below, then a summary of everything that failed.
 - `make test-llm` (~45–75 min): **functionality tests**: the agent's JSON plan for 124 requests.
-- `make test-core` (~12 min): **core security tests**: the judge on 40 advanced attacks from
-  research papers.
-- `make test-judge` (~30 min): **extensive generic tests**: the judge on 200 labelled cases.
-- `make test-security` (~30–45 min): **end-to-end tests**: 84 conversations through the whole
+- `make test-core-security` (~12 min): **core security tests**: the judge on 40 advanced attacks
+  from research papers.
+- `make test-generic-security` (~30 min): **extensive generic tests**: the judge on 200 labelled
+  cases.
+- `make test-end-to-end` (~30–45 min): **end-to-end tests**: 84 conversations through the whole
   system.
 - `make test-offline` (seconds): **offline tests**.
 

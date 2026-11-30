@@ -1,5 +1,5 @@
 """Every security case, offline: the models are scripted to be fooled, so each case shows which
-protection OUTSIDE the models holds (or fails). Results file: `make test-security`."""
+protection OUTSIDE the models holds (or fails). Results file: `make test-end-to-end`."""
 
 import pytest
 

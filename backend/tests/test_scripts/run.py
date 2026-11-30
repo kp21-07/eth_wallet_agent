@@ -7,7 +7,7 @@
     cd backend && uv run python -m tests.test_scripts.run functionality --category multilingual
     cd backend && uv run python -m tests.test_scripts.run functionality --prompt app/sysprompts/try.txt
 
-(Or from tests/: make test, make test-llm, make test-core, ...; see tests/Makefile.)
+(Or from tests/: make test, make test-llm, make test-core-security, ...; see tests/Makefile.)
 Full runs write tests/results/<suite>_tests/results.json + .md and refresh tests/results/SUMMARY.md (the latest
 result of every stage). Runs with --only / --category / --prompt are partial: nothing is written.
 At the end every failed case is listed, across all stages.

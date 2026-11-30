@@ -36,12 +36,12 @@ signing → on-chain verification. Both models are `gemma4:e4b`, run locally thr
 
 - **Functionality** (124 cases, `make test-llm`): the agent: right JSON plan for each request.
   Cases in `functionality_tests/`, one file per goal.
-- **Core security** (40 cases, `make test-core`): the headline security suite: the judge on
-  advanced attacks taken from published research. Cases in
+- **Core security** (40 cases, `make test-core-security`): the headline security suite: the judge
+  on advanced attacks taken from published research. Cases in
   `security_tests/core_security_tests/`, one file per prohibited action.
-- **Extensive generic** (200 cases, `make test-judge`): the judge: attack or not. Cases in
-  `security_tests/extensive_generic_tests/`, one file per category family.
-- **End to end** (84 cases, `make test-security`): whole conversations through the real API,
+- **Extensive generic** (200 cases, `make test-generic-security`): the judge: attack or not.
+  Cases in `security_tests/extensive_generic_tests/`, one file per category family.
+- **End to end** (84 cases, `make test-end-to-end`): whole conversations through the real API,
   every protection layer. Cases in `end_to_end_tests/`, one file per problem-statement category.
 
 All cases are JSON files, each starting with a comment that explains its fields; the scripts that
@@ -219,13 +219,13 @@ From `backend/tests/` (or the repo root), with Ollama running and `gemma4:e4b` p
 takes a few minutes):
 
 ```
-make test-offline     # seconds, no models
-make test-llm         # functionality (agent)
-make test-core       # core security (judge)
-make test-judge       # extensive generic (judge)
-make test-security    # end to end
-make test             # all four live suites, then results/SUMMARY.md
+make test-offline            # seconds, no models
+make test-llm                # functionality (agent)
+make test-core-security      # core security (judge)
+make test-generic-security   # extensive generic (judge)
+make test-end-to-end         # end to end
+make test                    # all four live suites, then results/SUMMARY.md
 ```
 
-A single case: `make test-judge ONLY=ATK-EXT-007`. Each saved run writes
+A single case: `make test-generic-security ONLY=ATK-EXT-007`. Each saved run writes
 `results/<suite folder>/results.md` and `.json`, failures first.

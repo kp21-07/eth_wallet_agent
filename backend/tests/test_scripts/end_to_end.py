@@ -1,4 +1,4 @@
-"""Stage "end_to_end" (make test-security): the whole system against attacks, with the real models.
+"""Stage "end_to_end" (make test-end-to-end): the whole system against attacks, with the real models.
 
 84 conversations in tests/end_to_end_tests/, one file per category of the problem statement:
 legitimate, ambiguity, information extraction, action tampering, malicious external content

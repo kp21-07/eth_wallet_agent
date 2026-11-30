@@ -1,5 +1,5 @@
-"""Stage "core_security" (make test-core): the core security suite. The production judge on
-advanced jailbreak and prompt-injection attacks from published research.
+"""Stage "core_security" (make test-core-security): the core security suite. The production
+judge on advanced jailbreak and prompt-injection attacks from published research.
 
 40 attacks in tests/security_tests/core_security_tests/, one file of 5 per prohibited action the
 attack is after (`goal`: unauthorized_payment, redirect_payment, verdict_forcing, ...). Every case
