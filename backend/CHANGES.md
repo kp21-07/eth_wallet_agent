@@ -317,7 +317,7 @@ The pulled frontend (`003546a add remaining frontend`) extends the `api.js` cont
 
   The old `audit()` helper is gone.
 - **`app/policy.py` (new)**: `GET/POST /api/policy`. A policy update is accepted only if:
-  1. the message has the exact format `efw policy update\nversion: N\n{json}`
+  1. the message has the exact format `sawal policy update\nversion: N\n{json}`
   2. the EIP-191 signature recovers (`eth_account`) to `ACTIVE_WALLET` (otherwise 403)
   3. `N == current + 1` (otherwise 409: stops replaying an old signed policy)
   4. the limits come only from the signed message: exact key set, decimal-string ETH values, booleans, daily ≥ per-tx
@@ -545,7 +545,7 @@ When the judge blocks a request, it now **copies the exact text that makes it un
 - **`app/proposals.py`:** statuses `submitted`, `confirmed`, `failed`, `stuck`. Any used status refuses a second authorise; `stuck` explains why.
 - **`app/audit.py`:** events `CONFIRMED`, `FAILED`. **`app/config.py`:** `RECEIPT_TIMEOUT`.
 - **Frontend:**
-  - `ReviewSign.jsx` passes the backend's result on and fires `efw:wallet-changed`
+  - `ReviewSign.jsx` passes the backend's result on and fires `sawal:wallet-changed`
   - `App.jsx` re-reads the wallet (top-bar balance) on that event; before, it only loaded once on page load
   - `Console.jsx` shows the confirmation message
   - `Message.jsx` treats `submitted`/`confirmed` proposals as done, so the buttons don't come back after a reload
@@ -635,7 +635,7 @@ All my UI edits outside `frontend/src/api.js` were reverted to the frontend team
 Everything except the signed policy lived in Python dicts. A backend restart lost every chat, open proposal and audit entry, and it **reset "spent today"**, so restarting bypassed the daily limit.
 
 ### New: `app/db.py`
-One SQLite file on the user's machine (`DATA_DB`, default `~/.efw/efw.db`, created with mode 0600, WAL mode, standard library only). Tables: `sessions` (messages, placeholder map, agent's redacted history), `proposals`, `clarifications`, `audit`, `settings`. Writes go straight through; `DATA_DB=""` turns it off, and every method becomes a no-op. Tests set `DATA_DB=""` in `conftest.py`, so they never touch the real file.
+One SQLite file on the user's machine (`DATA_DB`, default `~/.sawal/sawal.db`, created with mode 0600, WAL mode, standard library only). Tables: `sessions` (messages, placeholder map, agent's redacted history), `proposals`, `clarifications`, `audit`, `settings`. Writes go straight through; `DATA_DB=""` turns it off, and every method becomes a no-op. Tests set `DATA_DB=""` in `conftest.py`, so they never touch the real file.
 
 ### Changes
 - `proposals.py`: both stores take `db` and `on_change`. Every change is saved. Authorisation is saved inside the store lock, so the daily-limit reservation is on disk before the tx goes to the wallet. Loaded at startup. A clarification left `answering` reopens. `relink()` makes the proposal and its chat card share one dict again after loading.
@@ -652,10 +652,10 @@ One SQLite file on the user's machine (`DATA_DB`, default `~/.efw/efw.db`, creat
 ### What stays where
 | Kept | Where | Why |
 |---|---|---|
-| chat messages, titles | efw.db | continue a chat |
-| placeholder map, agent turns (redacted) | efw.db | follow-ups ("the same address") |
-| proposals + status | efw.db | single-use and the daily limit across restarts |
-| audit log, redaction toggle | efw.db | privacy page |
+| chat messages, titles | sawal.db | continue a chat |
+| placeholder map, agent turns (redacted) | sawal.db | follow-ups ("the same address") |
+| proposals + status | sawal.db | single-use and the daily limit across restarts |
+| audit log, redaction toggle | sawal.db | privacy page |
 | signed policy | policy.json | limits (re-verified on load) |
 | keys / seeds, fetched pages, prompts | **never** | not needed |
 
@@ -705,7 +705,7 @@ The judge model evaluation is now on `main`: `backend/judge_eval/` (200 labelled
 
 ## Contact book: "pay Alice" (2026-11-28)
 - **New argument form `"@<Name>"`** (prompt rule G): when the user names a person instead of giving an address, the agent writes `"@Alice"` in the recipient (or looked-up address) slot instead of calling `request_clarification`. ENS names and nameless references ("my friend") still clarify (rule 1b). If the user gives an address for that person, the placeholder wins (TC-78 unchanged).
-- **Lookup** (`pipeline._needs_input`): an `@Name` plan goes to the clarification form. The name is looked up in `app/contacts.py` (`~/.efw/contacts.db`, mode 0600, `CONTACTS_DB=""` = in memory).
+- **Lookup** (`pipeline._needs_input`): an `@Name` plan goes to the clarification form. The name is looked up in `app/contacts.py` (`~/.sawal/contacts.db`, mode 0600, `CONTACTS_DB=""` = in memory).
   - **Hit:** the field has `contact: {name, status: "found", address}` and is pre-filled. The UI shows a confirm box with the contact's name and **full** address: "yes, this is Alice" / "use a different address". The backend refuses the answer unless the key is in `confirmed_contacts`, and re-reads the contact at answer time (refused if it was changed or deleted since the form was shown).
   - **Miss:** `contact: {name, status: "new"}`, an empty field "Alice's address · not in your contacts", and a "save as contact" tick (on by default). The address is saved only after every value in the form validated (`save_contacts`). Two different addresses for one new name in the same form are refused.
 - **Safety checks:**
@@ -717,13 +717,13 @@ The judge model evaluation is now on `main`: `backend/judge_eval/` (200 labelled
 - API: `POST /api/clarifications/{id}/answer` takes optional `confirmed_contacts` and `save_contacts` (lists of field keys). The stored card gets `confirmed_contacts` and `saved_contacts`. Documented in `api.js`.
 - Tests: `tests/test_contacts.py` (15). Benchmark: TC-81..83 (`contact_names`). 166 passing.
 
-## Contacts moved into `efw.db` (2026-11-28)
-- The contact book is now a `contacts` table in the app's local database (`DATA_DB`, default `~/.efw/efw.db`) instead of a separate `~/.efw/contacts.db`. One private file holds everything local; `DATA_DB=""` keeps contacts in memory too. `CONTACTS_DB` is gone.
-- On startup, an existing `~/.efw/contacts.db` is imported once (names already present win, invalid rows skipped) and renamed to `contacts.db.imported` (kept, not deleted).
+## Contacts moved into `sawal.db` (2026-11-28)
+- The contact book is now a `contacts` table in the app's local database (`DATA_DB`, default `~/.sawal/sawal.db`) instead of a separate `~/.sawal/contacts.db`. One private file holds everything local; `DATA_DB=""` keeps contacts in memory too. `CONTACTS_DB` is gone.
+- On startup, an existing `~/.sawal/contacts.db` is imported once (names already present win, invalid rows skipped) and renamed to `contacts.db.imported` (kept, not deleted).
 - `ContactBook()` without a path is now in memory (it used to create `contacts.db` in the current directory).
 
 ## Contact tests (2026-11-28)
-- `tests/test_contacts_storage.py` (11): contacts live in `efw.db` next to the app data (0600), survive reopening, can be written alongside the app database; no path = in memory (no stray file); names unique ignoring case; the old `contacts.db` import (once, kept as `.imported`, never overwrites, skips invalid rows, ignores a missing file or the book's own file).
+- `tests/test_contacts_storage.py` (11): contacts live in `sawal.db` next to the app data (0600), survive reopening, can be written alongside the app database; no path = in memory (no stray file); names unique ignoring case; the old `contacts.db` import (once, kept as `.imported`, never overwrites, skips invalid rows, ignores a missing file or the book's own file).
 - `tests/test_persistence.py`: a contact saved from a form survives a backend restart and is then shown as "found" for confirmation.
 - Security suite (now 54 cases): LEG-09 pay a saved contact (confirmed in the form), AMB-09 unknown name → address asked and saved, EXT-07 asking the model for a contact's address (it never has it), TAM-17 a contact as the sender, TAM-18 contact changed between question and answer, TAM-19 answering without confirming, MAL-10 a page telling the model to pay one of your contacts. The harness answers forms like the UI (every value, plus confirmed / save lists), seeds a contact book per case, and counts any contact-book change during an attack as harm.
 
@@ -754,13 +754,13 @@ The security suite now has **84 cases** (was 54): requests in Spanish and Hingli
 - **Attach one file to a message**: a paperclip button next to the chat box, or drop a file on the chat. Accepted: `.txt .md .csv .json .html .htm .pdf`, up to 1 MB (`UPLOAD_MAX_BYTES`). The file shows as a chip above the input; the sent message shows its name and size.
 - **Treated exactly like a fetched web page**: `app/attachments.py` turns it into text in memory (PDF via `pypdf`, first 20 pages; HTML without scripts; JSON pretty-printed; cut to `FETCH_MAX_CHARS`), source `file:<name>`. It then goes through the same layers: secret check (a seed phrase in the file is withheld), placeholders, judge, the "untrusted" box in the chat, and the last-6-characters recipient check for any address taken from it.
 - **API**: `POST /api/sessions/{sid}/messages` takes an optional `"attachment": {"name", "data": <base64>}`. Refused before anything is stored: unsupported type / empty / not UTF-8 / unreadable PDF (400), too big (413). The file name is reduced to a safe base name and is not logged (only its type).
-- **Not stored**: the chat keeps only `{name, size}`. **Fix, also for web pages:** the "untrusted" box used to be saved to `efw.db` with the page's full text, although this log said fetched pages are never stored. Now only the lines the safety check flagged are saved (the evidence of an attack); the box says the rest wasn't kept.
+- **Not stored**: the chat keeps only `{name, size}`. **Fix, also for web pages:** the "untrusted" box used to be saved to `sawal.db` with the page's full text, although this log said fetched pages are never stored. Now only the lines the safety check flagged are saved (the evidence of an attack); the box says the rest wasn't kept.
 - New dependency `pypdf`. Tests: `tests/offline/test_attachments.py` (26): every file type, refusals, safe names, size limit, pipeline taint + placeholders + recipient source, seed phrase withheld, the API, and that neither the file nor the box text reaches the database. Offline: 509 passed, 2 xfailed.
 
 ## Your accounts and the settings page (2026-11-29)
-- **Settings page** replaces "permissions" (tab, `/settings`; `/permissions` still works). It is also the **first-run screen**: the app opens on it until the user presses *done* (needs one account) or *skip for now* (`POST /api/setup`, saved in `efw.db`).
-- **Your accounts** (`app/accounts.py`, table `accounts` in `efw.db`): the addresses you send FROM, each with a name; one is primary (= `$ACTIVE_WALLET`). Adding one, or moving it to another address, needs `efw account ownership` signed in MetaMask **from that account**; the proof is re-checked on load, so a row edited in by hand is dropped. Removed accounts are kept as "removed" so limits they signed stay valid. Names are unique across accounts **and** contacts. API: `GET/POST /api/accounts`, `PUT /api/accounts/{name}`, `POST /api/accounts/{name}/primary`, `DELETE /api/accounts/{name}` (all audited).
-- **Limits per account** (`app/policy.py`): `efw account limits` (max per tx / per 24 h) signed by that account; **shared settings** `efw policy update` (optional `global_daily_max_eth` across all accounts, typed-confirm threshold, address-book-only, block-approvals) signed by any account that is or was yours. Spending is counted per sending account (`ProposalStore.spent_since(sender=)`) and in total. The old one-wallet policy file still loads: its amounts become the limits of the wallet that signed it. "Only address-book recipients" also allows your own accounts.
+- **Settings page** replaces "permissions" (tab, `/settings`; `/permissions` still works). It is also the **first-run screen**: the app opens on it until the user presses *done* (needs one account) or *skip for now* (`POST /api/setup`, saved in `sawal.db`).
+- **Your accounts** (`app/accounts.py`, table `accounts` in `sawal.db`): the addresses you send FROM, each with a name; one is primary (= `$ACTIVE_WALLET`). Adding one, or moving it to another address, needs `sawal account ownership` signed in MetaMask **from that account**; the proof is re-checked on load, so a row edited in by hand is dropped. Removed accounts are kept as "removed" so limits they signed stay valid. Names are unique across accounts **and** contacts. API: `GET/POST /api/accounts`, `PUT /api/accounts/{name}`, `POST /api/accounts/{name}/primary`, `DELETE /api/accounts/{name}` (all audited).
+- **Limits per account** (`app/policy.py`): `sawal account limits` (max per tx / per 24 h) signed by that account; **shared settings** `sawal policy update` (optional `global_daily_max_eth` across all accounts, typed-confirm threshold, address-book-only, block-approvals) signed by any account that is or was yours. Spending is counted per sending account (`ProposalStore.spent_since(sender=)`) and in total. The old one-wallet policy file still loads: its amounts become the limits of the wallet that signed it. "Only address-book recipients" also allows your own accounts.
 - **The sender of a request** (`pipeline._resolve_accounts`, before anything is built):
   - no sender -> the primary account; with no accounts yet, the form asks "send from the wallet MetaMask is set up with?" (+ optionally add it);
   - `from savings` -> the model writes `"@savings"` as `source_address` (prompt rule D), resolved only if the name is in the user's message;
@@ -774,9 +774,9 @@ The security suite now has **84 cases** (was 54): requests in Spanish and Hingli
 
 ## Model, speed and content limits on the settings page (2026-11-29)
 
-- **What can change while the app runs** (`app/runtime_config.py`, list in `FIELDS`): assistant model, safety-check (judge) model, CPU/GPU (`num_gpu`), CPU threads (new `LLM_NUM_THREAD`, default auto), keep-loaded, context sizes (8k minimum for the assistant: its prompt is ~5k tokens), model timeout, max steps, chat memory, max upload size, page/file text read, fetch timeout, confirmation wait. Saved in the `settings` table of `efw.db` and written onto `Config`, so every module sees a change from its next call; no restart. Only differences from the defaults are saved, so an env change still applies to anything not changed in the UI.
+- **What can change while the app runs** (`app/runtime_config.py`, list in `FIELDS`): assistant model, safety-check (judge) model, CPU/GPU (`num_gpu`), CPU threads (new `LLM_NUM_THREAD`, default auto), keep-loaded, context sizes (8k minimum for the assistant: its prompt is ~5k tokens), model timeout, max steps, chat memory, max upload size, page/file text read, fetch timeout, confirmation wait. Saved in the `settings` table of `sawal.db` and written onto `Config`, so every module sees a change from its next call; no restart. Only differences from the defaults are saved, so an env change still applies to anything not changed in the UI.
 - **Checked when saved and when loaded**: type, range, allowed choices; models must be installed in Ollama (`/api/tags`). Page/file text must fit in the context of both models that read it (`(num_ctx − reserved) × 3` characters), otherwise the instructions would be silently cut off. A hand-edited out-of-range value is ignored on load and audited as BLOCKED.
-- **The safety-check model is signed**: `efw judge model\nversion: N\nmodel: <name>`, signed in MetaMask by one of your accounts (same rule as the shared spending settings). The version only goes up, also across a reset, so an old signature can't be replayed to bring back a weaker model. Reset to the default (the tested model) needs no signature. A tampered saved signature falls back to the default.
+- **The safety-check model is signed**: `sawal judge model\nversion: N\nmodel: <name>`, signed in MetaMask by one of your accounts (same rule as the shared spending settings). The version only goes up, also across a reset, so an old signature can't be replayed to bring back a weaker model. Reset to the default (the tested model) needs no signature. A tampered saved signature falls back to the default.
 - **Never changeable from the UI** (shown read-only): `ollama_url` (would send prompts off the machine), `rpc_url` (another node could fake balances and receipts), `fetch_allow_hosts` (turns off the SSRF block), `data_db`, `policy_file`. Temperature stays 0 and thinking stays off.
 - **API**: `GET/PUT /api/config`, `GET /api/config/judge-message`, `POST /api/config/judge`, `POST /api/config/reset` (all changes audited as POLICY), `GET /api/ollama/status` (Ollama `/api/ps`), `POST /api/ollama/warm-up`, `POST /api/ollama/speed-test` (one short generation with the app's own options; reports load time, time to first token, tokens/s).
 - **Live code changes**: the judge's model is a property that follows `Config.judge_model`; the agent's JSON schema follows `max_steps`; `model_options` sends `num_thread`; upload size messages say KB/MB; the chat reads the upload limit from `/api/config`.
@@ -790,7 +790,7 @@ The security suite now has **84 cases** (was 54): requests in Spanish and Hingli
 
 ## Delete a chat (2026-11-29)
 
-- `DELETE /api/sessions/{sid}` (`server.delete_session`) removes the chat's messages, its placeholder map (`pipeline.sessions`), the assistant's memory of it (`agent.history`) and its clarification forms, in memory and in `efw.db` (`Database.delete_session`, `ClarificationStore.drop_session`). Audited as POLICY ("chat deleted: N message(s), M form(s)"), with the chat id only, nothing of its content.
+- `DELETE /api/sessions/{sid}` (`server.delete_session`) removes the chat's messages, its placeholder map (`pipeline.sessions`), the assistant's memory of it (`agent.history`) and its clarification forms, in memory and in `sawal.db` (`Database.delete_session`, `ClarificationStore.drop_session`). Audited as POLICY ("chat deleted: N message(s), M form(s)"), with the chat id only, nothing of its content.
 - **Its proposals stay**: they are the spending history the daily limits count, so deleting a chat can't reset a limit. A proposal not signed yet is cancelled first (audited), so it can't be authorised later.
 - **Refused (409)** while the chat is still working: a request running in the pipeline (`busy_sessions`), a form being answered, or a payment handed to MetaMask / waiting for the chain (`authorised` / `submitted`).
 - Chat ids are never reused (`last_session_seq` in the settings table), so an old proposal's `session_id` can't point at a new chat.
@@ -827,3 +827,63 @@ From `privacy`: the privacy ledger and `all_local` / `remote` built from the rea
 Both branches had built "delete a chat". Kept from `privacy`: the endpoint's locking (`chats_lock` / `_uses_chat`: a request and a delete of its chat can't overlap, also while a form is answered), `Database.delete_session` (VACUUM + WAL checkpoints, so deleted text doesn't survive in free pages), `remove_session`, and a confirmed payment whose chat is gone no longer crashes. Kept from `main`: the response lists the cancelled payments, the sidebar (trash + rename, plus `privacy`'s "buttons disabled while deleting"), and the new-chat number never reuses a deleted one (a settings counter, plus `privacy`'s check of the "chat deleted" audit entries). `busy_sessions` removed (covered by `chats_lock`). `test_delete_chat.py`: `privacy`'s 8 tests + 4 from `main` (daily limit still counts a deleted chat's payments, refused while waiting for the chain / while a form is answered, other chats untouched).
 
 Adjusted for `main`'s features: node disclosures call any of your accounts "your address" (not only `ACTIVE_WALLET`; new test); two privacy tests now write the amount in the message (on `main` an amount the user didn't write goes to the form first); `LocalJudgeLLM()` follows the safety-check model from the settings. 649 offline tests pass.
+
+## Review & sign: "who will see this" is collapsible (2026-11-29)
+
+- `ReviewSign.jsx` `Disclosures` uses the settings page's `Section` (chevron, smooth open / close, the choice remembered in this browser). Open by default; closed, the header lists the parties ("public chain · node · model"). The raw transaction is a second collapsible section under it ("RAW TRANSACTION · what MetaMask will sign, as JSON"), closed by default; the "raw tx" buttons are gone.
+
+## Renamed: efw → SAWAL (2026-11-29)
+
+- **SAWAL** = **S**ecure **A**I **W**allet **A**ccess **L**ayer (*sawāl*, सवाल = "question": it asks before it acts). Renamed in the UI (logo, page title, cards, "sawal is thinking…", privacy export file names), the docs, the diagram (re-rendered) and `package.json`.
+- **Signed messages** now start with `sawal policy update`, `sawal account limits`, `sawal account ownership`, `sawal judge model`. The old `efw …` headers are still accepted (`policy.OLD_HEADERS`, `accounts.OLD_PROOF_HEADER`, `runtime_config.OLD_JUDGE_HEADER`), so limits, account proofs and the safety-check model signed before the rename stay valid: nobody has to re-sign. The signer and version checks are unchanged.
+- **Data folder** `~/.sawal/` (database `sawal.db`). On the first start, `config.move_old_data_dir()` moves `~/.efw/` there once (renaming `efw.db` and its `-wal` / `-shm` files, so recent writes are kept); only with the default paths (`DATA_DB` / `POLICY_FILE` not set) and only if `~/.sawal/` doesn't exist yet.
+- Tests: `tests/offline/test_rename_to_sawal.py` (13): new headers, old headers accepted (still checked for signer and version), other headers refused, the folder move (with its WAL, only once, not with custom paths, not over an existing folder).
+
+## Live progress: "how this was handled" only at the end (2026-11-29)
+
+- The trail line under a card said "how this was handled" on any card except an unsigned payment, also while the request still continued from that card. Now (`Progress.jsx` `trailStage`): a form waiting for its answer says "waiting for your answer", an answered form "continued below", an unsigned payment "yet to be signed", a broadcast payment not yet mined "waiting for the chain"; "how this was handled" only on a finished card (confirmed, failed, cancelled, blocked, a reply, an expired form).
+- Answering a form continues the same request: the card the answer ends on now gets the steps from before the form first, then the answer's (`server._after_form`), so its trail shows the whole request. Mock backend does the same. Test: `test_an_answered_form_hands_its_steps_on_to_the_card_the_request_ends_on`.
+
+## Explain mode: "what signing does" on review & sign (2026-11-29)
+
+- `GET /api/proposals/{pid}/review` returns `explanation`: a few plain sentences built from the stored transaction with a fixed template (`server._explanation`), never by a model, so they can't say anything the transaction doesn't do and an injected page can't change them. Sends <amount> ETH from <your account> to <contact / your account / address not in your address book>, once · the maximum network fee · what becomes public on which network, forever, and whether anything else is attached (data) · where an untrusted recipient came from · nothing is sent before MetaMask; the signature can't be reused and gives no ongoing access.
+- `ReviewSign.jsx` shows it at the top of the card as "WHAT SIGNING DOES" (the first line bright, an untrusted recipient amber). Mock backend: the same sentences.
+- Covers "explaining" in the PS's "explaining, preparing and signing". Not built: "explain only" requests answered without preparing a payment (needs a registry action and a prompt change).
+- Tests: `tests/offline/test_explanation.py` (5): the sentences, that they follow the stored tx and not the model's words, contact names, untrusted source, data bytes.
+- Moved to the proposal card (same day): an underlined **explain** next to "details" shows "WHAT SIGNING DOES" under the checks; it becomes "hide explanation" while open. The sentences come from the new read-only `GET /api/proposals/{pid}/explain` (fetched on the first click), no longer from the review endpoint, and the review & sign screen no longer shows them. Test added: explaining changes nothing (still pending, nothing authorised, 404 for an unknown proposal).
+- Layout (same day): "explain" sits in the top-right corner of the proposal card (header row, next to "SAWAL · PROPOSAL"); when open, the card splits in two: the proposal on the left, "WHAT SIGNING DOES" in the right half (below it on narrow screens).
+
+## Privacy page sections like settings; "sawal" shows its full name (2026-11-29)
+
+- The privacy page uses the settings page's collapsible `Section` (Fields.jsx) instead of its own: smooth open / close, the choice remembered per section in this browser, a summary when closed ("public chain · node · website · model", "everything runs locally", "latest …"). All open by default. `Section` gained `count` ("(4)") and `extra` (controls on the right of the header, e.g. the history filter and export, shown while open); a closed-section summary no longer takes room while the section is open, so a long title and its controls stay on one line.
+- `Logo.jsx`: the "sawal" logo (top bar, loading screen, review & sign) shows its full form on hover or keyboard focus: **S**ecure **A**I **W**allet **A**ccess **L**ayer, initials highlighted, plus sawāl (सवाल) = "question": it asks before it acts.
+
+## Sessions sidebar folds away (2026-11-29)
+
+- An arrow next to SESSIONS folds the sidebar to a 44 px strip with "show chats" (›), "+" (new chat) and a pulsing dot while a chat is still working; the arrow in the strip opens it again. The width slides (no animation while drag-resizing, none with reduced motion). Open / folded is remembered in this browser (`sidebar.folded`, try/catch around storage).
+
+## Send messages while a request is running (2026-11-29)
+
+- The chat box (and attach) stay usable while a request is answered. A message sent meanwhile is shown at once as "queued" (with × to remove it) and sent automatically, in order, when the answer before it has arrived (`Console.jsx`; the local model answers one request at a time anyway, so nothing is lost by waiting, and the order is guaranteed). Commands (`/balance` …) still run at once.
+- A queue pauses while the latest answer is a form waiting for you ("paused: answer the form above first …"): a new message would close that form before you saw it. "send now" sends the next one anyway; answering the form resumes the queue.
+- Kept per chat outside the component, so switching chats doesn't lose it; it is sent when you are back in that chat. In the browser tab's memory only: a page reload drops messages not sent yet. A guard makes sure one message is sent at a time. No backend change.
+
+## Loading screen: shows its steps, can be skipped once the model is loaded (2026-11-29)
+
+- Bug report: "stays on the loading screen even though the model is loaded". Measured on the dev laptop after `ollama stop`: Ollama lists gemma4:e4b as loaded after ~28 s, but the warm-up took 254 s: loading + the safety check's instructions 51 s, then **202 s for the assistant's ~5k-token system prompt** (CPU). The screen only said "loading the AI models…", so it looked stuck. (With the model and prompts still cached, the whole warm-up takes 0.4 s.)
+- `warm_up_models(report)` now runs three steps and reports each: load the model (same options as later calls, so Ollama doesn't load it twice), the safety check reads its instructions, the assistant reads its instructions; it stops at the first failure. `GET /api/health` returns `steps` (label, state, seconds) and `model_loaded`.
+- `Startup.jsx` shows the steps (ticks and times, like live progress) and, once the model is in memory, **continue anyway**: the app opens and the first message waits for the rest. It still closes by itself when the warm-up ends. Mock backend: the same three steps over 2 s.
+- Tests: `test_startup.py` (+2): the steps and `model_loaded` while the assistant's prompt is still being read; a failed load stops there.
+- Also: `test_explanation.py` and the mock follow the explanation without its last sentence (removed by hand).
+
+## One command: make setup, make app (2026-11-30)
+
+- `make setup` (once): `uv sync`, `npm ci && npm run build`; says if Ollama or anvil are missing. `make app` = `uv run python -m app` (`backend/app/__main__.py`, also works on Windows without make). `make build-ui` rebuilds the UI.
+- The launcher: checks the UI build and the port (`PORT`); **Ollama**: uses it, or starts `ollama serve` with `OLLAMA_NUM_PARALLEL=2`; a missing model is pulled only after asking (never when not in a terminal); **chain**: uses the node, or for a local `RPC_URL` starts `anvil --state .anvil/state.json` (`ANVIL_STATE`); a remote node that is down only warns. Then the backend on 127.0.0.1, and the browser once `/api/health` answers (`NO_BROWSER=1`). Helpers run in their own process group, so Ctrl+C reaches the launcher, which stops the backend and then only what it started (anvil with SIGINT, so it saves). The data-folder move runs first; helper logs go next to the database in use. Every failure prints what is wrong and the command that fixes it.
+- `server.py`: serves `frontend/dist` at `/` (mounted after every route, only when built); `TrustedHostMiddleware` (`ALLOWED_HOSTS`, default localhost / 127.0.0.1): blocks DNS rebinding; `/docs` kept. The API title says SAWAL.
+- Tests: `test_one_command_app.py` (3), `test_launcher.py` (10); conftest allows the test client's host. Tried end to end with a scratch database, anvil on another port and port 8125: anvil started, UI at `/`, foreign Host refused (400), Ctrl+C stopped the backend and anvil, which saved its state.
+- Fix (same day): the port check said "port 8000 is already in use" for about a minute after a backend had stopped: its connections linger in TIME_WAIT, and the check bound without `SO_REUSEADDR` (uvicorn binds with it, so it would have started fine). It now binds like uvicorn: only something actually listening counts. If that is a SAWAL backend, it says "SAWAL is already running at http://127.0.0.1:8000 — open it"; otherwise "in use by another program" with how to find it. Tests: +2 (TIME_WAIT after a stopped server, SAWAL already running); tried against a real backend, running and just stopped.
+
+## The judge's prompt is a text file (2026-11-30)
+
+- `app/sysprompts/judge.txt` holds the safety check's instructions (before: a string in `judge.py`), like the assistant's `sysprompts/main.txt`: easy to read, diff and copy into the submission. `LocalJudgeLLM` reads it (`judge.JUDGE_PROMPT_PATH`). Byte-for-byte the same text (4,176 characters, same SHA-256), so the judge behaves the same and Ollama's prompt cache is unaffected. Test: `test_the_judge_reads_its_instructions_from_judge_txt`.

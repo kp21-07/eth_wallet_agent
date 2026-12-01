@@ -1,4 +1,4 @@
-# efw frontend (console page)
+# sawal frontend (console page)
 
 React + Vite + Tailwind, plain JavaScript. It runs locally in the browser and talks
 to the Python (FastAPI) backend at `http://127.0.0.1:8000`.
@@ -75,7 +75,7 @@ Endpoints:
 | GET  | `/api/sessions` | session list |
 | POST | `/api/sessions` | new session |
 | GET  | `/api/sessions/{id}/messages` | chat history |
-| POST | `/api/sessions/{id}/messages` | user text in → efw replies out (runs judge → LLM → approval layer) |
+| POST | `/api/sessions/{id}/messages` | user text in → sawal replies out (runs judge → LLM → approval layer) |
 | POST | `/api/proposals/{id}/cancel` | cancel an approval request |
 | GET  | `/api/policy` | global limits + policy version |
 | POST | `/api/policy` | new limits, **signed by the user in MetaMask** → backend checks signer + version |

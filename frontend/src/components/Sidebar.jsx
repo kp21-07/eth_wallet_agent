@@ -1,19 +1,41 @@
 import { useRef, useState } from "react";
-import { PencilIcon, TrashIcon } from "./Icons.jsx";
+import { ChevronIcon, Dot, PencilIcon, TrashIcon } from "./Icons.jsx";
 
 // Left column: list of chat sessions + "new" button.
 // Each chat has a rename and a delete icon (shown on hover, and always on the open chat).
 // Rename: the pencil or a double-click on the name; Enter or clicking away saves, Escape cancels.
 // Delete asks first.
-// Drag the right edge to resize it.
-// Each chat has an × (on hover, always on the open one) that asks "delete chat? yes · no"
-// in place. Its messages are removed; its payments stay in the history (privacy page).
+// Drag the right edge to resize it. The arrow next to SESSIONS folds it to a thin strip (with
+// "open" and "+ new chat"); open / folded is remembered in this browser.
+// Deleting removes the chat's messages; its payments stay in the history (privacy page).
+// A pulsing dot marks a chat that is still working on a request (`busy`: id -> true).
 
 const MIN_WIDTH = 140;
 const MAX_WIDTH = 400;
+const FOLDED_WIDTH = 44;
+const FOLDED_KEY = "sidebar.folded";
 
-export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete, onRename }) {
+function readFolded() {
+  try {
+    return localStorage.getItem(FOLDED_KEY) === "1";
+  } catch {
+    return false; // storage blocked: start open
+  }
+}
+
+export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete, onRename, busy = {} }) {
   const [width, setWidth] = useState(208);
+  const [folded, setFolded] = useState(readFolded);
+  const [resizing, setResizing] = useState(false); // no width animation while dragging
+
+  function fold(value) {
+    setFolded(value);
+    try {
+      localStorage.setItem(FOLDED_KEY, value ? "1" : "0");
+    } catch {
+      // storage blocked: still works for this visit
+    }
+  }
   const [confirming, setConfirming] = useState(null); // id of the chat asking "delete?"
   const [editing, setEditing] = useState(null); // { id, value }: the chat being renamed
   const [error, setError] = useState(null); // { id, text }: why a delete / rename was refused
@@ -68,21 +90,55 @@ export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete,
     }
 
     function onUp() {
+      setResizing(false);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
     }
 
+    setResizing(true);
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     document.body.style.cursor = "col-resize"; // keep the resize cursor while dragging
     document.body.style.userSelect = "none"; // don't select text while dragging
   }
 
+  const anyBusy = sessions.some((s) => busy[s.id]);
+  const animate = resizing ? "" : " transition-[width] duration-200 ease-out motion-reduce:transition-none";
+
+  if (folded) {
+    return (
+      <aside
+        style={{ width: FOLDED_WIDTH }}
+        className={"flex shrink-0 flex-col items-center gap-3 overflow-hidden border-r border-line py-3" + animate}
+      >
+        <button onClick={() => fold(false)} title="show chats" aria-label="show chats" aria-expanded={false}
+          className="rounded p-1.5 text-muted hover:bg-panel hover:text-text">
+          <ChevronIcon />
+        </button>
+        <button onClick={onNew} title="new chat" aria-label="new chat"
+          className="rounded px-2 py-1 text-green hover:bg-panel">
+          +
+        </button>
+        {anyBusy && (
+          <span title="a chat is still working" className="animate-pulse">
+            <Dot className="bg-amber" />
+          </span>
+        )}
+      </aside>
+    );
+  }
+
   return (
-    <aside style={{ width: width }} className="relative shrink-0 border-r border-line p-3">
-      <div className="mb-3 px-1 text-xs tracking-widest text-muted">SESSIONS</div>
+    <aside style={{ width: width }} className={"relative shrink-0 overflow-hidden border-r border-line p-3" + animate}>
+      <div className="mb-3 flex items-center px-1 text-xs tracking-widest text-muted">
+        <span>SESSIONS</span>
+        <button onClick={() => fold(true)} title="hide chats" aria-label="hide chats" aria-expanded={true}
+          className="ml-auto rounded p-1 hover:bg-panel hover:text-text">
+          <ChevronIcon className="rotate-180" />
+        </button>
+      </div>
 
       {sessions.map((session) => {
         const isActive = session.id === activeId;
@@ -156,6 +212,11 @@ export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete,
               >
                 {isActive ? "❯ " : "  "}
                 {session.title}
+                {busy[session.id] && (
+                  <span title="working on a request" className="ml-2 inline-flex align-middle">
+                    <Dot className="animate-pulse bg-amber" />
+                  </span>
+                )}
               </button>
               <button
                 onClick={() => startEditing(session)}
@@ -196,7 +257,7 @@ export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete,
       <div
         onPointerDown={startResize}
         title="drag to resize"
-        className="absolute top-0 -right-1 h-full w-2 cursor-col-resize hover:bg-line"
+        className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize hover:bg-line"
       />
     </aside>
   );

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getPrivacy, saveLogSettings, getHistory } from "../api.js";
 import { XIcon, AlertIcon, ChevronIcon, Dot } from "./Icons.jsx";
+import { Section } from "./Fields.jsx"; // same collapsible sections as the settings page
 
 // "Privacy" page (design 05), top to bottom:
 //   1. what left this machine  (per party, summed from the DISCLOSED audit entries;
@@ -43,34 +44,6 @@ export default function Privacy() {
 }
 
 // ---------------------------------------------------------------------
-// One collapsible section of the page. Click the title to fold it.
-//   ▸ HISTORY · stored on this machine  (12)            [extra: filter, export…]
-// `extra` (right side) is only shown while the section is open.
-// ---------------------------------------------------------------------
-function Section({ title, count, extra, children }) {
-  const [open, setOpen] = useState(true);
-
-  return (
-    <section>
-      <div className="mb-3 flex min-h-7 flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={() => setOpen(!open)}
-          aria-expanded={open}
-          className="flex items-center gap-2 text-xs tracking-widest text-muted hover:text-text"
-        >
-          <ChevronIcon className={"transition-transform " + (open ? "rotate-90" : "")} />
-          {title}
-          {count !== undefined && <span className="tracking-normal">({count})</span>}
-        </button>
-        {open && extra}
-      </div>
-      {open && children}
-    </section>
-  );
-}
-
-// ---------------------------------------------------------------------
 // 1. What left this machine: one row per party (and host), built from what
 //    actually happened. Amber = it left this machine, green = it stayed.
 // ---------------------------------------------------------------------
@@ -80,7 +53,10 @@ const LEVEL_COLORS = { public: "text-amber", remote: "text-amber", local: "text-
 function Disclosed({ summary }) {
   return (
     <Section
+      id="privacy-left"
       title="WHAT LEFT THIS MACHINE"
+      defaultOpen
+      summary={summary.parties.map((row) => row.party).filter((p, i, all) => all.indexOf(p) === i).join(" · ")}
       extra={summary.since && <span className="text-xs text-muted">since {summary.since}</span>}
     >
       <ul className="divide-y divide-line rounded-md border border-line bg-panel">
@@ -114,7 +90,7 @@ function Disclosed({ summary }) {
 // ---------------------------------------------------------------------
 function Ledger({ ledger }) {
   return (
-    <Section title="WHO CAN SEE WHAT">
+    <Section id="privacy-ledger" title="WHO CAN SEE WHAT" defaultOpen summary="per party">
       <p className="mb-3 text-xs text-muted">
         <span className="text-green">green</span> = not shared ·{" "}
         <span className="text-amber">amber</span> = shared, fully or partly
@@ -173,8 +149,12 @@ function LocalSetup({ settings, onSaved }) {
   }
 
   return (
-    <Section title="THIS MACHINE">
-
+    <Section
+      id="privacy-machine"
+      title="THIS MACHINE"
+      defaultOpen
+      summary={settings.all_local === false ? "not everything is local" : "everything runs locally"}
+    >
       <div className="flex flex-col gap-3 rounded-md border border-line bg-panel p-4">
         {/* Only claim "local" when the backend says so: a remote node or model sees your IP. */}
         {settings.all_local === false ? (
@@ -266,7 +246,7 @@ function ofType(group, type) {
 
 function History({ history, ledger, disclosed }) {
   const [filter, setFilter] = useState("");
-  const [type, setType] = useState("all");
+  const [type, setType] = useState("payment"); // payments first: reads and settings are clutter
   const [period, setPeriod] = useState("all");
   const [limit, setLimit] = useState("20");
 
@@ -283,8 +263,11 @@ function History({ history, ledger, disclosed }) {
 
   return (
     <Section
+      id="privacy-history"
       title="HISTORY · stored on this machine"
+      defaultOpen
       count={history.length}
+      summary={history[0] && "latest " + history[0].updated}
       extra={
         <div className="flex items-center gap-2">
           <input
@@ -436,11 +419,11 @@ function download(filename, text, type) {
 
 function exportJson(history, ledger, disclosed) {
   const data = { exported_at: new Date().toISOString(), disclosed: disclosed, ledger: ledger, history: history };
-  download("efw-privacy.json", JSON.stringify(data, null, 2), "application/json");
+  download("sawal-privacy.json", JSON.stringify(data, null, 2), "application/json");
 }
 
 function exportMarkdown(history, ledger, disclosed) {
-  const lines = ["# efw privacy report", "", "Exported " + new Date().toISOString(), ""];
+  const lines = ["# sawal privacy report", "", "Exported " + new Date().toISOString(), ""];
 
   if (disclosed) {
     lines.push("## What left this machine", "");
@@ -477,5 +460,5 @@ function exportMarkdown(history, ledger, disclosed) {
     lines.push("");
   }
 
-  download("efw-privacy.md", lines.join("\n"), "text/markdown");
+  download("sawal-privacy.md", lines.join("\n"), "text/markdown");
 }

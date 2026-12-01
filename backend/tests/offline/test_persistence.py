@@ -66,7 +66,7 @@ def real_pipeline(agent_output):
 
 @pytest.fixture
 def dbfile(tmp_path):
-    yield tmp_path / "efw.db"
+    yield tmp_path / "sawal.db"
     server.sessions.clear()
     pipeline.sessions.clear()
     agent.history.clear()
@@ -84,7 +84,7 @@ def test_disabled_database_is_a_no_op():
     db.save_session("s1", 1, "t", 0.0, [], {}, [])
     db.add_audit(0.0, {"event": "POLICY"})
     assert db.load_sessions() == [] and db.load_audit() == [] and db.get_setting("x", 5) == 5
-    assert not server.db.enabled          # the test run never touches ~/.efw/efw.db
+    assert not server.db.enabled          # the test run never touches ~/.sawal/sawal.db
 
 
 def test_db_file_is_private(dbfile):
@@ -145,7 +145,7 @@ def test_seed_phrase_is_never_written_to_disk(monkeypatch, dbfile):
     c.post("/api/sessions/s1/messages", json={"text": "my seed is " + SEED})
     assert "withheld" in c.get("/api/sessions/s1/messages").json()[0]["text"]
     server.db.close()
-    raw = b"".join(p.read_bytes() for p in dbfile.parent.iterdir() if p.name.startswith("efw.db"))
+    raw = b"".join(p.read_bytes() for p in dbfile.parent.iterdir() if p.name.startswith("sawal.db"))
     assert b"abandon ability" not in raw
 
 

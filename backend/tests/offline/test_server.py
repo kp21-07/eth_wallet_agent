@@ -230,7 +230,7 @@ LIMITS = {"per_tx_max_eth": "0.50", "daily_max_eth": "1.00", "typed_confirm_abov
 
 def signed(acct, version, limits=LIMITS):
     import json as _json
-    msg = f"efw policy update\nversion: {version}\n{_json.dumps(limits)}"
+    msg = f"sawal policy update\nversion: {version}\n{_json.dumps(limits)}"
     return {"message": msg, "signature": acct.sign_message(encode_defunct(text=msg)).signature.to_0x_hex()}
 
 
@@ -321,7 +321,7 @@ def test_only_address_book_fails_closed(client, monkeypatch):
 
 def test_policy_is_saved_and_signature_rechecked_on_load(tmp_path):
     from app.policy import DEFAULT_LIMITS, PolicyStore
-    path = str(tmp_path / "efw" / "policy.json")
+    path = str(tmp_path / "sawal" / "policy.json")
     store = PolicyStore(owner=OWNER.address, path=path)
     s = signed(OWNER, 2)
     assert store.update(s["message"], s["signature"]) == 2
@@ -335,7 +335,7 @@ def test_policy_is_saved_and_signature_rechecked_on_load(tmp_path):
     tampered = PolicyStore(owner=OWNER.address, path=path)
     assert tampered.limits == DEFAULT_LIMITS and tampered.version == 1 and "rejected" in tampered.load_error
 
-    missing = PolicyStore(owner=OWNER.address, path=str(tmp_path / "efw" / "none.json"))
+    missing = PolicyStore(owner=OWNER.address, path=str(tmp_path / "sawal" / "none.json"))
     assert missing.load_error is None and missing.limits == DEFAULT_LIMITS        # first run: defaults, no error
 
 

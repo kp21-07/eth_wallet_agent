@@ -1,4 +1,4 @@
-"""Local persistence: one SQLite file on the user's machine (Config.data_db, default ~/.efw/efw.db).
+"""Local persistence: one SQLite file on the user's machine (Config.data_db, default ~/.sawal/sawal.db).
 
 Stored, and why:
   * sessions: messages, placeholder map and the agent's redacted history, to continue a chat

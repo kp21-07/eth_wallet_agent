@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   getMessages,
   sendMessage,
   cancelProposal,
   getWallet,
   answerClarification,
+  getProgress,
   UPLOAD_TYPES,
   UPLOAD_MAX_BYTES,
   getConfig,
@@ -12,21 +13,45 @@ import {
 import { COMMANDS } from "../commands.js";
 import { PaperclipIcon, XIcon } from "./Icons.jsx";
 import Message, { formatSize } from "./Message.jsx";
+import { Handled, LiveProgress, trailStage } from "./Progress.jsx";
 import ReviewSign from "./ReviewSign.jsx";
+
+const POLL_MS = 500; // how often the live progress is asked for while a request runs
+
+// Messages typed while a request is still being answered wait here, per chat, and are sent one
+// by one, in order, as each answer arrives (the local model answers one request at a time
+// anyway). Outside the component, so switching chats doesn't lose them; they go out when you
+// are back in that chat. A queue pauses while the latest answer is a form waiting for you: a new
+// message would close that form before you saw it.
+const queues = new Map(); // sessionId -> [{ id, text, file }]
+let queueSeq = 0;
 
 // The main chat area for one session.
 // It keeps the list of messages, and an input box at the bottom.
 // Text starting with "/" is a command (see commands.js), handled here.
-export default function Console({ sessionId, sessionTitle, onNewSession, onNavigate, onWalletChanged }) {
+// While a request runs, a live card shows its steps (polled from GET /progress).
+export default function Console({ sessionId, sessionTitle, onNewSession, onNavigate, onWalletChanged, onBusy }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [waiting, setWaiting] = useState(false); // true while backend is thinking
+  const [run, setRun] = useState(null); // live progress of the request being answered
+  const [attached, setAttached] = useState(false); // following a request started before this chat was opened
   const [reviewingId, setReviewingId] = useState(null); // proposal open in review & sign
   const [menuIndex, setMenuIndex] = useState(0); // highlighted row in the command menu
   const [file, setFile] = useState(null); // attached file (one per message), sent with the next message
   const [fileError, setFileError] = useState(null);
   const [dragging, setDragging] = useState(false); // a file is being dragged over the chat
   const [maxBytes, setMaxBytes] = useState(UPLOAD_MAX_BYTES); // the backend's limit (changeable in settings)
+  const [queued, setQueuedState] = useState(() => queues.get(sessionId) || []); // sent while busy
+  const delivering = useRef(false); // one send at a time (also against React running an effect twice)
+
+  function setQueued(update) {
+    setQueuedState((old) => {
+      const next = typeof update === "function" ? update(old) : update;
+      queues.set(sessionId, next);
+      return next;
+    });
+  }
 
   useEffect(() => {
     getConfig()
@@ -37,10 +62,48 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
 
-  // Load this session's history when it opens.
+  // Load this session's history when it opens. If a request is still running here (sent
+  // before switching to another chat), follow its progress until it is answered.
   useEffect(() => {
     getMessages(sessionId).then(setMessages);
+    getProgress(sessionId)
+      .then((r) => {
+        if (r && r.kind === "request" && r.state === "running") {
+          setRun(r);
+          setAttached(true);
+          setWaiting(true);
+          onBusy?.(sessionId);
+        }
+      })
+      .catch(() => {});
   }, [sessionId]);
+
+  // While waiting: ask for the progress every POLL_MS. Only a running request counts, so the
+  // previous (finished) run never shows before this one has started.
+  useEffect(() => {
+    if (!waiting) return;
+    let stopped = false;
+    async function poll() {
+      while (!stopped) {
+        const r = await getProgress(sessionId).catch(() => null);
+        if (stopped) return;
+        if (r && r.kind === "request" && r.state === "running") {
+          setRun(r);
+        } else if (attached) {
+          // the request we were following has been answered: show its replies
+          setMessages(await getMessages(sessionId));
+          setAttached(false);
+          setWaiting(false);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      }
+    }
+    poll();
+    return () => {
+      stopped = true;
+    };
+  }, [waiting, attached, sessionId]);
 
   // Always scroll to the newest message.
   useEffect(() => {
@@ -79,31 +142,56 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   function handleDrop(event) {
     event.preventDefault();
     setDragging(false);
-    if (waiting) return;
     const dropped = event.dataTransfer.files;
     if (dropped.length > 1) setFileError("one file per message");
     else attach(dropped[0]);
   }
 
-  // Send text to the backend (or run it as a command) and show the replies.
+  // The latest answer is a form still waiting for the user: queued messages wait too.
+  const last = messages[messages.length - 1];
+  const pausedByForm = !waiting && last?.type === "clarify" && (last.status || "open") === "open";
+
+  // Send text to the backend (or run it as a command) and show the replies. While a request is
+  // still being answered (or others are queued), the message joins this chat's queue instead.
   async function send(text) {
     text = text.trim();
-    if (!text || waiting) return;
+    if (!text) return;
     setInput("");
 
     if (text.startsWith("/")) {
-      runCommand(text);
+      runCommand(text); // commands work at once, even while waiting
       return;
     }
 
+    if (waiting || queued.length > 0) {
+      setQueued((old) => [...old, { id: ++queueSeq, text: text, file: file }]);
+      setFile(null);
+      setFileError(null);
+      return;
+    }
+    deliver(text, file);
+    setFile(null);
+  }
+
+  // Send the next queued message when nothing is running (and no form is waiting for an answer).
+  useEffect(() => {
+    if (waiting || pausedByForm || queued.length === 0 || delivering.current) return;
+    const [next, ...rest] = queued;
+    setQueued(rest);
+    deliver(next.text, next.file);
+  }, [waiting, pausedByForm, queued]);
+
+  // Send one message now and show the replies.
+  async function deliver(text, sent) {
+    delivering.current = true;
     // Show the user's message right away.
-    const sent = file;
     const shown = { type: "user", text: text };
     if (sent) shown.attachment = { name: sent.name, size: sent.size };
     setMessages((old) => [...old, shown]);
-    setFile(null);
     setFileError(null);
+    setRun(null);
     setWaiting(true);
+    onBusy?.(sessionId); // the sidebar marks this chat until it has answered
 
     try {
       const result = await sendMessage(sessionId, text, sent);
@@ -111,6 +199,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     } catch (error) {
       setMessages((old) => [...old, { type: "error", text: error.message }]);
     } finally {
+      delivering.current = false;
       setWaiting(false);
     }
   }
@@ -225,7 +314,9 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     setReviewingId(null);
     setMessages((old) => [
       ...old.map((m) =>
-        m.type === "proposal" && m.id === proposalId ? { ...m, status: result.status, tx_hash: txHash } : m
+        m.type === "proposal" && m.id === proposalId
+          ? { ...m, status: result.status, tx_hash: txHash, handled: result.handled || m.handled } // + signing steps
+          : m
       ),
       ...(result.message ? [{ type: "info", text: result.message }] : []),
     ]);
@@ -299,19 +390,62 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
           )}
 
           {messages.map((message, index) => (
-            <Message
-              key={index}
-              message={message}
-              isLatest={index === messages.length - 1 && !waiting}
-              superseded={index < lastSentIndex}
-              onAnswer={send}
-              onFill={handleFill}
-              onReview={handleReview}
-              onCancel={handleCancel}
-            />
+            <Fragment key={index}>
+              <Message
+                message={message}
+                isLatest={index === messages.length - 1 && !waiting}
+                superseded={index < lastSentIndex}
+                onAnswer={send}
+                onFill={handleFill}
+                onReview={handleReview}
+                onCancel={handleCancel}
+              />
+              {message.handled && (
+                <Handled trail={message.handled} stage={trailStage(message)} />
+              )}
+            </Fragment>
           ))}
 
-          {waiting && <div className="animate-pulse text-muted">efw is thinking…</div>}
+          {waiting && <LiveProgress run={run} />}
+
+          {/* Messages sent while busy, waiting their turn */}
+          {queued.length > 0 && (
+            <div className="flex flex-col gap-2">
+              {pausedByForm && (
+                <div className="text-xs text-amber">
+                  paused: answer the form above first, or send the next one now (it closes the form)
+                </div>
+              )}
+              {queued.map((q, i) => (
+                <div key={q.id} className="flex items-start gap-3 opacity-60">
+                  <span className="min-w-0 flex-1 wrap-anywhere">
+                    <span className="text-green">you ❯</span> {q.text}
+                    {q.file && <span className="text-xs text-muted"> · {q.file.name}</span>}
+                  </span>
+                  <span className="shrink-0 text-xs text-muted">queued</span>
+                  {pausedByForm && i === 0 && (
+                    <button
+                      onClick={() => {
+                        setQueued((old) => old.slice(1));
+                        deliver(q.text, q.file);
+                      }}
+                      className="shrink-0 text-xs text-muted underline hover:text-text"
+                    >
+                      send now
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setQueued((old) => old.filter((x) => x.id !== q.id))}
+                    title="remove from the queue"
+                    aria-label={"remove queued message " + q.text}
+                    className="shrink-0 text-muted hover:text-red"
+                  >
+                    <XIcon />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <div ref={bottomRef} />
         </div>
       </div>
@@ -381,8 +515,13 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
               setMenuIndex(0);
             }}
             onKeyDown={handleKeyDown}
-            placeholder={file ? "what should I do with " + file.name + "?" : "what do you want to do?"}
-            disabled={waiting}
+            placeholder={
+              file
+                ? "what should I do with " + file.name + "?"
+                : waiting
+                  ? "type your next message — it is sent when this one is answered"
+                  : "what do you want to do?"
+            }
             autoFocus
             className="max-h-48 min-w-0 flex-1 resize-none bg-transparent leading-6 outline-none wrap-anywhere placeholder:text-muted"
           />
@@ -401,8 +540,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={waiting}
-              title="attach a file (.txt .md .csv .json .html .pdf, up to 1 MB)"
+              title={"attach a file (" + UPLOAD_TYPES.join(" ") + ", up to " + formatSize(maxBytes) + ")"}
               aria-label="attach a file"
               className="flex h-6 items-center gap-1.5 rounded px-2 hover:bg-bg hover:text-text disabled:opacity-40"
             >
@@ -430,6 +568,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
       {reviewingId && (
         <ReviewSign
           proposalId={reviewingId}
+          sessionId={sessionId}
           sessionTitle={sessionTitle}
           onClose={() => setReviewingId(null)}
           onSigned={handleSigned}

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { buildOwnershipMessage } from "../api.js";
+import { buildOwnershipMessage, getExplanation } from "../api.js";
 import { signMessage } from "../wallet.js";
 import { CheckIcon, XIcon, AlertIcon, ShieldIcon, EnterIcon, PaperclipIcon } from "./Icons.jsx";
 
@@ -604,6 +604,24 @@ function AnswerBox({ active, onAnswer }) {
 // Card: "send 0.05 ETH → ravi.eth", fee, checks, review & sign / cancel.
 function ProposalMessage({ message, onReview, onCancel }) {
   const [showChecks, setShowChecks] = useState(false);
+  // "explain": what signing would do, in plain words. Fetched on the first click (built by the
+  // backend from the stored tx with a fixed template, no model); explaining changes nothing.
+  const [explain, setExplain] = useState({ open: false, lines: null, error: null });
+
+  async function toggleExplain() {
+    if (explain.open) {
+      setExplain({ ...explain, open: false });
+      return;
+    }
+    setExplain({ ...explain, open: true, error: null });
+    if (explain.lines) return;
+    try {
+      const body = await getExplanation(message.id);
+      setExplain({ open: true, lines: body.explanation, error: null });
+    } catch (e) {
+      setExplain({ open: true, lines: null, error: e.message });
+    }
+  }
 
   const checks = message.checks || [];
   const passed = checks.filter((check) => check.ok).length;
@@ -620,7 +638,18 @@ function ProposalMessage({ message, onReview, onCancel }) {
 
   return (
     <div className={"rounded border border-line bg-panel p-4" + (cancelled ? " opacity-50" : "")}>
-      <div className="mb-1 text-xs tracking-widest text-blue">EFW · PROPOSAL</div>
+      {/* Header row: "explain" in the top-right corner */}
+      <div className="mb-1 flex items-baseline gap-3">
+        <span className="text-xs tracking-widest text-blue">SAWAL · PROPOSAL</span>
+        <button onClick={toggleExplain} aria-expanded={explain.open} className="ml-auto text-muted underline hover:text-text">
+          {explain.open ? "hide explanation" : "explain"}
+        </button>
+      </div>
+
+      {/* Left: the proposal. Right (half the card, once "explain" is open): what signing does.
+          Narrow screens: the explanation goes below instead. */}
+      <div className="flex flex-col gap-4 sm:flex-row">
+        <div className="min-w-0 flex-1">
 
       <div className="text-base font-semibold">
         send {message.amount} {message.asset} → {message.to}
@@ -713,6 +742,26 @@ function ProposalMessage({ message, onReview, onCancel }) {
           </button>
         </div>
       )}
+        </div>
+
+        {/* What signing does (explain mode), in the right half */}
+        {explain.open && (
+          <div className="min-w-0 border-line sm:w-1/2 sm:border-l sm:pl-4">
+            <div className="mb-1.5 text-xs tracking-widest text-muted">WHAT SIGNING DOES</div>
+            {explain.error && <div className="text-red">{explain.error}</div>}
+            {!explain.lines && !explain.error && <div className="text-muted">…</div>}
+            {explain.lines && (
+              <ul className="flex flex-col gap-1.5 wrap-anywhere">
+                {explain.lines.map((line, i) => (
+                  <li key={i} className={line.includes("(untrusted)") ? "text-amber" : i === 0 ? "text-text" : "text-muted"}>
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -730,7 +779,7 @@ function UntrustedMessage({ message }) {
 
   return (
     <div className="rounded border border-line bg-panel p-4">
-      <div className="mb-3 text-xs tracking-widest text-blue">EFW</div>
+      <div className="mb-3 text-xs tracking-widest text-blue">SAWAL</div>
 
       <div className="rounded border border-dashed border-amber bg-amber/5 p-3">
         <div className="mb-2 text-xs tracking-widest text-amber">

@@ -7,7 +7,7 @@ used when a request names no sender ("$ACTIVE_WALLET").
 
 Names are shared with the contact book: a name is either one of your accounts or a contact,
 never both (see `reserved`), so "send to savings" can never mean two things.
-Stored in the same SQLite file as the contacts (efw.db); None = in memory (tests).
+Stored in the same SQLite file as the contacts (sawal.db); None = in memory (tests).
 """
 
 from __future__ import annotations
@@ -27,7 +27,8 @@ from .contacts import ContactError, normalise_name
 
 log = logging.getLogger("app.accounts")
 
-PROOF_HEADER = "efw account ownership"
+PROOF_HEADER = "sawal account ownership"
+OLD_PROOF_HEADER = "efw account ownership"  # proofs signed before the rename stay valid
 
 
 class AccountError(ContactError):
@@ -41,7 +42,7 @@ def proof_message(name: str, address: str) -> str:
 
 def _check_proof(address: str, message: str, signature: str) -> None:
     lines = str(message).split("\n")
-    if len(lines) != 3 or lines[0] != PROOF_HEADER or not lines[1].startswith("account: "):
+    if len(lines) != 3 or lines[0] not in (PROOF_HEADER, OLD_PROOF_HEADER) or not lines[1].startswith("account: "):
         raise AccountError("the ownership message has the wrong format")
     if lines[1][len("account: "):].lower() != address.lower():
         raise AccountError("the ownership message is for a different account")

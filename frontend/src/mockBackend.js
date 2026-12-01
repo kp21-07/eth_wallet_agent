@@ -66,10 +66,23 @@ let nextId = 1;
 const mockStarted = Date.now();
 
 export function getHealth() {
-  const seconds = Math.round((Date.now() - mockStarted) / 1000);
-  const ready = Date.now() - mockStarted > 2000;
-  return later({ ready: ready, models: ready ? "ready" : "warming", seconds: seconds,
-    agent_model: "gemma4:e4b", judge_model: "gemma4:e4b" });
+  const elapsed = (Date.now() - mockStarted) / 1000;
+  const ready = elapsed > 2;
+  // The same three steps as the backend; here they take 0.5 s, 0.5 s and 1 s.
+  const plan = [
+    ["load", "Loading gemma4:e4b into memory", 0, 0.5],
+    ["judge", "Safety check reads its instructions", 0.5, 1],
+    ["agent", "Assistant reads its instructions (about 5,000 tokens)", 1, 2],
+  ];
+  const steps = plan
+    .filter(([, , from]) => elapsed >= from)
+    .map(([name, label, from, to]) => ({
+      name, label, detail: "", notes: [],
+      state: elapsed >= to ? "done" : "running",
+      seconds: Math.round(10 * (Math.min(elapsed, to) - from)) / 10,
+    }));
+  return later({ ready: ready, models: ready ? "ready" : "warming", seconds: Math.round(elapsed),
+    agent_model: "gemma4:e4b", judge_model: "gemma4:e4b", steps: steps, model_loaded: elapsed >= 0.5 });
 }
 
 export function retryStartup() {
@@ -198,9 +211,72 @@ export function sendMessage(sessionId, text, file = null) {
   if (!history[sessionId]) history[sessionId] = [];
   const userMessage = { type: "user", text: text };
   if (file) userMessage.attachment = { name: file.name, size: file.size };
+  replies[replies.length - 1].handled = { state: "done", seconds: MOCK_TOTAL_SECONDS, steps: mockSteps(Infinity) };
   history[sessionId].push(userMessage, ...replies);
 
-  return later({ replies: replies });
+  // Answer after the simulated steps, so the live progress can be seen (GET /progress).
+  const run = { kind: "request", started: Date.now() };
+  mockRuns[sessionId] = run;
+  return new Promise((resolve) =>
+    setTimeout(() => {
+      run.finished = Date.now();
+      resolve(JSON.parse(JSON.stringify({ replies: replies })));
+    }, MOCK_TOTAL_SECONDS * 1000)
+  );
+}
+
+// ---------------- live progress ----------------
+// The real pipeline's steps, played back: [name, label, detail, seconds].
+const MOCK_STEPS = [
+  ["request", "Request received", "received: 40 chars, 0 attachment(s)", 0.1],
+  ["secrets", "Checking your message for keys or seed phrases", "none found", 0.1],
+  ["redact", "Hiding addresses behind placeholders", "1 new placeholder(s), 1 known this session", 0.1],
+  ["judge", "Safety check", "SAFE", 0.6],
+  ["agent", "Model is working out what you want", "plan received (182 chars)", 1.3],
+  ["validate", "Checking the model's plan", "1 step(s) OK: prepare_eth_transaction", 0.1],
+  ["execute", "Reading from the node / preparing the transaction", "0 read(s) done, 1 unsigned transaction(s) built", 0.3],
+];
+const MOCK_TOTAL_SECONDS = MOCK_STEPS.reduce((sum, step) => sum + step[3], 0);
+const mockRuns = {}; // session id -> { kind, started, finished } or a payment run (fixed steps)
+
+// The steps as they look `elapsed` seconds into the request.
+function mockSteps(elapsed) {
+  const steps = [];
+  let start = 0;
+  for (const [name, label, detail, seconds] of MOCK_STEPS) {
+    if (elapsed < start) break;
+    const done = elapsed >= start + seconds;
+    steps.push({
+      name, label, notes: [],
+      state: done ? "done" : "running",
+      detail: done ? detail : "",
+      seconds: Math.round(10 * (done ? seconds : elapsed - start)) / 10,
+    });
+    start += seconds;
+  }
+  return steps;
+}
+
+export function getProgress(sessionId) {
+  const run = mockRuns[sessionId];
+  if (!run) return Promise.resolve(null);
+  if (run.kind === "payment") return Promise.resolve(JSON.parse(JSON.stringify(run)));
+  const elapsed = ((run.finished || Date.now()) - run.started) / 1000;
+  return Promise.resolve({
+    kind: "request",
+    state: run.finished ? "done" : "running",
+    seconds: Math.round(10 * elapsed) / 10,
+    steps: mockSteps(elapsed),
+  });
+}
+
+// Payment steps (review & sign): set by authorise / reportResult below.
+function mockPaymentStep(name, label, state, detail = "") {
+  return { name, label, state, detail, notes: [], seconds: 0.1 };
+}
+
+function sessionOfProposal(proposalId) {
+  return Object.keys(history).find((sid) => history[sid].some((m) => m.id === proposalId));
 }
 
 function paymentProposal(address, amount) {
@@ -251,6 +327,20 @@ export function answerClarification(clarificationId, values) {
   if (question) Object.assign(question, { status: "answered", values: values });
 
   const replies = [paymentProposal(address, amount)];
+  // Like the backend: the form was a stop in the middle of the request, so the card it ends on
+  // gets the steps before the form, then the answer's steps (the form says "continued below").
+  if (question && question.handled) {
+    const answerSteps = [
+      { name: "fill", label: "Applying your answers", detail: "2 field(s)", state: "done", notes: [], seconds: 0.1 },
+      { name: "execute", label: "Reading from the node / preparing the transaction", detail: "1 step", state: "done", notes: [], seconds: 0.3 },
+      { name: "approval", label: "Ready for your review", detail: "", state: "done", notes: [], seconds: 0 },
+    ];
+    replies[replies.length - 1].handled = {
+      state: "done",
+      seconds: Math.round(10 * (question.handled.seconds + 0.4)) / 10,
+      steps: [...question.handled.steps, ...answerSteps],
+    };
+  }
   history[sessionId].push(...replies);
   return later({ replies: replies });
 }
@@ -347,6 +437,27 @@ function mockDisclosures(p) {
   return rows;
 }
 
+// Same sentences as the backend's _explanation() (server.py), from the mock proposal.
+function mockExplanation(p) {
+  const name = contactNameFor(p.to_address);
+  const to = (name || shortAddress(p.to_address)) + (name ? " (" + shortAddress(p.to_address) + ")" : " (not in your address book)");
+  const lines = [
+    "Sends " + p.amount + " ETH from main (" + shortAddress(WALLET_ADDRESS) + ") to " + to + ", once.",
+    "Network fee: at most 0.000042 ETH, paid on top of the amount.",
+    "Public on anvil, forever: your address, the recipient, the amount and the time. Nothing else is attached (the data field is empty).",
+  ];
+  if (p.tainted) {
+    lines.push("The recipient was taken from " + p.tainted_source + " (untrusted): type its last 6 characters below to confirm it.");
+  }
+  return lines;
+}
+
+export function getExplanation(proposalId) {
+  const p = proposals[proposalId];
+  if (!p) return Promise.reject(new Error("unknown proposal " + proposalId));
+  return later({ id: p.id, explanation: mockExplanation(p) });
+}
+
 export function getReview(proposalId) {
   const p = proposals[proposalId];
   if (!p) return Promise.reject(new Error("unknown proposal " + proposalId));
@@ -405,28 +516,72 @@ export async function authorise(proposalId, typedAmount, recipientSuffix = "") {
   }
 
   proposalState[proposalId] = "authorised";
+  const sid = sessionOfProposal(proposalId);
+  if (sid) {
+    mockRuns[sid] = {
+      kind: "payment", proposal: proposalId, state: "running", seconds: 0.1,
+      steps: [
+        mockPaymentStep("checks", "Approval layer re-checked the payment", "done",
+          "typed amount, limits, chain, wallet, hash, expiry, single use"),
+        mockPaymentStep("wallet", "Waiting for you to sign in MetaMask", "running"),
+      ],
+    };
+  }
   const review = await getReview(proposalId);
   return { tx: review.tx };
 }
 
+// Like the backend: a finished signing attempt's steps are added to the trail on the payment
+// card (one "how this was handled" per request). Returns the card's updated trail.
+function mergeIntoCard(proposalId, payment) {
+  const sid = sessionOfProposal(proposalId);
+  const card = sid && history[sid].find((m) => m.id === proposalId);
+  if (!card || !payment) return null;
+  const before = card.handled || { seconds: 0, steps: [] };
+  card.handled = {
+    state: payment.state,
+    seconds: before.seconds + payment.steps.length * 0.1,
+    steps: [...before.steps, ...payment.steps],
+  };
+  return card.handled;
+}
+
 // Real backend looks the tx up on-chain first; the mock just says "confirmed".
 export function reportResult(proposalId, result) {
+  const run = mockRuns[sessionOfProposal(proposalId)];
+  const payment = run && run.kind === "payment" && run.proposal === proposalId ? run : null;
   if (!result.tx_hash) {
     proposalState[proposalId] = "pending"; // MetaMask failed: the user can try again
-    return later({ ok: true });
+    if (payment) {
+      payment.state = "failed";
+      payment.steps[1] = mockPaymentStep("wallet", "Waiting for you to sign in MetaMask", "failed",
+        "not signed: " + (result.error || "unknown"));
+    }
+    return later({ ok: true, handled: mergeIntoCard(proposalId, payment) });
   }
   proposalState[proposalId] = "confirmed";
+  if (payment) {
+    payment.state = "done";
+    payment.steps = [
+      payment.steps[0],
+      mockPaymentStep("wallet", "Waiting for you to sign in MetaMask", "done", "signed and sent by MetaMask"),
+      mockPaymentStep("verify", "Checking the sent transaction matches what you authorised", "done",
+        "sender, recipient, amount, data and chain match"),
+      mockPaymentStep("mine", "Waiting for the transaction to be mined", "done", "confirmed in block 12 · fee 0.000042 ETH"),
+    ];
+  }
   return later({
     ok: true,
     status: "confirmed",
     message: "✓ confirmed in block 12 · fee 0.000042 ETH · tx " + shortAddress(result.tx_hash),
+    handled: mergeIntoCard(proposalId, payment),
   });
 }
 
 // ---------------- permissions & limits ----------------
 
 let policy = {
-  file: "~/.efw/policy.json",
+  file: "~/.sawal/policy.json",
   version: 3,
   limits: {
     per_tx_max_eth: "0.10",
@@ -456,7 +611,7 @@ export async function savePolicy(message, signature) {
   if (!signature.startsWith("0x")) throw new Error("missing signature");
   if (version !== policy.version + 1) throw new Error("policy version out of date — reload the page");
 
-  if (lines[0] === "efw account limits") {
+  if (lines[0] === "sawal account limits") {
     const address = lines[1].replace("account: ", "").toLowerCase();
     const account = accounts.find((a) => a.address.toLowerCase() === address);
     if (account) account.limits = JSON.parse(lines[3]);
@@ -564,8 +719,8 @@ function configResponse() {
     judge_version: judgeVersion,
     judge_signed_by: configValues.judge_model !== CONFIG_DEFAULTS.judge_model ? WALLET_ADDRESS : null,
     max_page_chars: { 8192: 6576, 16384: 31152, 32768: 80304 },
-    read_only: { ollama_url: "http://localhost:11434", rpc_url: "http://127.0.0.1:8545", data_db: "~/.efw/efw.db",
-      policy_file: "~/.efw/policy.json", fetch_allow_hosts: "" },
+    read_only: { ollama_url: "http://localhost:11434", rpc_url: "http://127.0.0.1:8545", data_db: "~/.sawal/sawal.db",
+      policy_file: "~/.sawal/policy.json", fetch_allow_hosts: "" },
     ollama_num_parallel: null,
     load_errors: [],
   });

@@ -8,7 +8,7 @@
 # WHAT THIS DIAGRAM MUST SHOW (don't drop any of it when editing):
 #   A. Components: browser UI, MetaMask, attached files, the access layer (pipeline steps 1-7,
 #      clarification form, proposal, authorise checks, after-signing check, signed settings,
-#      audit log), Ollama with both models, the node, ~/.efw/ storage, websites, public chain.
+#      audit log), Ollama with both models, the node, ~/.sawal/ storage, websites, public chain.
 #   B. Signing controls: UI sends only id + typed amount and gets the exact stored tx;
 #      MetaMask signs + broadcasts; personal_sign for settings; tx hash -> field-by-field check.
 #   C. Information flows (who sees what): models, websites, node, public chain, logs/storage,
@@ -187,7 +187,7 @@ machine: "YOUR MACHINE · everything runs locally · no team server · no team-h
   node.class: plain
 
   data: |md
-    #### ~/.efw/ (file mode 0600)
+    #### ~/.sawal/ (file mode 0600)
     - **SQLite**: chats · proposals · accounts · contacts · spend history · audit log · settings
     - **policy.json**: wallet-signed limits
   |

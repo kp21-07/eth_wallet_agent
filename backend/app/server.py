@@ -24,17 +24,19 @@ from functools import wraps
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.exception_handlers import http_exception_handler
 from pydantic import BaseModel
 from web3 import HTTPProvider, Web3
 from web3.exceptions import TransactionNotFound
 
-from . import agent, approval, llm, pipeline
+from . import agent, approval, llm, pipeline, progress
 from .accounts import AccountBook, AccountError
 from .attachments import AttachmentError, extract as extract_attachment, size_text
 from .audit import AuditLog, current_flow
 from .approval import ValidationError, parse_eth_amount, wei_to_eth
-from .config import Config
+from .config import Config, move_old_data_dir
 from .contacts import ContactBook, ContactError
 from .db import Database
 from .interface import EthInterface
@@ -84,6 +86,8 @@ def _recording(bound: dict) -> dict:
 handlers = _recording(bind_handlers(eth))
 judge = LocalJudgeLLM()  # follows Config.judge_model (the settings page can change it)
 # Local SQLite file: chats, proposals (= spending history), clarifications, audit log.
+if moved := move_old_data_dir():  # before anything opens the data files
+    log.info(moved)
 db = Database(Config.data_db)
 # A status change also changes the chat card, so the stores save that session too.
 store = ProposalStore(db, on_change=lambda sid: _save_session(sid))
@@ -92,7 +96,7 @@ audit_log = AuditLog(db)
 # Local contact book (name -> address), a table in the same local database. The model only
 # ever sees the names the user types.
 contacts = ContactBook(Config.data_db or None)
-LEGACY_CONTACTS = os.path.expanduser("~/.efw/contacts.db")  # separate file used before 2026-11-28
+LEGACY_CONTACTS = os.path.expanduser("~/.sawal/contacts.db")  # separate file used before 2026-11-28
 if Config.data_db and (imported := contacts.import_legacy(LEGACY_CONTACTS)):
     log.info("imported %d contact(s) from %s (kept as %s.imported)", imported, LEGACY_CONTACTS, LEGACY_CONTACTS)
 # Your accounts (the addresses you send from), in the same file. Names are unique across both
@@ -170,28 +174,39 @@ INJECTION_HINT_RE = re.compile(
 # ║                            STARTUP                            ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
-def warm_up_models() -> bool:
-    """Load the model(s) and cache both system prompts before serving requests.
-    When judge and agent share a model (the default), Ollama keeps one copy in RAM."""
+def warm_up_models(report=None) -> bool:
+    """Load the model(s) and cache both system prompts before serving requests, in three steps
+    (`report(name, label, state)` is told about each, for the loading screen):
+      load   the assistant's model into memory (seconds to a minute)
+      judge  the safety check reads its instructions (also loads its model if it is a different one)
+      agent  the assistant reads its instructions: ~5k tokens, a few minutes on a CPU after the
+             model was unloaded, under a second when they are still cached
+    When judge and agent share a model (the default), Ollama keeps one copy in RAM. The load step
+    sends the same options as later calls, so Ollama doesn't load the model a second time."""
     shared = Config.judge_model == Config.agent_model
     if shared:
         log.info("judge and agent share %s: one copy in RAM (load + two system prompts)", Config.agent_model)
+    steps = [
+        ("load", f"Loading {Config.agent_model} into memory", lambda: llm.warm_up(Config.agent_model)),
+        ("judge", "Safety check reads its instructions" + ("" if shared else f" (loading {Config.judge_model})"),
+         judge.warm_up),
+        ("agent", "Assistant reads its instructions (about 5,000 tokens)", agent.warm_up),
+    ]
     started = time.time()
     all_ok = True
-    for name, model, fn in (("judge", Config.judge_model, judge.warm_up),
-                            ("agent", Config.agent_model, agent.warm_up)):
+    for name, label, fn in steps:
+        if report:
+            report(name, label, "running")
         start = time.time()
-        if not fn():
+        ok = fn()
+        if report:
+            report(name, label, "done" if ok else "failed")
+        if not ok:
             all_ok = False
-            log.warning("%s model %s could not be warmed up (is Ollama running / model pulled?); "
-                        "the first request will be slow", name, model)
-        elif shared and name == "agent":
-            log.info("agent system prompt cached in %.1fs (model already loaded)", time.time() - start)
-        elif shared:
-            log.info("%s loaded (if it wasn't already) and judge system prompt cached in %.1fs",
-                     model, time.time() - start)
-        else:
-            log.info("%s model %s loaded and system prompt cached in %.1fs", name, model, time.time() - start)
+            log.warning("warm-up step %s failed (is Ollama running / model pulled?); the first request will be slow",
+                        name)
+            break  # the next steps would fail the same way
+        log.info("warm-up: %s in %.1fs", label.lower(), time.time() - start)
     log.info("warm-up took %.1fs", time.time() - started)
     return all_ok
 
@@ -238,11 +253,23 @@ def _warm_up_in_background() -> bool:
     with _startup_lock:
         if startup["models"] == "warming" and startup.get("thread"):
             return False
-        startup.update(models="warming", since=time.time(), took=None)
+        startup.update(models="warming", since=time.time(), took=None, steps=[])
+
+        def report(name, label, state):
+            with _startup_lock:
+                now, steps = time.time(), startup["steps"]
+                step = next((x for x in steps if x["name"] == name), None)
+                if step is None:
+                    step = {"name": name, "label": label, "state": state, "detail": "", "notes": [],
+                            "t": now, "seconds": None}
+                    steps.append(step)
+                step["state"] = state
+                if state != "running":
+                    step["seconds"] = round(now - step["t"], 1)
 
         def run():
             try:
-                ok = warm_up_models()
+                ok = warm_up_models(report)
             except Exception:
                 log.exception("warm-up crashed")
                 ok = False
@@ -266,11 +293,16 @@ async def lifespan(_app):
 
 
 app = FastAPI(
-    title="Ethereum AI Access Layer API",
+    title="SAWAL API (Secure AI Wallet Access Layer)",
     description="Runs the judge/LLM pipeline, stores proposals, and verifies what the wallet signed.",
     version="0.2.0",
     lifespan=lifespan,
 )
+
+# Only requests addressed to this machine by name: a website can't reach the API through DNS
+# rebinding (its own domain re-pointed at 127.0.0.1 would send its own name as the Host). The
+# backend listens on 127.0.0.1 only; ALLOWED_HOSTS can add names (comma-separated).
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(Config.allowed_hosts))
 
 
 @app.exception_handler(HTTPException)
@@ -646,9 +678,16 @@ def get_health():
     Cheap: no node or model calls, except one call to Ollama's model list after a failure."""
     with _startup_lock:
         state, since, took = startup["models"], startup["since"], startup["took"]
+        now = time.time()
+        steps = [{k: v for k, v in x.items() if k != "t"} | {"seconds": x["seconds"] if x["seconds"] is not None
+                                                             else round(now - x["t"], 1)}
+                 for x in startup.get("steps", [])]
     body = {"ready": state == "ready", "models": state,
             "seconds": round(took if took is not None else time.time() - since),
-            "agent_model": Config.agent_model, "judge_model": Config.judge_model}
+            "agent_model": Config.agent_model, "judge_model": Config.judge_model,
+            # the step list, and whether the model is in memory: from then on the app can be used,
+            # only the first request waits for the rest (the loading screen offers "continue anyway")
+            "steps": steps, "model_loaded": any(x["name"] == "load" and x["state"] == "done" for x in steps)}
     if state == "failed":
         installed = llm.installed_models(timeout=2)
         missing = sorted({Config.agent_model, Config.judge_model} - set(installed or []))
@@ -772,6 +811,7 @@ def delete_session(sid: str):
         pipeline.sessions.pop(sid, None)
         agent.history.pop(sid, None)
         questions = clarifications.remove_session(sid)
+        progress.board.clear(sid)
         db.delete_session(sid)
     # No title: it is made from the user's own words.
     audit_log.add("POLICY", sid, f"chat deleted: {messages} message(s), {questions} question(s), its placeholder "
@@ -784,6 +824,95 @@ def delete_session(sid: str):
 @app.get("/api/sessions/{sid}/messages")
 def get_messages(sid: str):
     return _session(sid)["messages"]
+
+
+# ── live progress ───────────────────────────────────────────────────────────
+# The steps of the request or payment a chat is working on, polled by the UI while it waits.
+# See progress.py; the pipeline reports its steps itself (StepLog).
+
+@app.get("/api/sessions/{sid}/progress")
+def get_progress(sid: str):
+    """The newest run in this chat (running or finished), or null if none since the server started."""
+    _session(sid)
+    return progress.board.get(sid)
+
+
+def _with_progress(endpoint):
+    """Live progress for a chat request: start a run, show "waiting" while another request holds
+    the local model, and keep the finished steps on the last reply ("how this was handled")."""
+    @wraps(endpoint)
+    def run(*args, **kwargs):
+        sid = kwargs.get("sid") or clarifications.session_of(kwargs.get("cid", ""))
+        if sid not in sessions:
+            return endpoint(*args, **kwargs)  # unknown chat: the endpoint answers 404
+        progress.board.start(sid, "request")
+        if pipeline_lock.locked():
+            progress.board.step(sid, "queue", "running")
+        try:
+            response = endpoint(*args, **kwargs)
+        except BaseException:
+            progress.board.finish(sid, "failed")
+            raise
+        progress.board.finish(sid, "done")  # no-op when the pipeline already ended it
+        trail = _after_form(kwargs.get("cid"), progress.board.trail(sid))
+        replies = response.get("replies") if isinstance(response, dict) else None
+        if replies and trail:
+            replies[-1]["handled"] = trail  # the same dict the chat stores
+            _save_session(sid)
+        return response
+    return run
+
+
+def _after_form(cid: str | None, trail: dict | None) -> dict | None:
+    """An answered form continues its request: the steps before the form come first, so the card
+    the request ends on shows the whole request in one trail (the form itself says "continued
+    below" in the UI, not "how this was handled")."""
+    if not cid or not trail:
+        return trail
+    form = next((c for c in clarifications.all() if c.id == cid), None)
+    earlier = form.message.get("handled") if form else None
+    if not earlier:
+        return trail
+    return {**trail, "seconds": round(earlier["seconds"] + trail["seconds"], 1),
+            "steps": earlier["steps"] + trail["steps"]}
+
+
+def _payment_progress(endpoint):
+    """Live progress for the signing steps (POST /result): an HTTP error ends the step in progress
+    as failed, with the reason the user is shown; otherwise the run ends as done. Either way the
+    attempt's steps join the trail on the payment's card (one "how this was handled" per request)."""
+    @wraps(endpoint)
+    def run(*args, **kwargs):
+        try:
+            p = store.get(kwargs["pid"])
+        except ProposalError:
+            return endpoint(*args, **kwargs)  # unknown proposal: the endpoint answers 404
+        try:
+            response = endpoint(*args, **kwargs)
+        except HTTPException as e:
+            progress.board.fail(p.session_id, str(e.detail))
+            progress.board.finish(p.session_id, "failed")
+            _merge_payment_trail(p)
+            raise
+        progress.board.finish(p.session_id, "done")
+        _merge_payment_trail(p)
+        if isinstance(response, dict):
+            response["handled"] = p.message.get("handled")  # the card's trail, for the UI to update
+        return response
+    return run
+
+
+def _merge_payment_trail(p) -> None:
+    """Add a finished signing attempt's steps after the request's steps on the payment card.
+    A rejected attempt and the retry that worked both stay in it, in order."""
+    attempt = progress.board.take_trail(p.session_id, p.id)
+    if attempt is None:
+        return
+    before = p.message.get("handled") or {"seconds": 0, "steps": []}
+    p.message["handled"] = {"state": attempt["state"], "seconds": round(before["seconds"] + attempt["seconds"], 1),
+                            "steps": before["steps"] + attempt["steps"]}
+    store.save(p)
+    _save_session(p.session_id)
 
 
 def _in_flow(endpoint):
@@ -803,6 +932,7 @@ def _in_flow(endpoint):
 @app.post("/api/sessions/{sid}/messages")
 @_in_flow
 @_uses_chat
+@_with_progress
 def post_message(sid: str, payload: UserMessageRequest):
     session = _session(sid)
     text = payload.text.strip()
@@ -943,6 +1073,60 @@ def _disclosures(p) -> dict:
                              "contact names and notes (never on-chain)"]}
 
 
+# ── what signing does, in plain words ("explain" on the proposal card) ────
+# Built from the stored transaction with a fixed template, never by a model: it can't say anything
+# the transaction doesn't do, and an injected page can't change it. It changes when the tx does.
+
+def _recipient(address: str) -> dict:
+    """Looked up now (not when proposed): is the recipient a saved contact or one of your accounts?"""
+    own = accounts.by_address(address)
+    contact_name = contacts.name_for_address(address)
+    return ({"in_address_book": True, "kind": "contact", "name": contact_name} if contact_name else
+            {"in_address_book": True, "kind": "account", "name": own["name"]} if own else
+            {"in_address_book": False, "kind": None, "name": None})
+
+
+def _short(address: str) -> str:
+    return address[:6] + "…" + address[-4:]
+
+
+def _explanation(p, recipient: dict) -> list[str]:
+    tx = p.tx
+    amount = wei_to_eth(int(tx["value"], 16))
+    max_fee = _fmt_eth(int(tx["gas"], 16) * int(tx["maxFeePerGas"], 16))
+    sender = accounts.by_address(tx["from"])
+    who_pays = f"{sender['name']} ({_short(tx['from'])})" if sender else f"your wallet ({_short(tx['from'])})"
+    if recipient["kind"] == "contact":
+        to = f"{recipient['name']} ({_short(tx['to'])})"
+    elif recipient["kind"] == "account":
+        to = f"your account {recipient['name']} ({_short(tx['to'])})"
+    else:
+        to = f"{_short(tx['to'])} (not in your address book)"
+    data = tx.get("data") or "0x"
+    network = NETWORKS.get(tx["chainId"], f"chain {tx['chainId']}")
+    lines = [
+        f"Sends {amount} ETH from {who_pays} to {to}, once.",
+        f"Network fee: at most {max_fee} ETH, paid on top of the amount.",
+        f"Public on {network}, forever: your address, the recipient, the amount and the time. "
+        + ("Nothing else is attached (the data field is empty)." if data == "0x"
+           else f"The transaction also carries {(len(data) - 2) // 2} bytes of data."),
+    ]
+    if p.recipient_source.startswith("external:"):
+        lines.append(f"The recipient was taken from {p.recipient_source.removeprefix('external:')} (untrusted): "
+                     "type its last 6 characters below to confirm it.")
+    # lines.append("Nothing is sent until you confirm in MetaMask. The signature works for this payment only: "
+                 # "it can't be reused and gives no one ongoing access to your wallet.")
+    return lines
+
+
+@app.get("/api/proposals/{pid}/explain")
+def explain_proposal(pid: str):
+    """The "explain" link on a proposal card: what signing it would do, in plain words.
+    Read-only: explaining never prepares, authorises or signs anything."""
+    p = _get(pid)
+    return {"id": p.id, "explanation": _explanation(p, _recipient(p.tx["to"]))}
+
+
 @app.get("/api/proposals/{pid}/review")
 def review_proposal(pid: str):
     p = _get(pid)
@@ -969,12 +1153,7 @@ def review_proposal(pid: str):
                    if not c["ok"]]
 
     tainted_source = p.message.get("tainted_source")
-    # Looked up now (not when proposed): is the recipient a saved contact or one of your accounts?
-    own = accounts.by_address(tx["to"])
-    contact_name = contacts.name_for_address(tx["to"])
-    recipient = ({"in_address_book": True, "kind": "contact", "name": contact_name} if contact_name else
-                 {"in_address_book": True, "kind": "account", "name": own["name"]} if own else
-                 {"in_address_book": False, "kind": None, "name": None})
+    recipient = _recipient(tx["to"])
     return {
         "id": p.id,
         "recipient": recipient,
@@ -1047,10 +1226,15 @@ def authorise_proposal(pid: str, payload: AuthoriseRequest):
     confirm = f'typed confirm "{typed_text}"' if typed_text else "no typed confirm needed (below threshold)"
     audit_log.add("AUTHORISED", pid, f"{confirm} · action {p.action_hash[:10]}…", "user")
     log.info("[proposal %s] ✓ authorised — exact unsigned tx handed to the browser for MetaMask to sign", pid)
+    # Live progress for review & sign (see POST /result for the next steps).
+    progress.board.start(p.session_id, "payment", proposal=pid)
+    progress.board.step(p.session_id, "checks", "done", "typed amount, limits, chain, wallet, hash, expiry, single use")
+    progress.board.step(p.session_id, "wallet", "running")
     return {"tx": p.tx}
 
 
 @app.post("/api/proposals/{pid}/result")
+@_payment_progress
 def proposal_result(pid: str, payload: ResultRequest):
     p = _get(pid)
 
@@ -1060,12 +1244,16 @@ def proposal_result(pid: str, payload: ResultRequest):
         if p.status == "authorised":  # wallet failed / user rejected: allow another try
             store.set_status(p, "pending")
         audit_log.add("BLOCKED", pid, f"wallet did not sign: {(payload.error or 'unknown')[:80]}", "user")
+        progress.board.step(p.session_id, "wallet", "failed", f"not signed: {(payload.error or 'unknown')[:80]}")
+        progress.board.finish(p.session_id, "failed")
         return {"ok": True}
 
     if p.status != "authorised":
         raise HTTPException(409, f"proposal is {p.status}, not awaiting a signature")
     if not re.fullmatch(r"0x[0-9a-fA-F]{64}", payload.tx_hash):
         raise HTTPException(400, "invalid tx hash")
+    progress.board.step(p.session_id, "wallet", "done", "signed and sent by MetaMask")
+    progress.board.step(p.session_id, "verify", "running")
 
     log.info("[proposal %s] ▶ wallet returned a tx hash — fetching it from the node to compare", pid)
     onchain = None
@@ -1099,6 +1287,8 @@ def proposal_result(pid: str, payload: ResultRequest):
                       + ", ".join(mismatches))
         raise HTTPException(409, "the signed transaction does NOT match what you authorised: "
                                  + ", ".join(mismatches))
+    progress.board.step(p.session_id, "verify", "done", "sender, recipient, amount, data and chain match")
+    progress.board.step(p.session_id, "mine", "running", f"waiting up to {Config.receipt_timeout:.0f}s")
 
     # <----- [ Nonce check ] ----->
     # A nonce ahead of the chain can never be mined (MetaMask out of sync).
@@ -1118,6 +1308,8 @@ def proposal_result(pid: str, payload: ResultRequest):
     except Exception:  # web3 TimeExhausted, RPC errors
         log.warning("[proposal %s] ✗ not mined after %.0fs — left as submitted", pid, Config.receipt_timeout)
         audit_log.add("SIGNED", pid, f"hash {payload.tx_hash} · MetaMask · not mined yet", "user")
+        progress.board.step(p.session_id, "mine", "waiting",
+                            f"not mined after {Config.receipt_timeout:.0f}s — it may still confirm")
         return {"ok": True, "status": "submitted",
                 "message": f"Sent, but not mined after {Config.receipt_timeout:.0f}s. Check the node; "
                            "it may still confirm."}
@@ -1145,6 +1337,7 @@ def proposal_result(pid: str, payload: ResultRequest):
                                          "seen": ["your address", "the recipient", "the amount", "gas", "the time"]}])
     text = (f"✓ confirmed in block {info['block']} · fee {info['fee_eth']} ETH · tx "
             f"{payload.tx_hash[:10]}…{payload.tx_hash[-4:]}")
+    progress.board.step(p.session_id, "mine", "done", f"confirmed in block {info['block']} · fee {info['fee_eth']} ETH")
     if p.session_id in sessions:  # its chat may have been deleted (the payment is kept)
         sessions[p.session_id]["messages"].append({"type": "info", "text": text})
         _save_session(p.session_id)
@@ -1613,6 +1806,7 @@ def get_history():
 @app.post("/api/clarifications/{cid}/answer")
 @_in_flow
 @_uses_chat
+@_with_progress
 def answer_clarification(cid: str, payload: ClarificationAnswer):
     """Complete the stored partial plan with the user's values and run it, with no LLM call."""
     try:
@@ -1669,3 +1863,16 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
     log.info("[clarification %s] → sent %d reply message(s): %s", cid, len(replies),
              ", ".join(r["type"] for r in replies))
     return {"replies": replies}
+
+
+# ╔═══════════════════════════════════════════════════════════════╗
+# ║                     THE UI (make app)                         ║
+# ╚═══════════════════════════════════════════════════════════════╝
+# The built React app (frontend/dist, made by `make setup`) is served at / next to /api, so one
+# process and one port do everything: http://127.0.0.1:8000. Mounted last, so every /api route
+# above wins. Without a build (development with Vite on :5173) nothing is mounted.
+
+UI_DIST = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                       "frontend", "dist")
+if os.path.isfile(os.path.join(UI_DIST, "index.html")):
+    app.mount("/", StaticFiles(directory=UI_DIST, html=True), name="ui")

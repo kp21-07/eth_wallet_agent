@@ -125,7 +125,9 @@ export function RemoveButton({ onRemove, what = "remove" }) {
 // A collapsible settings section:  ▸ ACCOUNTS ............................ 2 accounts
 // Open / closed is remembered per section in this browser (a convenience only: if storage is
 // blocked it just starts from `defaultOpen`). `open` forces it open (the first-run screen).
-export function Section({ id, title, summary, defaultOpen = false, open: forced, children }) {
+// `count` goes after the title ("HISTORY (12)"); `extra` = controls on the right of the header
+// (filters, export…), shown only while the section is open.
+export function Section({ id, title, summary, count, extra, defaultOpen = false, open: forced, children }) {
   const key = "settings.open." + id;
   const [open, setOpen] = useState(() => {
     try {
@@ -150,23 +152,28 @@ export function Section({ id, title, summary, defaultOpen = false, open: forced,
 
   return (
     <section>
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={shown}
-        className="mb-2 flex w-full items-center gap-2 text-left text-xs tracking-widest text-muted hover:text-text"
-      >
-        <ChevronIcon className={"transition-transform " + (shown ? "rotate-90" : "")} />
-        <span>{title}</span>
-        <span
-          className={
-            "ml-auto tracking-normal normal-case transition-opacity duration-200 motion-reduce:transition-none " +
-            (summary && !shown ? "opacity-100" : "opacity-0")
-          }
+      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={shown}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs tracking-widest text-muted hover:text-text"
         >
-          {summary}
-        </span>
-      </button>
+          <ChevronIcon className={"transition-transform " + (shown ? "rotate-90" : "")} />
+          <span className="whitespace-nowrap">{title}</span>
+          {count !== undefined && <span className="tracking-normal">({count})</span>}
+          <span
+            className={
+              "ml-auto tracking-normal whitespace-nowrap normal-case transition-opacity duration-200 motion-reduce:transition-none " +
+              // closed: fades in; open: takes no room (so the title and `extra` don't wrap)
+              (summary && !shown ? "opacity-100" : "w-0 overflow-hidden opacity-0")
+            }
+          >
+            {summary}
+          </span>
+        </button>
+        {extra && shown && <div className="flex flex-wrap items-center gap-2">{extra}</div>}
+      </div>
       {/* Smooth open / close: the row height animates 0fr <-> 1fr. The content stays mounted
           (inert while closed, so it can't be tabbed into). It clips only while moving or closed,
           so hover hints aren't cut off once it is open. */}

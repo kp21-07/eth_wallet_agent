@@ -26,7 +26,7 @@ from typing import Any, Callable
 
 from web3 import Web3
 
-from . import agent, approval
+from . import agent, approval, progress
 from .approval import (
     ACTIVE_WALLET, CONTACT_PREFIX, MISSING, _configured_wallet, contact_ref, fill_missing, has_missing, missing_fields,
     missing_question, plan_steps, plan_to_json, ProposedTx, ValidationError, canonicalise_txs,
@@ -63,34 +63,38 @@ class StepLog:
 
     Only counts, function names, verdicts and statuses are logged, never request text, real
     addresses, page content or balances. RedactingFilter is a second safety net.
+    Each step also goes to progress.board, which the chat polls to show live progress.
     """
 
     def __init__(self, session_id: str):
+        self.sid = session_id
         self.rid = f"{session_id}#{next(_request_ids)}"
         self.t0 = self._t = time.perf_counter()
 
-    def _emit(self, level, mark, step, msg, args, timed):
+    def _emit(self, level, mark, step, msg, args, timed, state):
         elapsed = time.perf_counter() - self._t
         suffix = f"  ({elapsed:.1f}s)" if timed else ""
         log.log(level, f"[%s] {mark} %-10s {msg}{suffix}", self.rid, step, *args)
+        progress.board.step(self.sid, step, state, msg % args if args else msg)
 
     def begin(self, step: str, msg: str = "", *args) -> None:
         self._t = time.perf_counter()
-        self._emit(20, "▶", step, msg, args, timed=False)
+        self._emit(20, "▶", step, msg, args, timed=False, state="running")
 
     def ok(self, step: str, msg: str = "", *args) -> None:
-        self._emit(20, "✓", step, msg, args, timed=True)
+        self._emit(20, "✓", step, msg, args, timed=True, state="done")
 
     def fail(self, step: str, msg: str = "", *args) -> None:
-        self._emit(30, "✗", step, msg, args, timed=True)
+        self._emit(30, "✗", step, msg, args, timed=True, state="failed")
 
     def note(self, step: str, msg: str = "", *args, warn: bool = False) -> None:
         """Extra detail about the current step (no timing)."""
-        self._emit(30 if warn else 20, "·", step, msg, args, timed=False)
+        self._emit(30 if warn else 20, "·", step, msg, args, timed=False, state="note")
 
     def done(self, status: str) -> None:
         log.info("[%s] ■ %-10s status=%s  total %.1fs", self.rid, "finished", status,
                  time.perf_counter() - self.t0)
+        progress.board.finish(self.sid, "failed" if status in ("BLOCKED", "ERROR") else "done")
 
 # ╔═══════════════════════════════════════════════════════════════╗
 # ║                      SESSIONS AND HELPERS                     ║

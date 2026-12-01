@@ -114,7 +114,7 @@ def test_full_values_when_log_redaction_is_off(client, monkeypatch, handlers):
 def test_the_flow_of_a_payment_survives_a_restart(tmp_path):
     from app.db import Database
     from app.proposals import ProposalStore
-    path = str(tmp_path / "efw.db")
+    path = str(tmp_path / "sawal.db")
     tx = {"from": TO, "to": TO, "value": "0x1", "data": "0x", "chainId": 31337}
     ProposalStore(db=Database(path)).add(session_id="s1", tx=tx, model_args={}, recipient_source="user",
                                          tainted=False, warning=None, checks=[], message={}, flow="r1234abcd")
