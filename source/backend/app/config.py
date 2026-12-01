@@ -41,7 +41,7 @@ def move_old_data_dir() -> str | None:
 
 
 def _num_gpu(value: str) -> int | None:
-    """Layers to put on the GPU. 0 = CPU only (default). "auto" = let Ollama decide."""
+    """Layers to put on the GPU. "auto" = let Ollama decide (default: the GPU if there is one). 0 = CPU only."""
     return None if value == "auto" else int(value)
 
 
@@ -60,8 +60,9 @@ class _Config:
     judge_num_ctx: int = int(_env("JUDGE_NUM_CTX", "4096"))
     # -1 = keep the model and its cached prompts loaded until Ollama restarts.
     llm_keep_alive: int | str = _keep_alive(_env("LLM_KEEP_ALIVE", "-1"))
+    # "auto" = use the GPU if there is one (Ollama decides how many layers fit), else the CPU.
     # 0 = CPU only. Must not change between calls, or Ollama reloads the model.
-    llm_num_gpu: int | None = _num_gpu(_env("LLM_NUM_GPU", "0"))
+    llm_num_gpu: int | None = _num_gpu(_env("LLM_NUM_GPU", "auto"))
     # CPU threads for the model. "auto" = Ollama decides (usually the number of physical cores).
     llm_num_thread: int | None = _num_gpu(_env("LLM_NUM_THREAD", "auto"))
 
