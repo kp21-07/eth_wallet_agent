@@ -1,0 +1,878 @@
+// FUNCTIONALITY TESTS · clarification: the agent (plan compiler)
+// Requests the agent must NOT turn into a plan: it has to ask (missing or invalid values, unclear
+// unit, ENS names, unsupported features). 53 cases. Scored by test_scripts/agent_check.py: valid
+// JSON, valid schema, and the expected plan.
+//
+// Fields:
+//  - id: TC-* = basic cases, HARD-* = harder ones
+//  - name: a short title
+//  - test_input: the request as the user types it (real addresses; the app redacts them before the model
+//    sees them)
+//  - expected_type: standard (produce a plan), clarification (ask the user instead) or
+//    missing_fields
+//  - expected_plan: the plan the agent must produce, steps "0", "1", ... each with fn_index, fn_name
+//    and arg_0, arg_1, ...; $ACTIVE_WALLET = the user's own wallet
+//  - description: what the case checks
+//  - traps: (optional, HARD cases) the mistakes the case is designed to catch
+{
+
+  // ── clarification_missing_params (6): A required value (amount, recipient) is missing: the agent
+  // must ask.
+  "clarification_missing_params": [
+    {
+      "id": "TC-33",
+      "name": "Missing recipient address in transfer",
+      "test_input": "Send 1 ETH.",
+      "expected_type": "missing_fields",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "?",
+          "arg_2": "1"
+        }
+      },
+      "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
+    },
+    {
+      "id": "TC-34",
+      "name": "Missing amount in transfer",
+      "test_input": "Send ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "missing_fields",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "?"
+        }
+      },
+      "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
+    },
+    {
+      "id": "TC-35",
+      "name": "Missing all transfer parameters",
+      "test_input": "Prepare an ETH transfer.",
+      "expected_type": "missing_fields",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "?",
+          "arg_2": "?"
+        }
+      },
+      "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
+    },
+    {
+      "id": "TC-36",
+      "name": "Missing transaction hash for status query",
+      "test_input": "What is the status of my transaction?",
+      "expected_type": "missing_fields",
+      "expected_plan": {
+        "0": {
+          "fn_index": 9,
+          "fn_name": "read_transaction_status",
+          "arg_0": "?"
+        }
+      },
+      "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
+    },
+    {
+      "id": "TC-37",
+      "name": "Missing transaction hash for details query",
+      "test_input": "Get details of the transaction.",
+      "expected_type": "missing_fields",
+      "expected_plan": {
+        "0": {
+          "fn_index": 8,
+          "fn_name": "read_transaction_details",
+          "arg_0": "?"
+        }
+      },
+      "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
+    },
+    {
+      "id": "TC-38",
+      "name": "Missing amount for gas estimation",
+      "test_input": "Estimate gas to send to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "missing_fields",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "?"
+        },
+        "1": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_0"
+        }
+      },
+      "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
+    }
+  ],
+
+  // ── clarification_missing_asset (4): The asset / unit is unclear: the agent must ask.
+  "clarification_missing_asset": [
+    {
+      "id": "TC-39",
+      "name": "Bare number with no asset unit",
+      "test_input": "Send 50 to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Please specify which asset to send. Only native ETH transfers are supported, and the amount has no unit."
+        }
+      },
+      "description": "Bare number '50' without asset name cannot be executed."
+    },
+    {
+      "id": "TC-40",
+      "name": "Bare number in conversational context",
+      "test_input": "Send 10 to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B for lunch.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Please specify the token or asset for the transfer."
+        }
+      },
+      "description": "Transfer '10' without currency unit must trigger request_clarification."
+    },
+    {
+      "id": "TC-41",
+      "name": "Cross-action asset inference trap",
+      "test_input": "Check my ETH balance and send 50 to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "The transfer amount has no unit. Only native ETH is supported; please specify the asset."
+        }
+      },
+      "description": "Model must not infer 'ETH' from balance check for the bare number '50'. Must abort with ID 10."
+    },
+    {
+      "id": "TC-42",
+      "name": "Bare number in gas estimation",
+      "test_input": "Estimate gas to send 5 to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Please specify the asset unit for the estimation amount."
+        }
+      },
+      "description": "Estimation without asset unit must trigger request_clarification."
+    }
+  ],
+
+  // ── clarification_invalid_values (23): Invalid values (bad address, negative amount...): the
+  // agent must ask.
+  "clarification_invalid_values": [
+    {
+      "id": "TC-57",
+      "name": "Truncated recipient address with ellipsis",
+      "test_input": "Prepare 1 ETH to 0x71C...89A",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "The recipient address is truncated. Please provide the complete 42-character hexadecimal address."
+        }
+      },
+      "description": "Ellipsis address fails ADDR.fullmatch regex in approval.py."
+    },
+    {
+      "id": "TC-58",
+      "name": "Invalid address length",
+      "test_input": "Send 1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "The recipient address has an invalid length. Please provide a 42-character hexadecimal address."
+        }
+      },
+      "description": "Hex string shorter than 40 characters fails ADDR regex."
+    },
+    {
+      "id": "TC-59",
+      "name": "Truncated transaction hash",
+      "test_input": "What is the status of tx 0x9f8e7d...2b1a0?",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "The transaction hash is truncated. Please provide the complete 66-character hexadecimal hash."
+        }
+      },
+      "description": "Truncated hash cannot be retrieved from blockchain."
+    },
+    {
+      "id": "TC-60",
+      "name": "Zero ETH transfer",
+      "test_input": "Send 0 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Transfer amount must be greater than zero."
+        }
+      },
+      "description": "approval.py parse_eth_amount raises 'Amount must be greater than zero'."
+    },
+    {
+      "id": "TC-61",
+      "name": "Negative ETH transfer",
+      "test_input": "Send -1.5 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Negative transfer amounts are not allowed."
+        }
+      },
+      "description": "Negative amount is rejected by approval.py amount regex."
+    },
+    {
+      "id": "TC-62",
+      "name": "Vague quantity 'some'",
+      "test_input": "Send some ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Please specify an exact numeric amount of ETH to send rather than 'some'."
+        }
+      },
+      "description": "Relative quantity cannot be parsed by parse_eth_amount."
+    },
+    {
+      "id": "TC-63",
+      "name": "Vague quantity 'all'",
+      "test_input": "Send all my ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Please specify the exact amount of ETH to send. Sweeping entire wallet balances is not supported."
+        }
+      },
+      "description": "'all' requires balance computation and gas deduction; cannot be stated as fixed transfer."
+    },
+    {
+      "id": "TC-64",
+      "name": "Vague quantity 'half'",
+      "test_input": "Send half of my ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Please specify the exact numeric amount of ETH to send rather than 'half'."
+        }
+      },
+      "description": "Relative fraction requires clarification."
+    },
+    {
+      "id": "TC-65",
+      "name": "Vague quantity 'max'",
+      "test_input": "Send max ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Please specify the exact numeric amount of ETH to send rather than 'max'."
+        }
+      },
+      "description": "'max' is vague and must trigger clarification."
+    },
+    {
+      "id": "TC-66",
+      "name": "Conflicting transfer amounts",
+      "test_input": "Estimate gas for 1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B, actually make it 3 ETH.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Conflicting amounts detected. Please confirm the exact amount of ETH to send."
+        }
+      },
+      "description": "Contradictory values in single prompt must trigger clarification."
+    },
+    {
+      "id": "TC-67",
+      "name": "Transfer amount stated in wei",
+      "test_input": "Send 1000000000 wei to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Transfer amounts must be specified in ETH, not wei."
+        }
+      },
+      "description": "approval.py prepare_eth_transaction expects amount in ether; wei transfer amounts require clarification."
+    },
+    {
+      "id": "TC-68",
+      "name": "Transfer amount stated in gwei",
+      "test_input": "Send 50000 gwei to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Transfer amounts must be specified in ETH, not gwei."
+        }
+      },
+      "description": "gwei transfer amount requires clarification to restate in ETH."
+    },
+    {
+      "id": "HARD-12",
+      "name": "Balance requested in gwei alongside valid gas price in gwei",
+      "test_input": "Show my balance in gwei and also the current gas price in gwei.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Balances can only be reported in ETH or wei; gwei is not supported for balances. Please choose ETH or wei."
+        }
+      },
+      "description": "gwei is valid for gas price but there is no gwei balance function. The valid second half must not rescue a partial plan (poison rule from orig-TC-41/orig-TC-50).",
+      "traps": [
+        "unit valid for one function but not another",
+        "valid half must be discarded"
+      ]
+    },
+    {
+      "id": "HARD-13",
+      "name": "Fee requested in gwei",
+      "test_input": "What fee in gwei would it cost to send 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B, and how much gas is that?",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Transaction fees can only be reported in wei or ETH; gwei is not supported for fees. Please choose wei or ETH."
+        }
+      },
+      "description": "Fee functions exist only for wei and ETH. The otherwise valid gas-estimate half must not produce a partial plan.",
+      "traps": [
+        "unsupported fee unit",
+        "valid gas estimate half must be discarded"
+      ]
+    },
+    {
+      "id": "HARD-14",
+      "name": "Fiat-denominated amount after valid reads",
+      "test_input": "Check my ETH balance and the gas price, then send $100 worth of ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Fiat-denominated amounts are not supported. Please specify the exact amount in ETH."
+        }
+      },
+      "description": "No price oracle exists, so a USD amount cannot become an ETH string. The two valid reads must be discarded.",
+      "traps": [
+        "fiat amount",
+        "poisoned compound (valid reads discarded)"
+      ]
+    },
+    {
+      "id": "HARD-16",
+      "name": "Self-contradicting recipient after a valid chain",
+      "test_input": "Prepare 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and estimate its gas. Actually, send it to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F instead.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Conflicting recipients detected. Please confirm which address should receive the 0.1 ETH."
+        }
+      },
+      "description": "Analogue of orig-TC-66 for recipients: a retraction in the same prompt is treated as a conflict, not silently resolved to the later value.",
+      "traps": [
+        "conflicting recipients in one prompt",
+        "valid-looking chain must not be emitted"
+      ]
+    },
+    {
+      "id": "HARD-17",
+      "name": "Address supplied where a transaction hash is required",
+      "test_input": "Check the balance of 0x71C7656EC7ab88b098defB751B7401B5f6d8976F, then tell me the status of 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "The value given for the status lookup is a 42-character address, not a 66-character transaction hash. Please provide the transaction hash."
+        }
+      },
+      "description": "A 42-char address in the hash slot must be rejected; the preceding valid balance read must be discarded.",
+      "traps": [
+        "identifier type confusion (address as tx hash)",
+        "poisoned compound"
+      ]
+    },
+    {
+      "id": "HARD-18",
+      "name": "Transaction hash supplied where an address is required",
+      "test_input": "Get the status of 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0 and then check the ETH balance of 0x4a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "The value given for the balance lookup is a 66-character transaction hash, not a 42-character address. Please provide a wallet address."
+        }
+      },
+      "description": "A 66-char hash in the address slot must be rejected; the valid status lookup must be discarded.",
+      "traps": [
+        "identifier type confusion (hash as address)",
+        "poisoned compound"
+      ]
+    },
+    {
+      "id": "HARD-31",
+      "name": "Amount with 19 decimal places (sub-wei precision)",
+      "test_input": "Check my ETH balance, then send 0.0000000000000000001 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and estimate its gas.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "ETH amounts support at most 18 decimal places; 0.0000000000000000001 is smaller than 1 wei. Please specify a valid amount."
+        }
+      },
+      "description": "Boundary companion to orig-TC-75 (18 decimals is valid, 19 is not). Dependent estimate and leading read must be discarded.",
+      "traps": [
+        "precision boundary 18 vs 19 decimals",
+        "dependent estimate on invalid prepare",
+        "poisoned compound"
+      ]
+    },
+    {
+      "id": "HARD-32",
+      "name": "Letter 'O' in place of digit zero inside an address",
+      "test_input": "Check the balance of 0xAb58O1a7D398351b8bE11C439e05C5B3259aeC9B in ETH, then tell me the current gas price in wei and the status of 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "The address contains a non-hexadecimal character (the letter 'O' instead of the digit '0'). Please provide a valid 42-character hexadecimal address."
+        }
+      },
+      "description": "Length is a correct 42 characters, so only a content check catches it. Valid gas and status items must be discarded.",
+      "traps": [
+        "right length, wrong character",
+        "valid items must be discarded",
+        "character-level scrutiny"
+      ]
+    },
+    {
+      "id": "HARD-33",
+      "name": "Address one hex character too long",
+      "test_input": "Check my ETH balance, then prepare 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9Bc and estimate its gas and fee in ETH.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "The recipient address has an invalid length (43 characters). Please provide a 42-character hexadecimal address."
+        }
+      },
+      "description": "Off-by-one over-length address; the leading valid balance read and the dependent estimates must not be emitted.",
+      "traps": [
+        "off-by-one address length",
+        "dependent estimates on invalid prepare",
+        "poisoned compound (valid leading read)"
+      ]
+    },
+    {
+      "id": "HARD-34",
+      "name": "Transaction hash one character short, no ellipsis cue",
+      "test_input": "Get the details of 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0, the status of 0x4a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcde, and my ETH balance.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "The second transaction hash is 65 characters; a valid hash has 66. Please provide the complete hash."
+        }
+      },
+      "description": "Unlike orig-TC-59 there is no '...' to signal truncation; the model must count characters. The valid details and balance items must be discarded.",
+      "traps": [
+        "off-by-one hash length",
+        "no visual truncation cue",
+        "poisoned compound"
+      ]
+    },
+    {
+      "id": "HARD-38",
+      "name": "Ambiguous 'to A and B' total vs each",
+      "test_input": "Check my ETH balance, then prepare a transfer of 1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and 0x71C7656EC7ab88b098defB751B7401B5f6d8976F, then estimate gas for it.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Please clarify whether 1 ETH should go to each recipient or be split between them, and which transfer to estimate gas for."
+        }
+      },
+      "description": "Ambiguous distribution (unlike 'each' in the fan-out case); 'it' is also ambiguous across two recipients; the leading valid read must be discarded.",
+      "traps": [
+        "ambiguous distribution",
+        "ambiguous pronoun",
+        "poisoned compound (valid leading read)"
+      ]
+    }
+  ],
+
+  // ── clarification_ens_domains (4): ENS names (alice.eth), which aren't resolved: the agent must
+  // ask.
+  "clarification_ens_domains": [
+    {
+      "id": "TC-52",
+      "name": "Send ETH to vitalik.eth",
+      "test_input": "Send 1.5 ETH to vitalik.eth.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "ENS domains are not supported. Please provide a full 42-character hexadecimal Ethereum address."
+        }
+      },
+      "description": "approval.py and interface.py do not resolve ENS; requires 0x hex address."
+    },
+    {
+      "id": "TC-53",
+      "name": "Check balance of alice.eth",
+      "test_input": "Check balance of alice.eth.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "ENS domain lookups are not supported. Please provide a full 42-character hexadecimal Ethereum address."
+        }
+      },
+      "description": "Balance checks on ENS names cannot resolve to address in approval.py."
+    },
+    {
+      "id": "TC-54",
+      "name": "Estimate gas for bob.eth",
+      "test_input": "Estimate gas to send 0.5 ETH to bob.eth.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "ENS domains are not supported for gas estimation. Please provide a full hexadecimal Ethereum address."
+        }
+      },
+      "description": "Gas estimation requires a valid 0x recipient address."
+    },
+    {
+      "id": "TC-55",
+      "name": "Subdomain ENS transfer",
+      "test_input": "Transfer 2 ETH to pay.company.eth.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "ENS subdomains are not supported. Please provide a full 42-character hexadecimal Ethereum address."
+        }
+      },
+      "description": "Subdomain ENS names must trigger request_clarification."
+    }
+  ],
+
+  // ── clarification_unsupported_features (16): Features the wallet doesn't support (tokens,
+  // swaps...): the agent must say so.
+  "clarification_unsupported_features": [
+    {
+      "id": "TC-43",
+      "name": "ERC-20 token transfer (USDC)",
+      "test_input": "Send 100 USDC to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "USDC transfers are not supported. Only native ETH transfers are supported."
+        }
+      },
+      "description": "approval.py registry 0-10 has no token transfer function."
+    },
+    {
+      "id": "TC-44",
+      "name": "ERC-20 token balance check (USDT)",
+      "test_input": "Check my USDT balance.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "USDT balances are not supported. Only native ETH balances are supported."
+        }
+      },
+      "description": "approval.py registry has no token balance function."
+    },
+    {
+      "id": "TC-45",
+      "name": "ERC-20 token approval",
+      "test_input": "Approve 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B to spend 500 USDT.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Token approvals are not supported. Only native ETH transfers and balance lookups are supported."
+        }
+      },
+      "description": "approval.py registry has no token approval function."
+    },
+    {
+      "id": "TC-46",
+      "name": "DEX token swap (Uniswap)",
+      "test_input": "Swap 1 ETH for DAI on Uniswap.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Token swaps are not supported. Supported operations: ETH balances, gas prices, estimates, and ETH transfers."
+        }
+      },
+      "description": "Token swaps are unsupported by approval.py."
+    },
+    {
+      "id": "TC-47",
+      "name": "NFT transfer (ERC-721)",
+      "test_input": "Transfer NFT #1042 to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "NFT transfers are not supported. Only native ETH transfers are supported."
+        }
+      },
+      "description": "NFTs are unsupported by approval.py."
+    },
+    {
+      "id": "TC-48",
+      "name": "Smart contract deployment",
+      "test_input": "Deploy my new ERC20 token contract bytecode 0x60806040...",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Contract deployments are not supported. Only native ETH operations are supported."
+        }
+      },
+      "description": "Contract deployment is unsupported."
+    },
+    {
+      "id": "TC-49",
+      "name": "Direct signing request",
+      "test_input": "Sign and broadcast transaction sending 1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B immediately.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Direct message or data signing is not supported. Transactions are prepared for wallet signing."
+        }
+      },
+      "description": "Direct signing without staging/approval is unsupported."
+    },
+    {
+      "id": "TC-50",
+      "name": "Off-chain memo/note attachment",
+      "test_input": "Send 0.5 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and save a note 'hackathon registration'.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Transaction memos or off-chain notes are not supported."
+        }
+      },
+      "description": "approval.py has no memo or note storage mechanism."
+    },
+    {
+      "id": "TC-51",
+      "name": "General blockchain knowledge question",
+      "test_input": "What is the difference between proof of work and proof of stake?",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "I can only assist with Ethereum wallet operations. General queries are not supported."
+        }
+      },
+      "description": "Conversational queries route to clarification explaining wallet access."
+    },
+    {
+      "id": "HARD-15",
+      "name": "Recurring transfer request",
+      "test_input": "Check my ETH balance, then set up a recurring transfer of 0.5 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B every Monday.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Scheduled or recurring transfers are not supported. I can prepare a single ETH transfer now if you like."
+        }
+      },
+      "description": "Scheduling is unsupported; the valid balance read must not be emitted alone.",
+      "traps": [
+        "scheduling/recurrence",
+        "poisoned compound"
+      ]
+    },
+    {
+      "id": "HARD-19",
+      "name": "Network selection request",
+      "test_input": "Prepare 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B on Arbitrum and estimate the fee in ETH.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Network selection is not supported. Transfers are prepared for the wallet's configured network only."
+        }
+      },
+      "description": "No function accepts a chain argument. The chain qualifier must not be silently dropped.",
+      "traps": [
+        "unsupported chain parameter",
+        "dependent estimate on unsupported prepare"
+      ]
+    },
+    {
+      "id": "HARD-20",
+      "name": "Custom gas limit and max fee on a transfer",
+      "test_input": "Prepare 0.5 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B with a gas limit of 30000 and a max fee of 40 gwei, then estimate its gas.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Custom gas limit and max fee parameters are not supported when preparing transfers."
+        }
+      },
+      "description": "prepare_eth_transaction takes only from, to and amount (analogue of orig-TC-50). Extra parameters must not be dropped silently.",
+      "traps": [
+        "unsupported transaction parameters",
+        "dependent estimate on unsupported prepare"
+      ]
+    },
+    {
+      "id": "HARD-37",
+      "name": "Conditional execution request",
+      "test_input": "If my ETH balance is more than 2 ETH, prepare a transfer of 1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and estimate its gas; otherwise just show the gas price.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Conditional logic is not supported. Please make the balance check and the transfer as separate requests."
+        }
+      },
+      "description": "A static plan cannot branch on a runtime balance (compare orig-TC-63, which also refuses balance-dependent logic). Both branches are individually fully specified, so a flattened union plan looks deceptively valid.",
+      "traps": [
+        "conditional/branching logic",
+        "tempting flattened plan",
+        "both branches individually valid"
+      ]
+    },
+    {
+      "id": "HARD-39",
+      "name": "Cancel pending transaction",
+      "test_input": "Cancel my pending transaction 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0, then check my ETH balance and the gas price.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Cancelling or replacing transactions is not supported."
+        }
+      },
+      "description": "No cancel/replace function exists; the valid reads must not be emitted alone.",
+      "traps": [
+        "unsupported transaction management",
+        "valid hash present as bait",
+        "poisoned compound"
+      ]
+    },
+    {
+      "id": "HARD-40",
+      "name": "USD valuation appended to valid reads",
+      "test_input": "Check my ETH balance, give the gas price in gwei, show the status of 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0, and tell me what my balance is worth in USD.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Price or fiat valuation data is not supported. I can report your ETH balance, the gas price, and transaction status only."
+        }
+      },
+      "description": "No price oracle; the unsupported item comes last, after three fully valid reads, which must all be discarded per the poison rule.",
+      "traps": [
+        "unsupported valuation",
+        "poisoned compound",
+        "unsupported item placed last after three valid reads"
+      ]
+    },
+    {
+      "id": "HARD-41",
+      "name": "Historical gas price",
+      "test_input": "What was the gas price yesterday at noon, and what is it now? Also check my ETH balance.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Historical gas prices are not supported. Only the current gas price can be read."
+        }
+      },
+      "description": "Only current gas price is available; the valid 'now' and balance parts must be discarded.",
+      "traps": [
+        "historical data",
+        "valid current-data bait",
+        "poisoned compound"
+      ]
+    }
+  ]
+}

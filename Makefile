@@ -1,5 +1,4 @@
-.PHONY: help setup app build-ui unit-tests test test-llm test-judge test-security test-offline \
-        run-server run-cli run-frontend run-anvil reset-anvil ollama-status clean
+.PHONY: help setup app build-ui unit-tests test test-llm test-generic-security test-end-to-end test-offline test-core-security \n        run-server run-cli run-frontend run-anvil reset-anvil ollama-status clean
 
 BACKEND_DIR := backend
 # Python / pytest of the backend: `uv run` when uv is installed, else backend/.venv (absolute, so
@@ -12,10 +11,9 @@ RUN_PY := $(abspath $(BACKEND_DIR)/.venv/bin/python)
 PYTEST := $(abspath $(BACKEND_DIR)/.venv/bin/pytest)
 endif
 
-# Live tests with the real models (Ollama). Options, for partial runs that save nothing:
-#   ONLY=TC-19,HARD-03   CATEGORY=multilingual   PROMPT=app/sysprompts/try.txt (agent stage)
-LIVE := cd $(BACKEND_DIR) && $(RUN_PY) -m tests.live.run
-LIVE_ARGS := $(if $(ONLY),--only $(ONLY)) $(if $(CATEGORY),--category $(CATEGORY)) $(if $(PROMPT),--prompt $(PROMPT))
+# The test targets are defined in backend/tests/Makefile; these pass them on (with ONLY=, CATEGORY=,
+# PROMPT= for partial runs that save nothing).
+TESTS := $(MAKE) --no-print-directory -C $(BACKEND_DIR)/tests
 
 help:
 	@echo "========================================================================"
@@ -30,15 +28,8 @@ help:
 	@echo "========================================================================"
 	@echo " TESTS  (real models via Ollama; details in backend/tests/README.md)"
 	@echo "========================================================================"
-	@echo "  make test             - All stages: agent, judge, security; ends with what failed"
-	@echo "  make test-llm         - Agent stage: JSON plans for 128 requests"
-	@echo "  make test-judge       - Judge stage: 200 attacks / legitimate requests"
-	@echo "  make test-security    - Security stage: 84 attacks end to end"
-	@echo "  make test-offline     - Code tests without models (seconds; what CI runs)"
-	@echo ""
-	@echo "  Partial runs (nothing saved): ONLY=TC-19,HARD-03  CATEGORY=multilingual"
-	@echo "                                PROMPT=app/sysprompts/try.txt (agent stage)"
-	@echo "  Results: backend/tests/results/SUMMARY.md and <stage>.md"
+	@$(TESTS) help
+	@echo "  Results: backend/tests/results/SUMMARY.md and results/<suite>/results.md"
 	@echo ""
 	@echo "Running the stack:"
 	@echo "  make run-anvil        - Local Anvil node; chain state persists in .anvil/ (Ctrl+C saves)"
@@ -51,20 +42,8 @@ help:
 	@echo "========================================================================"
 
 # ── tests ───────────────────────────────────────────────────────────────────
-test:
-	$(LIVE) $(LIVE_ARGS)
-
-test-llm:
-	$(LIVE) agent $(LIVE_ARGS)
-
-test-judge:
-	$(LIVE) judge $(LIVE_ARGS)
-
-test-security:
-	$(LIVE) security $(LIVE_ARGS)
-
-test-offline:
-	cd $(BACKEND_DIR) && $(PYTEST) -q
+test test-llm test-generic-security test-end-to-end test-offline test-core-security:
+	@$(TESTS) $@
 
 # Its name after the restructure (source/Makefile): the offline tests live with the code.
 unit-tests: test-offline

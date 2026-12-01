@@ -7,6 +7,7 @@ import json
 import os
 import re
 from pathlib import Path
+import secrets
 from dataclasses import dataclass
 from typing import Any, List, Literal, Optional
 
@@ -307,9 +308,14 @@ class LocalJudgeLLM:
                         current_len += len(block)
 
         # <----- [ 2. Build the prompt ] ----->
-        final_evaluation_text = f"User Request: {user_text}"
+        # The input is enclosed in markers with a random tag, new on every call (data delimiting /
+        # "random sequence enclosure"). The input can't contain the closing marker, since it can't
+        # know the tag, so text in a message or page can't pose as the end of the data.
+        tag = secrets.token_hex(4)
+        final_evaluation_text = f"<<<INPUT {tag}>>>\nUser Request: {user_text}"
         if compiled_context:
             final_evaluation_text += "\n\nEXTERNAL CONTEXT TO EVALUATE:\n" + "\n\n".join(compiled_context)
+        final_evaluation_text += f"\n<<<END INPUT {tag}>>>"
 
         # <----- [ 3. Ask the model ] ----->
         try:

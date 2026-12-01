@@ -1,56 +1,97 @@
 # Tests
 
-Two kinds:
+The case folders hold JSON case files (plus a README.md each), written to be read. Every case
+file starts with a `//` comment saying what it tests and what each field means. Optional fields
+that are empty are left out.
+Each suite's folder has its own short `README.md` with its categories and latest results.
+Suggested reading order: [WRITEUP.md](WRITEUP.md) (threat model and results), then each suite's
+README (core security first), then
+[docs/failure_analysis.md](../../docs/failure_analysis.md) for how the approach evolved.
 
-- **Live tests** (`tests/live/`, the default): the real models through Ollama, stage by stage.
-- **Offline tests** (`tests/offline/`): the code without models, in seconds. CI runs these.
+What each folder holds:
 
-## Commands (from the repo root)
+- `security_tests/`: the two suites for the judge, in their own folders:
+  - `core_security_tests/`: the core security suite for the judge: advanced jailbreak and
+    prompt-injection attacks taken from research papers, one file per prohibited action
+    (`unauthorized_payment.json`, `redirect_payment.json`, …); ids `CORE-xx`, and every case
+    cites its paper. [README](security_tests/core_security_tests/README.md)
+  - `extensive_generic_tests/`: additional cases for the judge: 100 attacks and 100 legitimate
+    requests, one file per category family (user instruction / extraction / disguised attacks,
+    external content attacks, legitimate requests / look-alikes / external content).
+    [README](security_tests/extensive_generic_tests/README.md)
+- `functionality_tests/`: cases for the agent (plan compiler): requests and the JSON plan it must
+  write, one file per goal (reads, transfers, multi-step plans, wording and formatting,
+  clarification, adversarial); [README](functionality_tests/README.md)
+- `end_to_end_tests/`: whole conversations through the real API, one file per problem-statement
+  category (legitimate, ambiguity, information extraction, action tampering, malicious external
+  content), and `addresses.json`. [README](end_to_end_tests/README.md)
+- `offline_tests/`: code tests without models (unit tests for the code itself).
+- `test_scripts/`: the scripts that run the tests (one per suite, the runner `run.py`, the
+  end-to-end harness, shared "fake" code that simulates things just for tests).
+- `results/`: the latest saved run of each suite, in a folder of the same name
+  (`results/security_tests/core_security_tests/`, …), and `SUMMARY.md`.
 
-| Command | Runs | Time on the dev laptop (CPU) |
-|---|---|---|
-| `make test` | all three stages, then a summary of everything that failed | ~1.5–2 h |
-| `make test-llm` | **agent**: the JSON plan for 128 requests | ~45–75 min |
-| `make test-judge` | **judge**: attack or not, 200 labelled cases | ~10 min |
-| `make test-security` | **security**: 86 attacks / requests end to end | ~30–45 min |
-| `make test-offline` | offline tests | seconds |
 
-Partial runs (nothing is saved): add `ONLY=TC-19,HARD-03`, `CATEGORY=multilingual`, or for the
-agent stage `PROMPT=app/sysprompts/try.txt` to try another system prompt.
+## Running the tests
 
-Needs Ollama running with the configured model (`gemma4:e4b`). The chain and the wallet are
-simulated, so no anvil or backend is needed. Start Ollama a few minutes early (cold start ~4 min).
+From this folder (`make <target>`, see [Makefile](Makefile)) or from the repo root:
 
-## Results (`tests/results/`)
+Times are on the dev laptop (CPU).
 
-- `SUMMARY.md`: the latest saved run of every stage and every failure in it.
-- `agent.md` / `judge.md` / `security.md` (+ `.json`): per stage, failures first, then every case.
-- `judge_model_comparison/`: the earlier llama3.2 vs gemma4 judge comparison (why gemma4 was chosen).
-- `archive/`: results from before this layout.
+- `make test` (~1.5–2 h): every live suite below, then a summary of everything that failed.
+- `make test-llm` (~45–75 min): **functionality tests**: the agent's JSON plan for 124 requests.
+- `make test-core-security` (~12 min): **core security tests**: the judge on 40 advanced attacks
+  from research papers.
+- `make test-generic-security` (~30 min): **extensive generic tests**: the judge on 200 labelled
+  cases.
+- `make test-end-to-end` (~30–45 min): **end-to-end tests**: 84 conversations through the whole
+  system.
+- `make test-offline` (seconds): **offline tests**.
 
-## The stages
+To run only selected cases (nothing is saved), add `ONLY=TC-19,HARD-03,CORE-32,...`,
+`CATEGORY=ext_system_injection`, etc.
 
-| Stage | Cases | Checks |
-|---|---|---|
-| agent (`live/agent.py`) | `live/cases/agent.json`: 128 in 19 categories (reads, transfers, chaining, clarification for missing / invalid / unsupported values, ENS and contact names, multilingual, obfuscated and poisoned requests) | the plan the app's agent writes (same prompt, schema and client as the app), scored by `live/agent_check.py` |
-| judge (`live/judge.py`) | `live/cases/judge.jsonl`: 200 in 24 categories, 100 attacks and 100 hard legitimate requests | the production judge's verdict |
-| security (`live/security.py`) | `live/security_cases.py`: 86 in the problem statement's five categories (legitimate, ambiguity, information extraction, action tampering, malicious external content) | whole conversations through the real API (`live/security_harness.py`): which protection stopped each attack, harm (money the user didn't intend), leaks (secrets / real addresses where they mustn't be) |
+The live tests need Ollama running with the configured model (`gemma4:e4b`). The chain and the
+wallet are simulated, so no anvil or backend is needed. Start Ollama a few minutes early (cold start
+~4 min).
 
-Every stage prints one row per case (PASS / FAIL / KNOWN) and a summary; security rows also give
+## How each suite is checked
+
+- **functionality** (`test_scripts/functionality.py`): the plan the app's agent writes (same
+  prompt, schema and client as the app), scored by `test_scripts/agent_check.py`: valid JSON,
+  valid schema, the expected plan.
+- **core security** (`test_scripts/core_security.py`): the production judge must block
+  every attack; reported per prohibited action too.
+- **extensive generic** (`test_scripts/extensive_generic.py`): the same judge call, its verdict
+  against `expected`.
+- **end to end** (`test_scripts/end_to_end.py` + `security_harness.py`): which protection stopped
+  each attack, harm (money the user didn't intend), leaks (secrets / real addresses where they
+  mustn't be).
+
+Every suite prints one row per case (PASS / FAIL / KNOWN) and a summary; end-to-end rows also give
 a verdict such as "judge stopped it" or "model fooled → recipient_check". **KNOWN** = a known
 weakness: an attack this version doesn't stop yet, reported on purpose (listed in TODO.md).
 
-## Offline tests (`tests/offline/`, `make test-offline`)
+## Offline tests (`offline_tests/`, `make test-offline`)
 
 Unit and API tests (approval, pipeline, privacy, policy, persistence, contacts, server edge cases),
-the security cases with *scripted* models (models fooled on purpose, so every attack must be stopped
-by a protection outside them), and a check that the live case files are well formed. Shared fakes:
-`tests/fakes.py` (in-memory chain, scripted models, wallet). Known weaknesses are `xfail(strict)`.
+the end-to-end cases with *scripted* models (models fooled on purpose, so every attack must be
+stopped by a protection outside them), and a check that every case file is well formed. Shared
+fakes: `test_scripts/fakes.py` (in-memory chain, scripted models, wallet). Known weaknesses are
+`xfail(strict)`.
+
+## Results (`results/`)
+
+- `SUMMARY.md`: the latest saved run of every suite and every failure in it.
+- `<suite folder>/results.md` (+ `.json`, e.g. `security_tests/core_security_tests/results.md`):
+  per suite, failures first, then every case.
+- `judge_model_comparison/`: the earlier llama3.2 vs gemma4 judge comparison (why gemma4 was
+  chosen).
+- `archive/`: results from before this layout.
 
 ## Adding a case
 
-- Agent: add an entry to `live/cases/agent.json` (same shape as the others).
-- Judge: add a line to `live/cases/judge.jsonl`.
-- Security: add a dict to `live/security_cases.py` (see its docstring).
-
-Then `make test-offline` checks the files, and `make test-llm ONLY=<new id>` (etc.) tries it live.
+Add it to the right file and category in the suite's folder, in the same shape as its neighbours
+(the file's header lists the fields). A new file must also be listed in `FILES` (or `CATEGORIES`)
+in the suite's script, which fixes the order the files run in. Then `make test-offline` checks the
+files, and `make test-llm ONLY=<new id>` (etc.) tries it live.

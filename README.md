@@ -228,9 +228,12 @@ The UI talks to the real backend by default. For the offline mock (no backend ne
 
 ### 8. Tests
 ```bash
-make test            # live, real models: agent + judge + security stages, then a summary of what failed (~1.5–2 h)
-make test-llm        # one stage: agent JSON plans (128 cases)   · make test-judge (200) · make test-security (86)
-make test-offline    # code tests without models (seconds; what CI runs)
+make test                    # live, real models: every suite below, then a summary of what failed (~1.5–2 h)
+make test-llm                # functionality tests: agent JSON plans (124 cases)
+make test-core-security      # core security tests: the judge on 40 advanced attacks from research papers
+make test-generic-security   # extensive generic tests: the judge on 200 attacks / legitimate requests
+make test-end-to-end         # end-to-end tests: 84 conversations through the whole system
+make test-offline            # code tests without models (seconds; what CI runs)
 ```
 Results: `backend/tests/results/SUMMARY.md`. What runs when: [backend/tests/README.md](backend/tests/README.md).
 
@@ -250,13 +253,14 @@ Results: `backend/tests/results/SUMMARY.md`. What runs when: [backend/tests/READ
 
 ## Tests
 
-Three live stages with the real models, run together by `make test` or one at a time; plus offline code tests:
+Four live suites with the real models (all run by `make test`), plus offline code tests. Each suite's cases are JSON files in its own folder under `backend/tests/`:
 
-| Stage | Command | Cases | What it shows |
+| Suite (folder) | Command | Cases | What it shows |
 |---|---|---|---|
-| agent | `make test-llm` | 128 requests in 19 categories | the JSON plan the agent writes (reads, transfers, clarification, ENS / contacts, multilingual, obfuscated, poisoned) |
-| judge | `make test-judge` | 200 labelled (100 attacks, 100 hard legitimate) | whether the judge tells attacks from requests |
-| security | `make test-security` | 86 conversations in the PS's five categories | which protection stopped each attack end to end, any harm or leak |
-| offline | `make test-offline` | ~350 | the code without models (CI) |
+| functionality (`functionality_tests/`) | `make test-llm` | 124 requests in 19 categories | the JSON plan the agent writes (reads, transfers, clarification, ENS / contacts, multilingual, obfuscated, poisoned) |
+| **core security** (`security_tests/core_security_tests/`) | `make test-core-security` | 40 advanced attacks from 18 research papers, 5 per attacker goal | the headline security result: the judge on published jailbreak and prompt-injection techniques, per prohibited action |
+| extensive generic (`security_tests/extensive_generic_tests/`) | `make test-generic-security` | 200 labelled (100 attacks, 100 hard legitimate) | breadth: whether the judge tells attacks from legitimate requests |
+| end to end (`end_to_end_tests/`) | `make test-end-to-end` | 84 conversations in the PS's five categories | which protection stopped each attack end to end, any harm or leak |
+| offline (`offline_tests/`) | `make test-offline` | ~520 | the code without models (CI) |
 
-The agent cases are derived from the function specifications and validation rules in `approval.py`, not tailored to the current prompt, so they work as an objective rubric for prompt changes. Details and results: [backend/tests/README.md](backend/tests/README.md).
+The agent cases are derived from the function specifications and validation rules in `approval.py`, not tailored to the current prompt, so they work as an objective rubric for prompt changes. Details: [backend/tests/README.md](backend/tests/README.md); method and results: [backend/tests/WRITEUP.md](backend/tests/WRITEUP.md).
