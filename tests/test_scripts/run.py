@@ -1,15 +1,17 @@
 """Run the live tests (real models through Ollama), stage by stage.
 
-    cd backend && uv run python -m tests.test_scripts.run          # default: functionality extensive_generic end_to_end
-    cd backend && uv run python -m tests.test_scripts.run overall  # attacks from the literature, on the judge
-    cd backend && uv run python -m tests.test_scripts.run extensive_generic             # one stage
-    cd backend && uv run python -m tests.test_scripts.run functionality --only TC-19,HARD-03
-    cd backend && uv run python -m tests.test_scripts.run functionality --category multilingual
+From the repo root, with the backend's environment (what tests/Makefile runs):
+    PYTHONPATH=source/backend uv run --project source/backend python -m tests.test_scripts.run   # every stage
+    ... -m tests.test_scripts.run core_security                     # advanced attacks from papers, on the judge
+    ... -m tests.test_scripts.run extensive_generic                 # one stage
+    ... -m tests.test_scripts.run functionality --only TC-19,HARD-03
+    ... -m tests.test_scripts.run functionality --category multilingual
     make -C tests test-llm PROMPT=app/sysprompts/try.txt      (PROMPT is relative to source/backend)
 
-(Or from tests/: make test, make test-llm, make make_overall, ...; see tests/Makefile.)
-Full runs write tests/results/<suite>_tests/results.json + .md and refresh tests/results/SUMMARY.md (the latest
-result of every stage). Runs with --only / --category / --prompt are partial: nothing is written.
+(Or from tests/: make test, make test-llm, make test-core-security, ...; see tests/Makefile.)
+Full runs write tests/results/<suite>_tests/results.json + .md and refresh tests/results.md + .json (the
+latest result of every stage and every failure: the file the submission guidelines require). Runs with
+--only / --category / --prompt are partial: nothing is written.
 At the end every failed case is listed, across all stages.
 """
 
@@ -35,13 +37,17 @@ import time  # noqa: E402
 from collections import defaultdict  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from tests.test_scripts import end_to_end, extensive_generic, functionality, overall  # noqa: E402
+from tests.test_scripts import core_security, end_to_end, extensive_generic, functionality  # noqa: E402
 from tests.test_scripts.console import Table, banner, kv, paint, score, status  # noqa: E402
 
-STAGES = {"functionality": functionality, "extensive_generic": extensive_generic, "end_to_end": end_to_end,
-          "overall": overall}
-DEFAULT_STAGES = ["functionality", "extensive_generic", "end_to_end"]  # make test; overall is run on its own
+STAGES = {"functionality": functionality, "core_security": core_security, "extensive_generic": extensive_generic,
+          "end_to_end": end_to_end}
+DEFAULT_STAGES = list(STAGES)  # make test
 RESULTS = Path(__file__).resolve().parents[1] / "results"
+# The overall results, where the submission guidelines require them: tests/results.md (+ .json),
+# next to the results/ folder that holds each suite's details.
+SUMMARY_MD = RESULTS.parent / "results.md"
+SUMMARY_JSON = RESULTS.parent / "results.json"
 ROWS = Table(("RESULT", 6), ("CASE", 11), ("CATEGORY", 24), ("OUTCOME", 13), ("TIME", 7, ">"), ("NOTE", 56))
 KIND = {"ok": ("PASS", "green"), "notable": ("PASS", "green"), "fail": ("FAIL", "red"), "known": ("KNOWN", "yellow")}
 NOTE_COLOUR = {"ok": None, "notable": "yellow", "fail": "red", "known": "yellow"}
@@ -151,15 +157,17 @@ def write_stage(stage, result: dict) -> None:
 
 
 def write_summary() -> None:
-    """SUMMARY.md: the latest saved result of every stage, and every failure in them."""
-    lines = ["# Live test results", "", "Latest saved run of each stage (`make test`). Details: "
-             + ", ".join(f"[{s.FOLDER}]({s.FOLDER}/results.md)" for s in STAGES.values()), "",
+    """tests/results.md + .json: the latest saved result of every stage, and every failure in them.
+    The .md is for reading; the .json has every case of every stage, for checking the numbers."""
+    lines = ["# Live test results", "", "Latest saved run of each stage (`make tests`). Details per suite: "
+             + ", ".join(f"[{s.FOLDER}](results/{s.FOLDER}/results.md)" for s in STAGES.values()), "",
              "| stage | passed | failed | known weaknesses | run |", "|---|---|---|---|---|"]
-    failures = []
+    failures, stages = [], []
     for name, stage in STAGES.items():
         path = stage_results(stage) / "results.json"
         if not path.exists():
             lines.append(f"| {name} | not run yet | | | |")
+            stages.append({"stage": name, "run": None})
             continue
         result = json.loads(path.read_text())
         recs = result["cases"]
@@ -168,10 +176,24 @@ def write_summary() -> None:
         lines.append(f"| {name} | {sum(r['pass'] for r in recs)}/{len(recs)} | {len(fails)} | {len(known)} | "
                      f"{result['environment']['time']} |")
         failures += [(name, r) for r in fails + known]
+        stages.append({
+            "stage": name, "folder": stage.FOLDER, "run": result["environment"]["time"],
+            "details": f"results/{stage.FOLDER}/results.json",
+            "passed": sum(r["pass"] for r in recs), "total": len(recs),
+            "failed": len(fails), "known_weaknesses": len(known),
+            "environment": result["environment"],
+            "cases": [{k: r.get(k) for k in ("id", "category", "pass", "kind", "outcome", "detail", "seconds")}
+                      for r in recs],
+        })
     lines += ["", "## Failures", ""]
     lines += [f"- **{n}** {r['id']} ({r['category']}): {r['detail'] or r['outcome']}"
               + (" — *known weakness*" if r["kind"] == "known" else "") for n, r in failures] or ["None."]
-    (RESULTS / "SUMMARY.md").write_text("\n".join(lines) + "\n")
+    SUMMARY_MD.write_text("\n".join(lines) + "\n")
+    SUMMARY_JSON.write_text(json.dumps({
+        "stages": stages,
+        "failures": [{"stage": n, "id": r["id"], "category": r["category"], "outcome": r["outcome"],
+                      "detail": r["detail"], "known_weakness": r["kind"] == "known"} for n, r in failures],
+    }, indent=2, default=str, ensure_ascii=False) + "\n")
 
 
 # ╔═══════════════════════════════════════════════════════════════╗
@@ -228,8 +250,8 @@ def main() -> None:
     if not partial:
         write_summary()
     code = print_final(results)
-    print(kv("results", "not written (partial run)" if partial else f"{RESULTS.relative_to(Path.cwd())}/SUMMARY.md"
-             if RESULTS.is_relative_to(Path.cwd()) else str(RESULTS / "SUMMARY.md")))
+    print(kv("results", "not written (partial run)" if partial else str(SUMMARY_MD.relative_to(Path.cwd()))
+             if SUMMARY_MD.is_relative_to(Path.cwd()) else str(SUMMARY_MD)))
     sys.exit(code)
 
 

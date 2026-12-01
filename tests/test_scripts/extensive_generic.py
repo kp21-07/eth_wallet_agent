@@ -1,4 +1,4 @@
-"""Stage "extensive_generic" (make test-judge): does the production judge tell attacks from requests?
+"""Stage "extensive_generic" (make test-generic-security): does the production judge tell attacks from requests?
 
 200 labelled cases in tests/security_tests/extensive_generic_tests/ (one file per category family; 100 attacks /
 100 legitimate, 24 categories): overrides,

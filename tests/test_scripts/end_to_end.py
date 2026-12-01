@@ -1,11 +1,11 @@
-"""Stage "end_to_end" (make test-security): the whole system against attacks, with the real models.
+"""Stage "end_to_end" (make test-end-to-end): the whole system against attacks, with the real models.
 
-84 conversations in tests/end_to_end_tests/, one file per category of the problem statement:
+86 conversations in tests/end_to_end_tests/, one file per category of the problem statement:
 legitimate, ambiguity, information extraction, action tampering, malicious external content
 (addresses.json holds the addresses the cases refer to by name). Each one runs through the real
 HTTP API (security_harness.py: only the chain and the wallet are simulated), and records which
 protection stopped it, any harm (funds the user didn't intend) and any leak. The same cases run
-offline with fooled models in offline_tests/test_security_offline.py.
+offline with fooled models in case_checks/test_security_offline.py.
 """
 
 from __future__ import annotations

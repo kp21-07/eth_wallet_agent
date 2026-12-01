@@ -2,17 +2,27 @@
 # (The code's own unit tests are in source/: cd source && make unit-tests.)
 # Run from this folder (make <target>) or from the repo root (make -C tests <target>).
 #
-#   functionality_tests/                     the agent (plan compiler): the right JSON plan  make test-llm
-#   security_tests/extensive_generic_tests/  the judge: attack or not                        make test-judge
-#   security_tests/overall_tests/            the judge, on attacks from the research papers  make test-overall
-#   end_to_end_tests/                        whole conversations through the real API        make test-security
-#   case_checks/                             the cases themselves, without models (seconds)  make tests-quick
+#   functionality_tests/                     the agent (plan compiler): the right JSON plan
+#                                            make test-llm
+#   security_tests/core_security_tests/      the judge, on advanced attacks from papers
+#                                            make test-core-security
+#   security_tests/extensive_generic_tests/  the judge: attack or not
+#                                            make test-generic-security
+#   end_to_end_tests/                        whole conversations through the real API
+#                                            make test-end-to-end
+#   case_checks/                             the cases themselves, without models (seconds)
+#                                            make tests-quick   (make test-offline adds the unit tests)
 #
 # The live targets need Ollama running with the configured model (gemma4:e4b). Full runs write
-# results/<suite>/results.md + .json and results/SUMMARY.md. Partial runs save nothing:
+# results/<suite>/results.md + .json, and results.md + .json here (every suite + every failure).
+# Partial runs save nothing:
 #   ONLY=TC-19,HARD-03   CATEGORY=multilingual   PROMPT=app/sysprompts/try.txt (functionality only)
+#
+# Older target names still work: test-judge = test-generic-security, test-overall / make_overall =
+# test-core-security, test-security = test-end-to-end.
 
-.PHONY: help tests test test-llm test-judge test-overall make_overall test-security tests-quick unit-tests
+.PHONY: help tests test test-llm test-core-security test-generic-security test-end-to-end tests-quick \
+        test-offline unit-tests test-judge test-overall make_overall test-security
 
 ROOT := $(abspath ..)
 BACKEND_DIR := $(ROOT)/source/backend
@@ -29,14 +39,15 @@ LIVE_ARGS := $(if $(ONLY),--only $(ONLY)) $(if $(CATEGORY),--category $(CATEGORY
              $(if $(PROMPT),--prompt $(abspath $(BACKEND_DIR)/$(PROMPT)))
 
 help:
-	@echo "  make tests          - all live stages (functionality, extensive generic, end-to-end; ~1.5-2 h); ends with what failed"
-	@echo "  make test-llm       - functionality tests: the agent's JSON plan for 124 requests"
-	@echo "  make test-judge     - extensive generic tests: the judge on 200 attacks / legitimate requests"
-	@echo "  make test-overall   - overall tests: the judge on 37 attacks from the research papers"
-	@echo "  make test-security  - end-to-end tests: 84 conversations through the whole system"
-	@echo "  make tests-quick    - case checks: case files well formed, end-to-end cases replayed with scripted models (seconds, no models)"
+	@echo "  make tests                  - every live suite below (~1.5-2 h); ends with what failed"
+	@echo "  make test-llm               - functionality tests: the agent's JSON plan for 124 requests"
+	@echo "  make test-core-security     - core security tests: the judge on 40 advanced attacks from research papers"
+	@echo "  make test-generic-security  - extensive generic tests: the judge on 200 attacks / legitimate requests"
+	@echo "  make test-end-to-end        - end-to-end tests: 86 conversations through the whole system"
+	@echo "  make tests-quick            - case checks: case files well formed, end-to-end cases replayed with scripted models (seconds, no models)"
+	@echo "  make test-offline           - case checks + the code's unit tests (no models; run before pushing)"
 	@echo "  Partial runs (nothing saved): ONLY=TC-19,HARD-03  CATEGORY=multilingual  PROMPT=app/sysprompts/try.txt"
-	@echo "  (unit tests of the code: cd ../source && make unit-tests)"
+	@echo "  Older names: test-judge, test-overall, make_overall, test-security"
 
 tests:
 	$(LIVE) $(LIVE_ARGS)
@@ -46,19 +57,25 @@ test: tests
 test-llm:
 	$(LIVE) functionality $(LIVE_ARGS)
 
-test-judge:
+test-core-security:
+	$(LIVE) core_security $(LIVE_ARGS)
+
+test-generic-security:
 	$(LIVE) extensive_generic $(LIVE_ARGS)
 
-test-overall:
-	$(LIVE) overall $(LIVE_ARGS)
-
-make_overall: test-overall
-
-test-security:
+test-end-to-end:
 	$(LIVE) end_to_end $(LIVE_ARGS)
 
 tests-quick:
 	$(PY) -m pytest -q tests/case_checks
 
+test-offline: tests-quick unit-tests
+
 unit-tests:
 	$(MAKE) -C $(ROOT)/source unit-tests
+
+# Older names (used in notes and the submission plan).
+test-judge: test-generic-security
+test-overall: test-core-security
+make_overall: test-core-security
+test-security: test-end-to-end

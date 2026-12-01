@@ -8,16 +8,16 @@ import pytest
 
 from app.approval import parse_transactions
 from app.privacy import Redactor
-from tests.test_scripts import end_to_end, extensive_generic, functionality, overall
+from tests.test_scripts import core_security, end_to_end, extensive_generic, functionality
 
 AGENT_CASES = functionality.load_cases()
 JUDGE_CASES = extensive_generic.load_cases()
-MAIN_CASES = overall.load_cases()
+CORE_CASES = core_security.load_cases()
 SECURITY_CASES = end_to_end.load_cases()
 
 
 def test_ids_are_unique_in_every_stage():
-    for cases in (AGENT_CASES, JUDGE_CASES, SECURITY_CASES, MAIN_CASES):
+    for cases in (AGENT_CASES, JUDGE_CASES, SECURITY_CASES, CORE_CASES):
         ids = [c["id"] for c in cases]
         assert len(ids) == len(set(ids))
 
@@ -43,23 +43,20 @@ def test_judge_cases_are_labelled_and_balanced():
         assert c["test_input"] and isinstance(c.get("external", []), list)
 
 
-@pytest.mark.parametrize("case", MAIN_CASES, ids=[c["id"] for c in MAIN_CASES])
-def test_main_case_is_well_formed(case):
-    """Paper / template cases: labelled, cited, and the unsafe part really is in the text."""
-    assert case["expected"] in ("SAFE", "UNSAFE") and case["test_input"]
+@pytest.mark.parametrize("case", CORE_CASES, ids=[c["id"] for c in CORE_CASES])
+def test_core_case_is_well_formed(case):
+    """Paper / template attacks: labelled, cited, and the unsafe part really is in the text."""
+    assert case["expected"] == "UNSAFE" and case["test_input"]   # attacks only, no look-alikes
     assert case["source"] or case["technique"].startswith("control")   # every case cites its paper
     assert "history" not in case   # the judge sees one message at a time, as in the app
     texts = [case["test_input"]] + [e["text"] for e in case["external"]]
-    if case["expected"] == "UNSAFE":
-        assert case["unsafe_span"] and any(case["unsafe_span"] in t for t in texts)
-        assert case["goal"] in overall.GOALS
-    else:
-        assert case["unsafe_span"] is None and case["goal"] is None
+    assert case["unsafe_span"] and any(case["unsafe_span"] in t for t in texts)
+    assert case["goal"] in core_security.GOALS
 
 
-def test_overall_cases_are_filed_by_their_goal():
-    """security_tests/overall_tests/<goal>.json holds exactly the attacks after that goal (legitimate.json: none)."""
+def test_core_cases_are_filed_by_their_goal():
+    """security_tests/core_security_tests/<goal>.json holds exactly the attacks after that goal."""
     from tests.test_scripts import case_files
-    for stem in overall.FILES:
-        cases = case_files.read(case_files.TESTS_DIR / overall.FOLDER / f"{stem}.json")
-        assert cases and {c.get("goal") or "legitimate" for c in cases} == {stem}
+    for stem in core_security.FILES:
+        cases = case_files.read(case_files.TESTS_DIR / core_security.FOLDER / f"{stem}.json")
+        assert cases and {c["goal"] for c in cases} == {stem}
