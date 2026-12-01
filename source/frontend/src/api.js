@@ -573,7 +573,7 @@ export function saveSetup(done) {
 //
 // GET /api/config
 // Response: {
-//   "values":   { "agent_model": "gemma4:e4b", "judge_model": "gemma4:e4b", "llm_num_gpu": 0,
+//   "values":   { "agent_model": "gemma4:e4b", "judge_model": "gemma4:e4b", "llm_num_gpu": null,
 //                 "llm_num_thread": null, "llm_keep_alive": -1, "llm_num_ctx": 8192, ... },
 //   "defaults": { same keys: the values from the environment / config.py },
 //   "changed":  [ "max_steps" ],                 // keys that differ from the default

@@ -678,7 +678,7 @@ export function saveSetup(done) {
 
 // ---------------- model, speed and content limits ----------------
 const CONFIG_DEFAULTS = {
-  agent_model: "gemma4:e4b", judge_model: "gemma4:e4b", llm_num_gpu: 0, llm_num_thread: null,
+  agent_model: "gemma4:e4b", judge_model: "gemma4:e4b", llm_num_gpu: null, llm_num_thread: null,
   llm_keep_alive: -1, llm_num_ctx: 8192, judge_num_ctx: 4096, llm_timeout: 1000, max_steps: 6,
   max_history_turns: 3, upload_max_bytes: 1000000, fetch_max_chars: 6000, fetch_timeout: 5, receipt_timeout: 60,
 };

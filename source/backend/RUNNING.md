@@ -50,7 +50,7 @@ ollama pull gemma4:e4b      # once: the same model is the agent AND the judge (o
 
 # 3. Backend API — on startup it loads the model and pre-processes both system prompts, and accepts
 #    requests after the "models ready" log line. Cold (Ollama just started), on the dev laptop
-#    (i5-1240P, CPU only, Ollama 0.40.16): load ~20 s + judge prompt ~35 s + agent prompt ~3 min
+#    (i5-1240P, CPU only via LLM_NUM_GPU=0, Ollama 0.40.16): load ~20 s + judge prompt ~35 s + agent prompt ~3 min
 #    (5.2k tokens at ~28 tokens/s). Restarting only the backend while Ollama keeps the model and
 #    its prompt cache takes ~30 s or less. The log line "warm-up took Ns" shows your number.
 cd backend

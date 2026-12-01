@@ -892,3 +892,10 @@ Adjusted for `main`'s features: node disclosures call any of your accounts "your
 
 - `make reset-data` (= `uv run python -m app.reset`, `source/Makefile`): deletes the database (`Config.data_db` and its `-wal` / `-shm` files: chats, payments and the spending history, accounts, contacts, audit log, settings) and the signed limits (`Config.policy_file`), using the app's own paths (custom `DATA_DB` / `POLICY_FILE` too). It lists each file with its size, then asks you to type `delete` (anything else cancels). Refused while a SAWAL backend answers on the port (it has the database open); nothing is deleted when not run from a terminal unless `--yes` is given. Not touched: the local chain (`make reset-anvil`), MetaMask, Ollama, helper logs.
 - Tests: `tests/offline/test_reset.py` (6), on temporary files only.
+
+## GPU by default when there is one (2026-12-01)
+
+- `LLM_NUM_GPU` now defaults to `auto` (was `0` = CPU only): Ollama uses the GPU if it finds one and decides how many layers fit; without a GPU it runs on the CPU as before. Reason: on CPU the assistant's ~5.8k-token system prompt takes ~3 min to read cold (Ollama log: 5,776 tokens in 184 s, ~31 tokens/s). `LLM_NUM_GPU=0` (or "CPU only" on the settings page) restores the old behaviour.
+- The old reason for CPU only (a 2 GB GPU reloading two different models on every request) no longer applies: the judge and the assistant share one model and one set of load options. Not benchmarked on the dev laptop's 2 GB MX570, which can only hold part of gemma4:e4b.
+- Settings page default follows (`DEFAULTS` reads `config.py`). Mock backend and the `api.js` example show `null` (auto). Test renamed: `test_gpu_if_available_and_keep_loaded_by_default`.
+

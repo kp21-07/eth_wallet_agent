@@ -137,8 +137,8 @@ def test_agent_warm_up_uses_same_prefix_and_load_options(ollama):
     assert warm["keep_alive"] == real["keep_alive"] == Config.llm_keep_alive
 
 
-def test_cpu_only_and_keep_loaded_by_default():
-    assert Config.llm_num_gpu == 0 and Config.llm_keep_alive == -1
+def test_gpu_if_available_and_keep_loaded_by_default():
+    assert Config.llm_num_gpu is None and Config.llm_keep_alive == -1  # None = Ollama decides
 
 
 def test_system_prompt_teaches_placeholders_and_untrusted_rule():
