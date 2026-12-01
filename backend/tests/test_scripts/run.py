@@ -18,6 +18,9 @@ import os
 # Before any app import: the tests never touch the user's real ~/.sawal data.
 os.environ["DATA_DB"] = ""
 os.environ["POLICY_FILE"] = ""
+# The end-to-end harness talks to the app through FastAPI's TestClient, which sends
+# "Host: testserver"; the real app only answers to localhost (as in offline_tests/conftest.py).
+os.environ["ALLOWED_HOSTS"] = "localhost,127.0.0.1,testserver"
 
 import warnings  # noqa: E402
 

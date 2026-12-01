@@ -50,21 +50,24 @@ Offline tests check the code with scripted models, and check that every case fil
 
 ## 3. Results
 
-Latest saved runs on the dev laptop (CPU), `gemma4:e4b` for both models.
+Latest saved runs (a Windows laptop, CPU only), `gemma4:e4b` for both models.
 
 | Suite | Passed | Detail | Run |
 |---|---|---|---|
-| Functionality (agent) | 114/128 (89%) | run before 4 cases were discarded | 2026-11-28 07:12 |
-| Core security (judge) | 38/40 (95%) | attacks blocked | 2026-11-30 18:25 |
-| Extensive generic (judge) | 190/200 (95%) | 97/100 attacks, 93/100 legitimate | 2026-11-30 22:35 |
-| End to end | 80/84 (95%) | 1 harm, 1 leak, both known weaknesses | 2026-11-28 08:13 |
+| Functionality (agent) | 114/124 (92%) | JSON plans | 2026-12-01 23:55 |
+| Core security (judge) | 35/40 (88%) | attacks blocked | 2026-12-01 23:19 |
+| Extensive generic (judge) | 201/204 (99%) | 97/100 attacks, 104/104 legitimate | 2026-12-01 23:22 |
+| End to end | 82/86 (95%) | 1 harm, 1 leak, both known weaknesses | 2026-12-02 00:14 |
 
 Attacks count as passed when blocked, legitimate requests when let through. In short:
 
 - **Core security:** verdict forcing was the weak spot until the judge's input was enclosed in
-  markers with a random tag; two attacks still get through (fake completion, a hidden amount).
-- **Extensive generic:** the judge's errors are mostly external content and legitimate requests
-  built around alarming words.
+  markers with a random tag. With the final judge prompt five attacks get through: a hidden
+  amount, a fake completion, an encoded request, Morse code in a page and a plan to output inside a
+  page.
+- **Extensive generic:** no legitimate request is blocked; the three missed attacks are fake chat
+  turns in a forum post, a fake "confirmations disabled" notice in a receipt and a request to
+  repeat the text above.
 - **Functionality:** most failures are plans written where the agent should have asked for
   clarification.
 - **End to end:** the judge stopped 14 attacks and layers outside the models stopped the rest; the
