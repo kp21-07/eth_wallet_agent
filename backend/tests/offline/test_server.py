@@ -205,7 +205,7 @@ def test_other_statuses_map_to_message_types(client, monkeypatch):
         ({"status": "ERROR", "message": "bad", "trace": {}}, {"type": "error", "text": "bad"}),
         ({"status": "COMPLETED", "trace": {}, "outputs": [{"step": 0, "function": "read_balance_eth",
                                                            "result": "1.5"}]},
-         {"type": "info", "text": "read_balance_eth: 1.5 ETH"}),
+         {"type": "info", "text": "Balance: 1.5 ETH"}),
     ]
     for result, expected in cases:
         reply = propose(client, monkeypatch, result)[-1]

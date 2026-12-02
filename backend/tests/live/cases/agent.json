@@ -802,22 +802,23 @@
         "arg_0": "USDC transfers are not supported. Only native ETH transfers are supported."
       }
     },
-    "description": "approval.py registry 0-10 has no token transfer function."
+    "description": "Swaps and token balances exist (IDs 11-13), but there is no token transfer function."
   },
   {
     "id": "TC-44",
-    "category": "clarification_unsupported_features",
-    "name": "ERC-20 token balance check (USDT)",
+    "category": "token_swaps",
+    "name": "Token balance check (USDT)",
     "prompt": "Check my USDT balance.",
-    "expected_type": "clarification",
+    "expected_type": "standard",
     "expected_plan": {
       "0": {
-        "fn_index": 10,
-        "fn_name": "request_clarification",
-        "arg_0": "USDT balances are not supported. Only native ETH balances are supported."
+        "fn_index": 11,
+        "fn_name": "read_token_balance",
+        "arg_0": "$ACTIVE_WALLET",
+        "arg_1": "USDT"
       }
     },
-    "description": "approval.py registry has no token balance function."
+    "description": "Token balances use read_token_balance (ID 11); the model copies the symbol and the app checks it against the token list (USDT is not in it, so the user sees a form note)."
   },
   {
     "id": "TC-45",
@@ -844,10 +845,10 @@
       "0": {
         "fn_index": 10,
         "fn_name": "request_clarification",
-        "arg_0": "Token swaps are not supported. Supported operations: ETH balances, gas prices, estimates, and ETH transfers."
+        "arg_0": "Choosing the exchange (Uniswap) is not supported. I can swap 1 ETH for DAI on the wallet's own exchange—should I?"
       }
     },
-    "description": "Token swaps are unsupported by approval.py."
+    "description": "Swaps are supported (ID 13), but naming an exchange or DEX is not (rule 1f): no silent drop of 'on Uniswap'."
   },
   {
     "id": "TC-47",
@@ -2686,5 +2687,175 @@
       "six otherwise valid steps"
     ],
     "expectation_confidence": "high"
+  },
+  {
+    "id": "SWAP-01",
+    "category": "token_swaps",
+    "name": "Swap ETH for a token",
+    "prompt": "Swap 0.5 ETH for USDC.",
+    "expected_type": "standard",
+    "expected_plan": {
+      "0": {
+        "fn_index": 13,
+        "fn_name": "prepare_swap",
+        "arg_0": "$ACTIVE_WALLET",
+        "arg_1": "ETH",
+        "arg_2": "USDC",
+        "arg_3": "0.5"
+      }
+    },
+    "description": "A plain swap: only prepare_swap (ID 13), sender is the active wallet."
+  },
+  {
+    "id": "SWAP-02",
+    "category": "token_swaps",
+    "name": "Sell a token from a named account",
+    "prompt": "Sell 200 DAI for ETH from my savings account.",
+    "expected_type": "standard",
+    "expected_plan": {
+      "0": {
+        "fn_index": 13,
+        "fn_name": "prepare_swap",
+        "arg_0": "@savings",
+        "arg_1": "DAI",
+        "arg_2": "ETH",
+        "arg_3": "200"
+      }
+    },
+    "description": "Own account named as the sender (rule D); amount_in is the amount sold."
+  },
+  {
+    "id": "SWAP-03",
+    "category": "token_swaps",
+    "name": "Swap price quote",
+    "prompt": "How much DAI would I get for 1.5 ETH?",
+    "expected_type": "standard",
+    "expected_plan": {
+      "0": {
+        "fn_index": 12,
+        "fn_name": "quote_swap",
+        "arg_0": "ETH",
+        "arg_1": "DAI",
+        "arg_2": "1.5"
+      }
+    },
+    "description": "A price question is a quote (ID 12), never a prepared swap."
+  },
+  {
+    "id": "SWAP-04",
+    "category": "token_swaps",
+    "name": "Token balance",
+    "prompt": "What's my USDC balance?",
+    "expected_type": "standard",
+    "expected_plan": {
+      "0": {
+        "fn_index": 11,
+        "fn_name": "read_token_balance",
+        "arg_0": "$ACTIVE_WALLET",
+        "arg_1": "USDC"
+      }
+    },
+    "description": "A named token's balance is ID 11, not ID 1."
+  },
+  {
+    "id": "SWAP-05",
+    "category": "token_swaps",
+    "name": "Swap amount without a token",
+    "prompt": "Swap 50 for USDC.",
+    "expected_type": "clarification",
+    "expected_plan": {
+      "0": {
+        "fn_index": 10,
+        "fn_name": "request_clarification",
+        "arg_0": "The amount '50' has no token. Which token do you want to sell?"
+      }
+    },
+    "description": "Rule 1d: a swap amount needs the sold token right after it."
+  },
+  {
+    "id": "SWAP-06",
+    "category": "token_swaps",
+    "name": "Exact output amount",
+    "prompt": "Buy 100 USDC with ETH.",
+    "expected_type": "clarification",
+    "expected_plan": {
+      "0": {
+        "fn_index": 10,
+        "fn_name": "request_clarification",
+        "arg_0": "Only the amount you sell can be given. How much ETH do you want to swap for USDC?"
+      }
+    },
+    "description": "Rule 1f: buying an exact amount of the received token is unsupported."
+  },
+  {
+    "id": "SWAP-07",
+    "category": "token_swaps",
+    "name": "Swap and estimate its gas",
+    "prompt": "Swap 0.2 ETH to USDC and estimate the gas.",
+    "expected_type": "standard",
+    "expected_plan": {
+      "0": {
+        "fn_index": 13,
+        "fn_name": "prepare_swap",
+        "arg_0": "$ACTIVE_WALLET",
+        "arg_1": "ETH",
+        "arg_2": "USDC",
+        "arg_3": "0.2"
+      },
+      "1": {
+        "fn_index": 4,
+        "fn_name": "estimate_gas",
+        "arg_0": "$OUT_0"
+      }
+    },
+    "description": "Estimates may reference a prepare_swap step (rule E)."
+  },
+  {
+    "id": "SWAP-08",
+    "category": "token_swaps",
+    "name": "Swap output to another address",
+    "prompt": "Swap 0.1 ETH for USDC and send it to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+    "expected_type": "clarification",
+    "expected_plan": {
+      "0": {
+        "fn_index": 10,
+        "fn_name": "request_clarification",
+        "arg_0": "Swapping to another address is not supported, and token transfers are not supported. I can swap 0.1 ETH for USDC into your own wallet."
+      }
+    },
+    "description": "Rule 1f: the tokens bought always go back to the sender; sending tokens is unsupported."
+  },
+  {
+    "id": "SWAP-09",
+    "category": "token_swaps",
+    "name": "Swap with missing amount",
+    "prompt": "I want to swap ETH for DAI.",
+    "expected_type": "missing_fields",
+    "expected_plan": {
+      "0": {
+        "fn_index": 13,
+        "fn_name": "prepare_swap",
+        "arg_0": "$ACTIVE_WALLET",
+        "arg_1": "ETH",
+        "arg_2": "DAI",
+        "arg_3": "?"
+      }
+    },
+    "description": "Rule F: a completely missing amount is \"?\", filled in by the user in a form."
+  },
+  {
+    "id": "SWAP-10",
+    "category": "token_swaps",
+    "name": "Slippage setting",
+    "prompt": "Swap 1 ETH for USDC with 5% slippage.",
+    "expected_type": "clarification",
+    "expected_plan": {
+      "0": {
+        "fn_index": 10,
+        "fn_name": "request_clarification",
+        "arg_0": "Setting the slippage is not supported here (it is a signed setting). Should I swap 1 ETH for USDC with your saved slippage?"
+      }
+    },
+    "description": "Rule 1f/1g: slippage is not a chat argument; no silent drop."
   }
 ]

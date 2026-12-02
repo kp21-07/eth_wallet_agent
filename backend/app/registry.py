@@ -21,6 +21,8 @@ class ArgType(str, Enum):
     ETH_AMOUNT = "amount_eth"  # plain decimal string, converted to int wei
     TX_REF = "transaction"     # "$OUT_n" pointing to an earlier PREPARE step
     TEXT = "text"              # free text (clarification question only)
+    TOKEN = "token"            # a token symbol ("ETH", "USDC"), looked up in the reviewed token list
+    TOKEN_AMOUNT = "amount"    # plain decimal string in units of the step's token_in -> int smallest units
 
 
 class Kind(str, Enum):
@@ -48,7 +50,9 @@ class FunctionSpec:
 # ║                            REGISTRY                           ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
-_TX_NOTE = 'MUST be "$OUT_<n>" of a [ID: 7] step'
+_TX_NOTE = 'MUST be "$OUT_<n>" of a [ID: 7] or [ID: 13] step'
+
+_AMOUNT_IN_NOTE = "in units of token_in"
 
 REGISTRY: tuple[FunctionSpec, ...] = (
     FunctionSpec(0, "read_balance_wei", (("address", ArgType.ADDRESS),), Kind.READ,
@@ -84,8 +88,24 @@ REGISTRY: tuple[FunctionSpec, ...] = (
     FunctionSpec(10, "request_clarification",
                  (("missing_or_conflicting_details_question", ArgType.TEXT),), Kind.CLARIFY, None,
                  "MUST be called when any required parameter is missing, truncated, ambiguous, "
-                 "contradictory, or when the request cannot be served by functions 0-9. When called, "
-                 "this MUST be the ONLY function in the entire JSON output."),
+                 "contradictory, or when the request cannot be served by functions 0-9 and 11-13. When "
+                 "called, this MUST be the ONLY function in the entire JSON output."),
+    FunctionSpec(11, "read_token_balance", (("address", ArgType.ADDRESS), ("token", ArgType.TOKEN)), Kind.READ,
+                 "read_token_balance",
+                 "Returns the address's balance of one token (ETH or a token such as USDC), in that token."),
+    FunctionSpec(12, "quote_swap",
+                 (("token_in", ArgType.TOKEN), ("token_out", ArgType.TOKEN), ("amount_in", ArgType.TOKEN_AMOUNT)),
+                 Kind.READ, "quote_swap",
+                 "Returns how much token_out swapping amount_in of token_in would give at the current price. "
+                 "Builds nothing.",
+                 {"amount_in": _AMOUNT_IN_NOTE}),
+    FunctionSpec(13, "prepare_swap",
+                 (("source_address", ArgType.ADDRESS), ("token_in", ArgType.TOKEN), ("token_out", ArgType.TOKEN),
+                  ("amount_in", ArgType.TOKEN_AMOUNT)),
+                 Kind.PREPARE, "prepare_swap",
+                 "Builds an unsigned swap that sells exactly amount_in of token_in for token_out on the "
+                 "wallet's exchange; the tokens bought go back to source_address. Never signs or sends anything.",
+                 {"amount_in": _AMOUNT_IN_NOTE}),
 )
 
 # ╔═══════════════════════════════════════════════════════════════╗
@@ -97,10 +117,13 @@ ARG_UI: dict[ArgType, dict] = {
     ArgType.ADDRESS: {"type": "address", "placeholder": "0x… (42 characters)"},
     ArgType.ETH_AMOUNT: {"type": "eth_amount", "placeholder": "0.1"},
     ArgType.TX_HASH: {"type": "tx_hash", "placeholder": "0x… (66 characters)"},
+    ArgType.TOKEN: {"type": "token", "placeholder": "ETH, USDC, DAI…"},
+    ArgType.TOKEN_AMOUNT: {"type": "token_amount", "placeholder": "100"},
 }
 ARG_LABELS: dict[str, str] = {
     "target_address": "Recipient address", "source_address": "From address", "address": "Address",
     "amount_eth": "Amount (ETH)", "tx_hash": "Transaction hash",
+    "token": "Token", "token_in": "Token to sell", "token_out": "Token to buy", "amount_in": "Amount to sell",
 }
 # Every function, so each step of a plan gets a readable title in the form.
 ACTION_LABELS: dict[str, str] = {
@@ -111,12 +134,16 @@ ACTION_LABELS: dict[str, str] = {
     "prepare_eth_transaction": "send ETH", "read_transaction_details": "look up a transaction",
     "read_transaction_status": "check a transaction's status",
     "request_clarification": "ask a question",
+    "read_token_balance": "check a token balance", "quote_swap": "get a swap price", "prepare_swap": "swap tokens",
 }
 
 BY_INDEX: dict[int, FunctionSpec] = {s.index: s for s in REGISTRY}
 BY_NAME: dict[str, FunctionSpec] = {s.name: s for s in REGISTRY}
 
 assert len(BY_INDEX) == len(REGISTRY) and len(BY_NAME) == len(REGISTRY), "duplicate registry entry"
+# A token amount is in the units of its step's token_in, so that argument must come first.
+assert all(any(n == "token_in" for n, _ in s.args[:i]) for s in REGISTRY
+           for i, (_, t) in enumerate(s.args) if t is ArgType.TOKEN_AMOUNT), "TOKEN_AMOUNT needs token_in before it"
 
 
 # ╔═══════════════════════════════════════════════════════════════╗

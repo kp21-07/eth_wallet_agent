@@ -55,6 +55,7 @@ Start from a fresh profile so the first run shows: stop the backend, move `~/.sa
 - [ ] **Live progress labels**: a form says "waiting for your answer", then "continued below" once answered; the payment card after it shows all the steps ("yet to be signed · 10 steps"); after signing: "waiting for the chain" until mined, then "how this was handled"
 - [ ] **Send while busy** (built 2026-11-29): send a payment, type two more right away → "queued" (× removes one), sent one by one in order; a form pauses the queue ("paused: …", *send now* sends anyway); switch chat and back → the queue is still there
 - [ ] **Review & sign sections**: "WHO WILL SEE THIS" (open) and "RAW TRANSACTION" (closed) open / close smoothly and stay as you left them
+- [ ] **Token swaps** (built 2026-12-01, offline + anvil tests pass, model tried on the new cases; not yet tried in the browser with MetaMask): `make app` says "test exchange deployed" the first time; import USDC / DAI in MetaMask (addresses in `backend/RUNNING.md`); `swap 0.05 ETH for USDC` → card → review & sign → MetaMask → "received … USDC"; `swap 50 USDC for DAI` → approve card (step 1 of 2) then swap card, disabled until the approval is confirmed; settings: change the swap slippage → signed; MetaMask's own swap display shows the router call
 - [ ] **Small UI**: sidebar ‹ folds to a strip (› opens, + new chat, amber dot while busy), stays folded after a reload; privacy page sections behave like settings ones; hovering "sawal" shows "Secure AI Wallet Access Layer"; dropdowns open dark; the footer shows the two model names
 
 ---
@@ -112,7 +113,8 @@ Today the "who can see what" table is hard-coded (`_privacy_ledger()` in `server
 - [ ] **Optional rotating `LOG_FILE`**.
 - [ ] **One run on Sepolia** (a real testnet), to show it isn't anvil-only.
 - [ ] **Off-chain signing (EIP-712)** for the policy instead of `personal_sign`, so MetaMask shows the fields.
-- [ ] **ERC-20 transfers** (and then a real "block unlimited approvals": a `token_approve` action, decoded on the card and review screen, refused for unlimited amounts; then un-comment the toggle in `Settings.jsx`).
+- [x] **Token swaps** (2026-12-01): `read_token_balance`, `quote_swap`, `prepare_swap` (IDs 11–13); test exchange + USDC / DAI on anvil; exact approvals (step 1 of 2); signed slippage. See `backend/CHANGES.md`.
+- [ ] **ERC-20 transfers** (sending a token to someone): not built. The token list, amounts in token units and decoding now exist, so it is mostly a `prepare_token_transfer` function, its card and the recipient checks of ETH payments. "Block unlimited approvals" stays hidden: the only approvals built are exact.
 - [ ] Failure analysis note: whoever can write `~/.sawal/policy.json` can restore an older policy the user signed (rollback); out of scope per QnA 6.2 ("assume the laptop is clean").
 
 ## 8. Testing
@@ -130,7 +132,7 @@ Today the "who can see what" table is hard-coded (`_privacy_ledger()` in `server
 - [ ] **`docs/components.md`** (P): each component (assistant model, safety-check model, Ollama, node, MetaMask, backend, fetcher, database, browser UI): existing vs built by us, what information it can access, what it can sign. The detail behind the diagram's arrows.
 - [ ] **Repo restructure** (P, ~Dec 1–2, one commit with `git mv` when nobody has uncommitted work): root = exactly `demo/ diagram/ docs/ source/ tests/` (+ `.github/`, `.gitignore`); `source/Makefile` = one command, `tests/Makefile` runs the tests; fix CI, imports and doc links; remove `TODO.md`, `SUBMISSION_PLAN.md` and the PDFs (see `SUBMISSION_PLAN.md`).
 - [-] **Failure analysis** with numbers: judge llama3.2 vs gemma4, agent 7/10 → 10/10 after the placeholder prompt, GPU swap 185 s → CPU, nonce-gap bug, daily limit reset by restart (fixed by persistence), clarification forms, EXT-08 / MAL-12; what each fix cost and which weaknesses remain.
-- [-] **Privacy write-up**: what an ETH transfer makes public and why; what never goes on-chain (data always `0x`); RPC / website observers; what is stored locally and why.
+- [-] **Privacy write-up**: what an ETH transfer makes public and why; what never goes on-chain (an ETH transfer's data is always `0x`; a swap's data is the decoded swap call, and swaps link your address to the tokens you hold and can be front-run on a public network); RPC / website observers; what is stored locally and why.
 - [-] **README**: existing components vs what we built (and each one's access to data / signing); what each signature authorises (MetaMask tx vs policy `personal_sign`); who sees what and what happens if each party disappears (QnA FAQ 2); OS / hardware tested; why every payment is authorised on its own (no grants).
 - [ ] **Demo video** (`.mp4` / `.webm`): clarification form, review & sign + MetaMask, blocked injection with the marked unsafe part, malicious invoice, tampered signature caught, over-limit refused.
 - [-] Final test results committed (`.json` / `.md`), tag the release.

@@ -396,8 +396,13 @@ function TxSummary({ tx }) {
   return (
     <span className="block min-w-0">
       <span className="wrap-anywhere">
-        {tx.amount} {tx.asset} → {tx.contact ? tx.contact + " · " : ""}
-        {tx.to}
+        {tx.kind === "swap" ? "swap " : tx.kind === "approve" ? "approve " : ""}
+        {tx.amount} {tx.asset}
+        {tx.kind === "swap"
+          ? " → " + (tx.received || tx.receive)
+          : tx.kind === "approve"
+            ? " for the exchange"
+            : " → " + (tx.contact ? tx.contact + " · " : "") + tx.to}
       </span>{" "}
       <span className={"text-xs " + (STATUS_COLORS[tx.status] || "text-muted")}>{tx.status}</span>
       <span className="block text-xs text-muted wrap-anywhere">{details.join(" · ")}</span>
@@ -445,7 +450,10 @@ function exportMarkdown(history, ledger, disclosed) {
   lines.push("## History", "");
   for (const g of history) {
     const head = g.transactions.length
-      ? g.transactions.map((t) => t.amount + " " + t.asset + " → " + t.to + " (" + t.status + ")").join("; ")
+      ? g.transactions
+          .map((t) => t.amount + " " + t.asset + " → " + (t.kind === "swap" ? t.received || t.receive : t.to) +
+            " (" + t.status + ")")
+          .join("; ")
       : g.title + " (" + g.kind + ")";
     lines.push("### " + g.started + " · " + head, "");
     for (const t of g.transactions) {

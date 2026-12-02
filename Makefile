@@ -1,5 +1,5 @@
 .PHONY: help setup app build-ui unit-tests test test-llm test-judge test-security test-offline \
-        run-server run-cli run-frontend run-anvil reset-anvil ollama-status clean
+        run-server run-cli run-frontend run-anvil reset-anvil deploy-exchange build-contracts ollama-status clean
 
 BACKEND_DIR := backend
 # Python / pytest of the backend: `uv run` when uv is installed, else backend/.venv (absolute, so
@@ -31,7 +31,7 @@ help:
 	@echo " TESTS  (real models via Ollama; details in backend/tests/README.md)"
 	@echo "========================================================================"
 	@echo "  make test             - All stages: agent, judge, security; ends with what failed"
-	@echo "  make test-llm         - Agent stage: JSON plans for 128 requests"
+	@echo "  make test-llm         - Agent stage: JSON plans for 138 requests"
 	@echo "  make test-judge       - Judge stage: 200 attacks / legitimate requests"
 	@echo "  make test-security    - Security stage: 84 attacks end to end"
 	@echo "  make test-offline     - Code tests without models (seconds; what CI runs)"
@@ -43,6 +43,8 @@ help:
 	@echo "Running the stack:"
 	@echo "  make run-anvil        - Local Anvil node; chain state persists in .anvil/ (Ctrl+C saves)"
 	@echo "  make reset-anvil      - Delete saved chain state (then clear MetaMask activity!)"
+	@echo "  make deploy-exchange  - Put the test exchange + USDC/DAI on the running anvil (make app does it)"
+	@echo "  make build-contracts  - Recompile backend/contracts (needs Foundry's forge; output is committed)"
 	@echo "  make run-server       - FastAPI backend (:8000)"
 	@echo "  make run-cli          - Interactive CLI session with agent & judge"
 	@echo "  make run-frontend     - Vite frontend dev server (:5173)"
@@ -79,6 +81,16 @@ run-anvil:
 	@if [ -f $(ANVIL_STATE) ]; then echo "Resuming chain from $(ANVIL_STATE) (Ctrl+C to stop and save)"; \
 	 else echo "Starting a NEW chain; it will be saved to $(ANVIL_STATE) on exit (Ctrl+C)"; fi
 	anvil --state $(ANVIL_STATE)
+
+# Token swaps on anvil: deploys the test exchange and tokens at the addresses in
+# backend/app/chains/31337.json (only checks if they are already there). `make app` does this itself.
+deploy-exchange:
+	cd $(BACKEND_DIR) && $(RUN_PY) -m app.exchange_setup
+
+# Recompile the test contracts and refresh the committed ABI + bytecode. Only needed after changing
+# backend/contracts/src; changing the bytecode can move nothing (addresses depend on deployer + nonce).
+build-contracts:
+	cd $(BACKEND_DIR)/contracts && forge build && $(RUN_PY) export_artifacts.py
 
 reset-anvil:
 	@rm -f $(ANVIL_STATE)

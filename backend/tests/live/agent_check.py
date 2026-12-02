@@ -24,8 +24,15 @@ except ImportError:
         8: ("read_transaction_details",     1),
         9: ("read_transaction_status",      1),
         10: ("request_clarification",       1),
+        11: ("read_token_balance",          2),
+        12: ("quote_swap",                  3),
+        13: ("prepare_swap",                4),
     }
     _APP_REGISTRY_AVAILABLE = False
+
+
+# Steps whose output is a transaction an estimate may reference ($OUT_n).
+PREPARE_INDEXES = {7, 13}
 
 
 @dataclass
@@ -154,9 +161,10 @@ def evaluate_output(
                                 schema_errors.append(f"Step {step_str} illegal forward or self reference: '{val}'")
                             else:
                                 target_step = data.get(str(ref_target))
-                                if isinstance(target_step, dict) and target_step.get("fn_index") != 7:
+                                if isinstance(target_step, dict) and target_step.get("fn_index") not in PREPARE_INDEXES:
                                     references_valid = False
-                                    schema_errors.append(f"Step {step_str} references step {ref_target} which is not a prepare_eth_transaction (ID: 7)")
+                                    schema_errors.append(f"Step {step_str} references step {ref_target} which is not "
+                                                         "a prepared transaction (ID: 7 or 13)")
                     elif val.startswith("$") and val != "$ACTIVE_WALLET":
                         schema_errors.append(f"Step {step_str} illegal dollar variable: '{val}'")
 

@@ -6,7 +6,9 @@ Run `make setup` once first (Python packages, the built UI). Then this:
      safety check and the assistant each keep their prompt cached); if a model isn't downloaded,
      asks before pulling it (several GB)
   3. the chain node: uses it if it answers; else, for a local RPC_URL, starts anvil with the saved
-     chain state (.anvil/state.json, the same file as `make run-anvil`)
+     chain state (.anvil/state.json, the same file as `make run-anvil`). On anvil, makes sure the
+     test exchange and its tokens are deployed (app/exchange_setup.py), so swaps work; if that
+     fails the app still starts, with a warning (only swaps are affected)
   4. starts the backend on 127.0.0.1 only, which also serves the UI, and opens the browser
      (NO_BROWSER=1: just print the address). The loading screen covers the model warm-up.
 Ctrl+C stops the backend, then whatever this started (anvil gets SIGINT so it saves its state).
@@ -202,6 +204,21 @@ def ensure_node() -> None:
             "won't work until it does")
 
 
+def ensure_exchange() -> None:
+    """On anvil: deploy the test exchange if it isn't there yet. Never stops the app: plain ETH
+    payments work without it, so a problem is only a warning with its fix."""
+    rpc = Config.rpc_url
+    if _chain_id(rpc) != 31337:
+        return  # another chain: swaps use its own token list (app/chains/<chain id>.json), if any
+    from .exchange_setup import SetupError, ensure  # noqa: PLC0415  (imports web3)
+    try:
+        say(ensure(rpc))
+    except SetupError as e:
+        say(f"warning: token swaps won't work: {e}" + (f" (fix: {e.fix})" if e.fix else ""))
+    except Exception as e:  # noqa: BLE001  (node hiccup, ...)
+        say(f"warning: token swaps won't work: {type(e).__name__}: {e} (fix: make deploy-exchange)")
+
+
 def open_when_ready(url: str) -> None:
     """Once the backend answers, print the address and open it (the loading screen covers the
     model warm-up, which can take minutes on a cold start)."""
@@ -224,6 +241,7 @@ def main() -> int:
         check_port()
         ensure_ollama()
         ensure_node()
+        ensure_exchange()
         url = f"http://{HOST}:{PORT}"
         threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
 

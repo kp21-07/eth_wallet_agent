@@ -595,6 +595,7 @@ let policy = {
     typed_confirm_above_eth: "0.01",
     only_address_book: true,
     block_unlimited_approvals: true,
+    max_slippage_pct: "1",
   },
 };
 

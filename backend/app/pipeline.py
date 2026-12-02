@@ -30,12 +30,13 @@ from . import agent, approval, progress
 from .approval import (
     ACTIVE_WALLET, CONTACT_PREFIX, MISSING, _configured_wallet, contact_ref, fill_missing, has_missing, missing_fields,
     missing_question, plan_steps, plan_to_json, ProposedTx, ValidationError, canonicalise_txs,
-    is_clarification, parse_address, parse_eth_amount, parse_transactions, parse_tx_hash, process_txs,
+    is_clarification, parse_address, parse_eth_amount, parse_token, parse_token_amount, parse_transactions,
+    parse_tx_hash, process_txs,
 )
 from .config import Config
 from .accounts import AccountBook, AccountError
 from .contacts import ContactBook, ContactError, normalise_name
-from .interface import EthInterface
+from .interface import EthInterface, Prepared
 from .judge import JudgeMarking, LocalJudgeLLM, extract_urls, injection_signals, mark_parts, read_local_file
 from .privacy import (
     PLACEHOLDER_RE, ExternalContent, FetchError, PlaceholderTypeError, RedactionError, Redactor, find_secrets,
@@ -43,12 +44,23 @@ from .privacy import (
     safe_fetch,
 )
 from .registry import ArgType, Kind
+from .tokens import TokenError
 
 log = get_logger(__name__)
 _request_ids = itertools.count(1)
 
 # Checks for values the model pre-filled in a partial plan (shown in the form).
-PARSERS = {ArgType.ADDRESS: parse_address, ArgType.TX_HASH: parse_tx_hash, ArgType.ETH_AMOUNT: parse_eth_amount}
+PARSERS = {ArgType.ADDRESS: parse_address, ArgType.TX_HASH: parse_tx_hash, ArgType.ETH_AMOUNT: parse_eth_amount,
+           ArgType.TOKEN: parse_token, ArgType.TOKEN_AMOUNT: parse_token_amount}
+AMOUNT_TYPES = (ArgType.ETH_AMOUNT, ArgType.TOKEN_AMOUNT)
+
+
+def _unit(tx: ProposedTx, arg_type: ArgType) -> str:
+    """The unit of an amount argument: ETH, or the token the step sells (as the model wrote it)."""
+    if arg_type is ArgType.ETH_AMOUNT:
+        return "ETH"
+    raw = dict(zip((n for n, _ in tx.spec.args), tx.fn_args)).get("token_in", "")
+    return str(raw).strip().upper()[:12] if raw and raw != MISSING else "of the token you sell"
 
 
 # ╔═══════════════════════════════════════════════════════════════╗
@@ -260,6 +272,8 @@ def _run_pipeline(
                     for c in external]
     trace["redacted_input"] = red_text
     new = list(redactor.entries)[before:]
+    # Addresses the user wrote in THIS message (not pages, not earlier messages).
+    new_user_addresses = [ph for ph in new if ph.startswith("<ADDR_") and redactor.source_of(ph) == "user"]
     steps.ok("redact", "%s new placeholder(s)%s, %d known this session", len(new) or "no",
              " " + ", ".join(new) if new else "", len(redactor.entries))
 
@@ -316,14 +330,21 @@ def _run_pipeline(
     steps.begin("validate", "parsing plan, substituting placeholders, checking every argument")
     try:
         txs = parse_transactions(raw)
+        model_txs = txs  # as the model wrote it (sender resolution below may turn a sender into a form field)
         txs, senders = _resolve_accounts(txs, redactor, red_text, accounts)
         # The user's own words: this message and their earlier ones in this chat ("send the same
         # again"). Not the assistant's replies, and not untrusted content (never kept in history).
         users_words = "\n".join([red_text] + [u for u, _ in agent.history.get(session_id, [])])
+        txs, unnamed = _unnamed_tokens(txs, users_words)
+        txs, misread = _misread_token_amounts(txs, users_words)
+        misread.update(unnamed)
         checks, from_external = _unwritten_amounts(txs, users_words, red_external, redactor,
                                                    balance_of=handlers.get(1))
+        checks.update(misread)
         trace["amount_checks"] = checks
-        if has_missing(txs) or senders or checks or _has_invalid(txs, redactor):
+        invalid = _has_invalid(txs, redactor)  # raises on an invented placeholder (that layer reports it)
+        _check_no_address_dropped(model_txs, new_user_addresses, redactor, accounts)
+        if has_missing(txs) or senders or checks or invalid:
             # Ask in one form: missing values, invalid ones (cleared, with a note), amounts the user
             # didn't write (pre-filled, with a note). An invented placeholder still raises here.
             return _needs_input(txs, redactor, external, steps, trace, user_text=red_text, contacts=contacts,
@@ -336,7 +357,7 @@ def _run_pipeline(
         trace["rejected"] = str(e)
         return _result("ERROR", trace, external, message=f"The model's proposal was rejected: {e}")
 
-    amount_warnings = [f"The amount ({amount} ETH) was taken from untrusted content ({source}), not from your "
+    amount_warnings = [f"The amount ({amount}) was taken from untrusted content ({source}), not from your "
                        "message. Check it is what you expect to pay." for amount, source in from_external]
     return _execute_plan(txs, redactor=redactor, external=external, handlers=handlers,
                          approve_fn=approve_fn, steps=steps, trace=trace, extra_warnings=amount_warnings)
@@ -364,22 +385,33 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
                 len(txs))
     try:
         outputs = process_txs(txs, handlers)
+    except TokenError as e:  # a token / swap problem: its message is written for the user
+        steps.fail("execute", "token / swap refused: %s", e)
+        return _result("ERROR", trace, external, message=f"Can't do that: {e}.")
     except Exception as e:  # RPC / node errors: report the type, not internals
         steps.fail("execute", "node/RPC error: %s", type(e).__name__)
         return _result("ERROR", trace, external, message=f"Execution failed ({type(e).__name__}).")
 
     results = [{"step": tx.step, "function": tx.fn_name, "result": out}
                for tx, out in zip(txs, outputs) if tx.kind is Kind.READ]
-    prepared = [out for tx, out in zip(txs, outputs) if tx.kind is Kind.PREPARE]
-    proposals = [
-        {
-            "step": tx.step,
-            "model_args": dict(zip((n for n, _ in tx.spec.args), tx.fn_args)),  # as the model wrote them
-            "recipient_source": _recipient_source(tx, redactor),
-            "tx": EthInterface.to_wallet_request(out),
-        }
-        for tx, out in zip(txs, outputs) if tx.kind is Kind.PREPARE
-    ]
+    # One proposal per transaction to sign. A swap may be two: an approval, then the swap
+    # (kind "approve" / "swap", same step; the swap waits for the approval, see server.py).
+    prepared, proposals = [], []
+    for tx, out in zip(txs, outputs):
+        if tx.kind is not Kind.PREPARE:
+            continue
+        parts = out.txs if isinstance(out, Prepared) else [("transfer", out)]
+        for part, (kind, unsigned) in enumerate(parts):
+            prepared.append(unsigned)
+            proposals.append({
+                "step": tx.step,
+                "kind": kind,
+                "part": part, "parts": len(parts),
+                "details": dict(out.details) if isinstance(out, Prepared) else {},
+                "model_args": dict(zip((n for n, _ in tx.spec.args), tx.fn_args)),  # as the model wrote them
+                "recipient_source": _recipient_source(tx, redactor),
+                "tx": EthInterface.to_wallet_request(unsigned),
+            })
 
     steps.ok("execute", "%d read(s) done, %d unsigned transaction(s) built", len(results), len(prepared))
 
@@ -459,7 +491,7 @@ def _unwritten_amounts(txs: list[ProposedTx], user_text: str, external: list[Ext
         if tx.kind is not Kind.PREPARE:
             continue
         for key, raw, (_, arg_type) in zip(tx.spec.arg_keys, tx.fn_args, tx.spec.args):
-            if arg_type is not ArgType.ETH_AMOUNT or raw == MISSING:
+            if arg_type not in AMOUNT_TYPES or raw == MISSING:
                 continue
             try:
                 amount = Decimal(str(raw).strip())
@@ -468,12 +500,13 @@ def _unwritten_amounts(txs: list[ProposedTx], user_text: str, external: list[Ext
             if amount in mine:
                 continue
             source = next((src for src, numbers in theirs if amount in numbers), None)
+            unit = _unit(tx, arg_type)
             if source is not None:
-                from_external.append((str(raw).strip(), source))
+                from_external.append((f"{str(raw).strip()} {unit}", source))
                 continue
-            note = (f"{str(raw).strip()} ETH isn't written in your message — the assistant worked it out. "
+            note = (f"{str(raw).strip()} {unit} isn't written in your message — the assistant worked it out. "
                     "Check it before continuing")
-            balance = _sender_balance(tx, redactor, balance_of)
+            balance = _sender_balance(tx, redactor, balance_of) if unit == "ETH" else None
             checks[f"{tx.step}.{key}"] = note + (f" (your balance: {balance} ETH)" if balance else "")
     return checks, from_external
 
@@ -495,8 +528,171 @@ def _sender_balance(tx: ProposedTx, redactor: Redactor, balance_of: Callable[[st
         return None
 
 
+# <----- [ What the plan leaves out or misreads ] ----->
+
+def _check_no_address_dropped(txs: list[ProposedTx], new_addresses: list[str], redactor: Redactor,
+                              accounts: AccountBook | None) -> None:
+    """Never build something that moves money while ignoring an address the user just gave:
+    the plan would do something other than what was asked ("send 100 USDC to 0x…" read as a
+    swap, which has nowhere to put a recipient). Your own accounts are exempt (the sender is
+    often written as $ACTIVE_WALLET). A clarification, or a plan without a PREPARE step, is fine."""
+    if not any(tx.kind is Kind.PREPARE for tx in txs):
+        return
+    for tx in txs:  # the form will ask for an address: the user fills in the recipient themselves
+        for raw, (_, arg_type) in zip(tx.fn_args, tx.spec.args):
+            if arg_type is ArgType.ADDRESS and raw not in (ACTIVE_WALLET,):
+                if raw == MISSING or contact_ref(raw) is not None:
+                    return
+                try:
+                    parse_address(redactor.substitute(raw, ArgType.ADDRESS))
+                except (ValidationError, RedactionError):
+                    return
+    used = {raw for tx in txs for raw in tx.fn_args}
+    for ph in new_addresses:
+        if ph in used:
+            continue
+        value = redactor.restore(ph)
+        mine = (accounts.by_address(value) if accounts is not None else None) \
+            or value.lower() == str(_configured_wallet()).lower()
+        if mine:
+            continue
+        raise ValidationError(
+            f"your message gives the address {value[:6]}…{value[-4:]}, but the plan doesn't use it, so it would "
+            "do something other than what you asked. Nothing was prepared. Note: only ETH can be sent to an "
+            "address; swapped tokens always go to your own account")
+
+
+# A number followed or preceded by a word: "0.5 ETH", "0.5eth", "ETH 0.5".
+_AMOUNT_WORDS = {"ETH": {"eth", "ether", "ethers", "Ξ"}}
+
+
+# Words right before an amount that make it the amount RECEIVED ("get me 500 DAI", "buy 100 USDC",
+# "swap ETH for 50 DAI"). Only the amount sold can be given, so such an amount is asked for again.
+_RECEIVE_WORDS = {"get", "buy", "buying", "receive", "want", "need", "gimme", "for", "into"}
+
+
+def _received_amount(text: str, amount) -> bool:
+    """Is `amount` written right after a receive word (within two words)?"""
+    from decimal import Decimal, InvalidOperation
+    clean = PLACEHOLDER_RE.sub(" ", text or "")
+    for m in _NUMBER_RE.finditer(clean):
+        try:
+            if Decimal(m.group(1).replace(",", "")) != amount:
+                continue
+        except InvalidOperation:
+            continue
+        before = re.findall(r"[^\W\d_]+", clean[:m.start()])[-2:]
+        if any(w.lower() in _RECEIVE_WORDS for w in before):
+            return True
+    return False
+
+
+def _words_around(text: str, amount) -> list[tuple[str, str]]:
+    """(word before, word after) for every place `amount` is written in `text`."""
+    from decimal import Decimal, InvalidOperation
+    out = []
+    clean = PLACEHOLDER_RE.sub(" ", text or "")
+    for m in _NUMBER_RE.finditer(clean):
+        try:
+            if Decimal(m.group(1).replace(",", "")) != amount:
+                continue
+        except InvalidOperation:
+            continue
+        before = re.search(r"([^\W\d_]+|Ξ)\s*$", clean[:m.start()])
+        after = re.match(r"\s*([^\W\d_]+|Ξ)", clean[m.end():])
+        out.append((before.group(1) if before else "", after.group(1) if after else ""))
+    return out
+
+
+def _names_token(word: str, symbol: str) -> bool:
+    word = word.lower()
+    return word == symbol.lower() or word in _AMOUNT_WORDS.get(symbol, set())
+
+
+def _names_symbol(symbol: str, text: str) -> bool:
+    """Is the token written in `text`? Also right after a number ("0.05eth") or after "$"."""
+    for word in (symbol, *_AMOUNT_WORDS.get(symbol, ())):
+        if re.search(r"(?<![^\W\d_])" + re.escape(word) + r"(?![^\W_])", text or "", re.I):
+            return True
+    return False
+
+
+def _unnamed_tokens(txs: list[ProposedTx], user_text: str) -> tuple[list[ProposedTx], dict[str, str]]:
+    """Like contact names: a token a swap sells or buys must be named in the user's own words,
+    so neither the model nor a web page / file can choose it. Otherwise the field is cleared
+    and asked for, with a note."""
+    notes: dict[str, str] = {}
+    out = []
+    for tx in txs:
+        if tx.kind is not Kind.PREPARE:
+            out.append(tx)
+            continue
+        args = list(tx.fn_args)
+        tokens_given = [str(a).strip() for a, (_, t) in zip(args, tx.spec.args) if t is ArgType.TOKEN]
+        if tokens_given and all(t and t != MISSING and not _names_symbol(t.upper(), user_text)
+                                for t in tokens_given):
+            # Not one token of this swap is in the user's words: it isn't a swap they asked for
+            # (e.g. "pay this invoice" for an invoice in USDC). Refused, not turned into a form.
+            raise ValidationError("your message doesn't name any token of this swap, so it isn't something you "
+                                  "asked for. Nothing was prepared. Note: paying someone in a token isn't supported; "
+                                  "only ETH can be sent")
+        for i, (key, (_, arg_type)) in enumerate(zip(tx.spec.arg_keys, tx.spec.args)):
+            raw = str(args[i]).strip()
+            if arg_type is not ArgType.TOKEN or raw == MISSING or not raw:
+                continue
+            if _names_symbol(raw.upper(), user_text):
+                continue
+            args[i] = MISSING
+            notes[f"{tx.step}.{key}"] = f"the assistant chose “{raw[:12]}”, but your message doesn't name it — pick the token"
+        out.append(replace(tx, fn_args=args))
+    return out, notes
+
+
+def _misread_token_amounts(txs: list[ProposedTx], user_text: str) -> tuple[list[ProposedTx], dict[str, str]]:
+    """A swap's amount is what it SELLS, so the user must have written it next to that token.
+    "Buy 100 USDC with ETH" read as "sell 100 ETH" is caught here: 100 is written next to USDC.
+    Such an amount is cleared and asked for in the form, with a note (never kept pre-filled:
+    continuing as is would sell the wrong amount). An amount that isn't in the user's words at
+    all is left to _unwritten_amounts."""
+    from decimal import Decimal, InvalidOperation
+    notes: dict[str, str] = {}
+    out = []
+    for tx in txs:
+        if tx.kind is not Kind.PREPARE:
+            out.append(tx)
+            continue
+        args = list(tx.fn_args)
+        named = dict(zip((n for n, _ in tx.spec.args), args))
+        for i, (key, (_, arg_type)) in enumerate(zip(tx.spec.arg_keys, tx.spec.args)):
+            raw, token = args[i], str(named.get("token_in", "")).strip().upper()
+            if arg_type is not ArgType.TOKEN_AMOUNT or raw == MISSING or not token or token == MISSING:
+                continue
+            try:
+                amount = Decimal(str(raw).strip())
+            except InvalidOperation:
+                continue
+            around = _words_around(user_text, amount)
+            if around and _received_amount(user_text, amount):
+                args[i] = MISSING
+                notes[f"{tx.step}.{key}"] = (f"{str(raw).strip()} reads as an amount you'd receive; only the amount "
+                                             "you sell can be given — check which token you sell and enter how much")
+                continue
+            if not around or any(_names_token(b, token) or _names_token(a, token) for b, a in around):
+                continue
+            beside = next((a or b for b, a in around if a or b), "")
+            args[i] = MISSING
+            notes[f"{tx.step}.{key}"] = (
+                f"{str(raw).strip()} is written next to “{beside[:20]}” in your message, not {token}"
+                if beside else f"{str(raw).strip()} has no token next to it in your message"
+            ) + f" — enter how much {token} to sell"
+        out.append(replace(tx, fn_args=args))
+    return out, notes
+
+
 _KIND_NAMES = {"ADDR": "an address", "TX": "a transaction hash",
-               ArgType.ADDRESS.value: "an address", ArgType.TX_HASH.value: "a transaction hash"}
+               ArgType.ADDRESS.value: "an address", ArgType.TX_HASH.value: "a transaction hash",
+               ArgType.TOKEN.value: "a token symbol (like USDC)", ArgType.TOKEN_AMOUNT.value: "an amount",
+               ArgType.ETH_AMOUNT.value: "an amount"}
 
 
 # ╔═══════════════════════════════════════════════════════════════╗
@@ -569,6 +765,9 @@ def _resolve_accounts(txs: list[ProposedTx], redactor: Redactor, user_text: str,
             ref = contact_ref(raw)
             if ref is not None:
                 own = accounts.find(ref) if _named_in(ref, user_text) else None
+                base = re.sub(r"\s+(account|acct|wallet)$", "", ref, flags=re.I)
+                if own is None and base != ref and _named_in(base, user_text):
+                    own = accounts.find(base)  # "from my savings account" -> the account "savings"
                 if own:
                     args[i] = redactor.redact(own["address"], f"account:{own['name']}")
                 elif name == "source_address":
