@@ -62,49 +62,27 @@ From inside `source/`, the same commands are `make setup` and `make app`.
 4. starts the backend on `127.0.0.1:8000`, which also serves the UI, and opens the browser once it
    is ready (a loading screen covers the model warm-up).
 
-Ctrl+C stops the backend, then only what `make app` started (anvil saves the chain first).
-Another port: `PORT=8001 make -C source app`.
-
 
 We can assume that metamask is already installed and setup if not: 
 **MetaMask** (once):
 
 1. Add a network: RPC URL `http://127.0.0.1:8545`, chain id `31337`, currency `ETH`.
 2. Import Anvil's account #0 with the private key `anvil` prints at startup. It is a public test
-   key; never use it on a real network.
-
+   key, never use it on a real network.
 
 ## Requirements
 
 |  | Minimum | Recommended |
 |---|---|---|
-| OS | 64-bit Linux | 64-bit Linux |
-| CPU | 4 cores | 8+ cores (measured on an Intel i5-1240P, 12 cores) |
+| CPU | 4 cores | 8+ cores|
 | RAM | 8 GB | 16 GB |
-| Free disk | 6 GB | 10 GB |
-| GPU | none (the model runs on the CPU) | none needed |
-| Browser | any with MetaMask | any with MetaMask |
-| Network | only to install (packages + ~4 GB model) | only to install |
+| Free disk | 8 GB | 10 GB |
+| GPU | none | 6GB vRAM |
 
 - **RAM:** the model (`gemma4:e4b`, shared by the assistant and the safety check) takes ~5–6 GB.
   The rest is for the OS, the browser and the backend.
 - **Disk:** the model is ~4 GB. The Python environment, the UI packages (68 MB) and the built UI
   (0.5 MB) take the rest.
-- **GPU:** a 2 GB GPU was slower than the CPU, so the model stays on the CPU by default
-  (`LLM_NUM_GPU=0`).
-
-**What to expect on the recommended machine** (measured: the full test run of 30 Nov 2026, and the
-development laptop with 14 GB RAM, CPU only):
-
-| | Time |
-|---|---|
-| First start (loading the model) | ~4 min (a loading screen shows the steps) |
-| Later starts (model still loaded) | under 1 s |
-| One request, start to finish | median 20 s (up to ~75 s) |
-| Live test suites (`make -C tests tests`) | ~1 h 45 min |
-
-On the minimum machine, expect slower answers. The settings page's **test speed** button shows how
-fast the model runs on yours.
 
 While SAWAL runs, everything stays on `127.0.0.1`. The only thing that leaves the machine is the
 request for a web page you ask it to read.
