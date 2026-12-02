@@ -122,15 +122,19 @@ class ProposalStore:
     # Wei committed since `since`, for the daily limit: every proposal authorised in the window
     # (even if not signed yet, or cancelled after authorising) except "failed", since a reverted
     # tx moves no ETH. Caller holds self._lock; spent_since() is the locked form.
-    def _spent_since(self, since: float, exclude: str | None = None, sender: str | None = None) -> int:
-        """Wei committed since `since`, by one sending account (or all of them)."""
+    def _spent_since(self, since: float, exclude: str | None = None, sender: str | None = None,
+                     chain_id: int | None = None) -> int:
+        """Wei committed since `since`, by one sending account (or all of them), on one chain (or
+        all): test ETH spent on anvil doesn't count against Sepolia's limit, nor the other way."""
         return sum(int(p.tx["value"], 16) for p in self._items.values()
                    if p.id != exclude and p.authorised_at is not None and p.authorised_at >= since
-                   and p.status != "failed" and (sender is None or p.tx["from"].lower() == sender.lower()))
+                   and p.status != "failed" and (sender is None or p.tx["from"].lower() == sender.lower())
+                   and (chain_id is None or p.tx["chainId"] == chain_id))
 
-    def spent_since(self, since: float, exclude: str | None = None, sender: str | None = None) -> int:
+    def spent_since(self, since: float, exclude: str | None = None, sender: str | None = None,
+                    chain_id: int | None = None) -> int:
         with self._lock:
-            return self._spent_since(since, exclude, sender)
+            return self._spent_since(since, exclude, sender, chain_id)
 
     def begin_authorise(self, pid: str, guard: Callable[[Proposal, Callable[..., int]], None] | None = None,
                         window: float = 24 * 3600) -> Proposal:
@@ -158,7 +162,7 @@ class ProposalStore:
                 raise ProposalError("stored transaction was modified (hash mismatch)", 409)
             if guard is not None:  # spending limits (server.py)
                 since = time.time() - window
-                guard(p, lambda sender=None: self._spent_since(since, p.id, sender))
+                guard(p, lambda sender=None: self._spent_since(since, p.id, sender, p.tx["chainId"]))
             p.authorised_at = time.time()  # from now on it counts toward the daily limit
             self.set_status(p, "authorised")  # saved before we answer
             return p

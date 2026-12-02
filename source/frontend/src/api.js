@@ -584,7 +584,11 @@ export function saveSetup(done) {
 //   "installed_models": [ "gemma4:e4b", ... ] | null,   // null = Ollama not reachable
 //   "judge_version": 0, "judge_signed_by": "0x…" | null,
 //   "max_page_chars": { "8192": 6576, "16384": 31152, ... },   // page text limit per context size
-//   "read_only": { "ollama_url": "...", "rpc_url": "...", ... },  // set in the environment only
+//   "read_only": { "ollama_url": "...", "rpc_url": "https://host[:port]", ... },  // set in the environment only;
+//                                                // rpc_url = the node in use, host only (never an API key)
+//   "networks": { "anvil":   { "label": "Anvil", "chain_id": 31337, "node": "http://127.0.0.1:8545" },
+//                 "sepolia": { "label": "Sepolia", "chain_id": 11155111, "node": "https://…" } },
+//   "network_not_supported": "Ethereum mainnet is not supported: …",
 //   "ollama_num_parallel": "2" | null,
 //   "load_errors": [ "ignored saved max_steps: ..." ] }
 // "auto_int" fields use null for "auto". A change applies from the next request.
@@ -596,6 +600,10 @@ export function getConfig() {
 
 // PUT /api/config   { "values": { "max_steps": 4 } }   -> same as getConfig()
 // Errors: 400 bad value / read-only field, 403 judge_model (must be signed), 503 Ollama unreachable.
+// "network" ("anvil" | "sepolia", a fixed list): the backend first checks the node answers with that
+// network's chain id (400 another chain, 503 not reachable) and that nothing is in flight (409: a
+// payment with the wallet or the chain, or a chat still answering). Then MetaMask must follow
+// (wallet.js switchNetwork). POST /config/reset can change it back to the default the same way.
 export function updateConfig(values) {
   if (USE_MOCK) return mock.updateConfig(values);
   return request("PUT", "/config", { values: values });

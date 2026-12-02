@@ -73,6 +73,29 @@ We can assume that metamask is already installed and setup if not:
 2. Import Anvil's account #0 with the private key `anvil` prints at startup. It is a public test
    key; never use it on a real network.
 
+### Network: Anvil (default) or Sepolia
+
+The app runs on **Anvil**, the local chain, by default: every test result comes from it, and it
+needs no account or internet. **Sepolia**, the public test network, can be chosen in
+**Settings → Network**. The choice is a fixed list: Ethereum mainnet is not offered (real funds,
+and only test networks were tested).
+
+- Switching checks that the node answers on the right chain (Anvil 31337, Sepolia 11155111) and is
+  refused while a payment is waiting for the wallet or the chain. MetaMask is then asked to switch
+  too (Sepolia is built into MetaMask).
+- Use a **test account** on Sepolia, with Sepolia ETH from a faucet; never Anvil's public key and
+  never an account that holds real funds.
+- Spending limits count each network separately, and a Sepolia payment is waited for at least
+  180 s (blocks take about 12 s).
+- **Privacy:** by default Sepolia is reached through a public node
+  (`ethereum-sepolia-rpc.publicnode.com`), which sees your IP address and the addresses you use.
+  The privacy page and the review screen say so. To use your own node or provider instead, set
+  `SEPOLIA_RPC_URL` when starting the app:
+  `SEPOLIA_RPC_URL=https://sepolia.infura.io/v3/<your-key> make -C source app`. To keep the key out
+  of your shell history, put that line in a `.env` file (git ignores it) and load it first:
+  `set -a; . ./.env; set +a; make -C source app`. It must be a Sepolia node, and only its host is
+  ever shown or logged, never the key.
+
 
 ## Requirements
 

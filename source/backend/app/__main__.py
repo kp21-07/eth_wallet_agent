@@ -32,6 +32,7 @@ from urllib.parse import urlsplit
 import requests
 
 from .config import Config, move_old_data_dir
+from .networks import safe_url
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(BACKEND)
@@ -180,9 +181,10 @@ def _chain_id(rpc: str) -> int | None:
 
 def ensure_node() -> None:
     rpc = Config.rpc_url
+    shown = safe_url(rpc)  # host only: a provider URL can carry an API key
     chain = _chain_id(rpc)
     if chain is not None:
-        say(f"chain node at {rpc} (chain id {chain})")
+        say(f"chain node at {shown} (chain id {chain})")
         return
     if is_local(rpc) and shutil.which("anvil"):
         port = str(urlsplit(rpc).port or 8545)
@@ -194,11 +196,11 @@ def ensure_node() -> None:
         _start("anvil", ["anvil", "--port", port, "--state", ANVIL_STATE], "anvil.log", signal.SIGINT)
         if not _wait(lambda: _chain_id(rpc) is not None, 20):
             raise Stop(f"anvil didn't start (see {os.path.join(LOG_DIR, 'anvil.log')})", "make run-anvil")
-        say(f"local chain running at {rpc}")
+        say(f"local chain running at {shown}")
     elif is_local(rpc):
-        raise Stop(f"no chain node at {rpc}", "install Foundry (anvil): https://getfoundry.sh, or set RPC_URL")
+        raise Stop(f"no chain node at {shown}", "install Foundry (anvil): https://getfoundry.sh, or set RPC_URL")
     else:
-        say(f"warning: the node at {rpc} isn't answering: the app starts, but balances and payments "
+        say(f"warning: the node at {shown} isn't answering: the app starts, but balances and payments "
             "won't work until it does")
 
 

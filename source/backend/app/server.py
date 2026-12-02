@@ -46,7 +46,8 @@ from .policy import PolicyError, PolicyStore
 from .privacy import PLACEHOLDER_RE, ExternalContent, RedactionError, Redactor, find_secrets, get_logger
 from .proposals import ClarificationStore, ProposalError, ProposalStore, action_hash
 from .registry import BY_INDEX, BY_NAME, ArgType, bind_handlers
-from .runtime_config import ConfigError, RuntimeConfig, judge_message
+from .networks import CHAINS, node_url, safe_url
+from .runtime_config import DEFAULTS, ConfigError, RuntimeConfig, judge_message
 
 # ╔═══════════════════════════════════════════════════════════════╗
 # ║                             SETUP                             ║
@@ -57,9 +58,6 @@ logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper(),
                     format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # the ollama client logs every call
 log = get_logger("app.server")
-
-w3 = Web3(HTTPProvider(Config.rpc_url))
-eth = EthInterface(w3)
 
 # Every node call made for a request goes through these handlers. Each call is recorded
 # (per thread: one request per thread) and summarised as one DISCLOSED entry afterwards,
@@ -83,7 +81,16 @@ def _recording(bound: dict) -> dict:
     return {i: wrap(BY_INDEX[i].name, fn) for i, fn in bound.items()}
 
 
-handlers = _recording(bind_handlers(eth))
+def _connect() -> None:
+    """(Re)connect to the node of the chosen network (Config.rpc_url): at startup, again once the
+    saved settings are applied, and when the network changes on the settings page."""
+    global w3, eth, handlers
+    w3 = Web3(HTTPProvider(Config.rpc_url))
+    eth = EthInterface(w3)
+    handlers = _recording(bind_handlers(eth))
+
+
+_connect()
 judge = LocalJudgeLLM()  # follows Config.judge_model (the settings page can change it)
 # Local SQLite file: chats, proposals (= spending history), clarifications, audit log.
 if moved := move_old_data_dir():  # before anything opens the data files
@@ -135,6 +142,7 @@ runtime_config = RuntimeConfig(db, may_sign=lambda a: accounts.ever_proven(a)
                                or a.lower() == Config.active_wallet.lower())
 for _problem in runtime_config.load_errors:
     audit_log.add("BLOCKED", "settings", _problem)
+_connect()  # the saved network may not be the startup default
 SPEND_WINDOW = 24 * 3600  # "max per day" is a rolling 24 h window
 
 
@@ -152,11 +160,11 @@ def _policy_checks(tx: dict, spent) -> list[dict]:
                         sender=tx["from"], spent_all_wei=spent(None), sender_name=own["name"] if own else None)
 
 
-def _spent_today(exclude: str | None = None):
+def _spent_today(chain_id: int, exclude: str | None = None):
     """-> spent(sender=None): wei already committed (authorised, sent or stuck) in the spending
-    window by that account (None = all accounts)."""
+    window by that account (None = all accounts), on this chain."""
     since = time.time() - SPEND_WINDOW
-    return lambda sender=None: store.spent_since(since, exclude, sender)
+    return lambda sender=None: store.spent_since(since, exclude, sender, chain_id)
 
 
 pipeline_lock = threading.Lock()  # one local LLM: run requests one at a time
@@ -526,7 +534,7 @@ def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | No
     ]
     # Limits as check rows, so a payment that will be refused shows on the card.
     # Display only: authorise_proposal is the actual gate.
-    checks += _policy_checks(tx, _spent_today())
+    checks += _policy_checks(tx, _spent_today(tx["chainId"]))
     warning = ("recipient address came from " + source[len("external:"):] +
                " — confirm it with the recipient through another channel") if from_external else None
 
@@ -1023,8 +1031,8 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 def _endpoint(url: str) -> tuple[str, bool]:
     """host[:port] of a configured service, and whether it runs on this machine."""
-    parts = urlsplit(url)
-    return parts.netloc or url, (parts.hostname or "") in LOCAL_HOSTS
+    parts = urlsplit(url)  # host[:port] only: never user:password@ or a path holding an API key
+    return safe_url(url).split("://", 1)[-1], (parts.hostname or "") in LOCAL_HOSTS
 
 
 def _model_saw_recipient(raw: str) -> str:
@@ -1149,7 +1157,7 @@ def review_proposal(pid: str):
     if p.expired:
         mismatches.append("proposal expired")
     # Limits may have changed since the proposal was made: show why signing would be refused.
-    mismatches += ["spending limit: " + c["name"] for c in _policy_checks(tx, _spent_today(exclude=pid))
+    mismatches += ["spending limit: " + c["name"] for c in _policy_checks(tx, _spent_today(tx["chainId"], exclude=pid))
                    if not c["ok"]]
 
     tainted_source = p.message.get("tainted_source")
@@ -1265,7 +1273,7 @@ def proposal_result(pid: str, payload: ResultRequest):
             time.sleep(0.5)
     if onchain is None:
         raise HTTPException(404, "transaction not found on the node — is MetaMask connected to the same "
-                                 f"node as the backend ({Config.rpc_url})?")
+                                 f"node as the backend ({safe_url(Config.rpc_url)})?")
 
     expected, mismatches = p.tx, []
     if onchain["from"].lower() != expected["from"].lower():
@@ -1288,7 +1296,9 @@ def proposal_result(pid: str, payload: ResultRequest):
         raise HTTPException(409, "the signed transaction does NOT match what you authorised: "
                                  + ", ".join(mismatches))
     progress.board.step(p.session_id, "verify", "done", "sender, recipient, amount, data and chain match")
-    progress.board.step(p.session_id, "mine", "running", f"waiting up to {Config.receipt_timeout:.0f}s")
+    # The user's setting, but at least the network's own minimum (Sepolia blocks take ~12 s).
+    wait = max(Config.receipt_timeout, CHAINS[Config.network].min_receipt_wait)
+    progress.board.step(p.session_id, "mine", "running", f"waiting up to {wait:.0f}s")
 
     # <----- [ Nonce check ] ----->
     # A nonce ahead of the chain can never be mined (MetaMask out of sync).
@@ -1300,18 +1310,18 @@ def proposal_result(pid: str, payload: ResultRequest):
     # <----- [ Wait for the receipt ] ----->
     # Only a mined, successful tx counts as done.
     log.info("[proposal %s] ▶ tx matches what you authorised — waiting for it to be mined (max %.0fs)",
-             pid, Config.receipt_timeout)
+             pid, wait)
     store.set_status(p, "submitted")
     try:
-        receipt = w3.eth.wait_for_transaction_receipt(payload.tx_hash, timeout=Config.receipt_timeout,
+        receipt = w3.eth.wait_for_transaction_receipt(payload.tx_hash, timeout=wait,
                                                       poll_latency=0.5)
     except Exception:  # web3 TimeExhausted, RPC errors
-        log.warning("[proposal %s] ✗ not mined after %.0fs — left as submitted", pid, Config.receipt_timeout)
+        log.warning("[proposal %s] ✗ not mined after %.0fs — left as submitted", pid, wait)
         audit_log.add("SIGNED", pid, f"hash {payload.tx_hash} · MetaMask · not mined yet", "user")
         progress.board.step(p.session_id, "mine", "waiting",
-                            f"not mined after {Config.receipt_timeout:.0f}s — it may still confirm")
+                            f"not mined after {wait:.0f}s — it may still confirm")
         return {"ok": True, "status": "submitted",
-                "message": f"Sent, but not mined after {Config.receipt_timeout:.0f}s. Check the node; "
+                "message": f"Sent, but not mined after {wait:.0f}s. Check the node; "
                            "it may still confirm."}
 
     fee_wei = receipt["gasUsed"] * receipt.get("effectiveGasPrice", 0)
@@ -1532,8 +1542,52 @@ def get_config():
     return _config_response()
 
 
+# ── network switch ──────────────────────────────────────────────────────────
+# The chain is picked from a fixed list (networks.py). Before switching, nothing may be in flight
+# (a payment's result is checked on the node it was sent to), and the new node must answer with
+# that network's chain id. Errors and the audit log show the node's host only (never an API key).
+
+def _node_chain_id(url: str) -> int | None:
+    """The chain id a node reports, or None if it doesn't answer."""
+    try:
+        return Web3(HTTPProvider(url, request_kwargs={"timeout": 5})).eth.chain_id
+    except Exception:
+        return None
+
+
+def _check_network_switch(key: str, check_node: bool = True) -> None:
+    if pipeline_lock.locked() or chats_in_use:
+        raise HTTPException(409, "a chat is still working on a request — change the network when it has answered")
+    if any(p.status in ("authorised", "submitted") for p in store.all()):
+        raise HTTPException(409, "a payment is waiting for your wallet or the chain — finish or reject it, "
+                                 "then change the network")
+    if not check_node:
+        return
+    net, url = CHAINS[key], node_url(key, DEFAULTS)
+    chain = _node_chain_id(url)
+    if chain is None:
+        hint = ("start it with `make -C source run-anvil`" if key == "anvil"
+                else "check the internet connection, or set SEPOLIA_RPC_URL to another node")
+        raise HTTPException(503, f"can't reach the {net.label} node at {safe_url(url)} — {hint}")
+    if chain != net.chain_id:
+        raise HTTPException(400, f"the node at {safe_url(url)} is on chain {chain}, not {net.label} "
+                                 f"(chain {net.chain_id}) — not switched")
+
+
+def _switched(before: str) -> None:
+    """After the network changed: connect to its node and record which one (host only)."""
+    _connect()
+    message = f"network {before} → {Config.network}: now using the node at {safe_url(Config.rpc_url)}"
+    audit_log.add("POLICY", "settings", message, "user")
+    log.info("%s", message)
+
+
 @app.put("/api/config")
 def update_config(payload: ConfigUpdate):
+    before = Config.network
+    target = payload.values.get("network", before)
+    if target != before and target in CHAINS:  # anything else is refused by the update below
+        _check_network_switch(target)
     try:  # only a model change needs to ask Ollama what is installed
         changes = runtime_config.update(payload.values, installed=(
             llm.installed_models() if "agent_model" in payload.values else []))
@@ -1542,6 +1596,8 @@ def update_config(payload: ConfigUpdate):
     if changes:
         audit_log.add("POLICY", "settings", "changed " + "; ".join(changes), "user")
         log.info("settings changed: %s", "; ".join(changes))
+    if Config.network != before:
+        _switched(before)
     return _config_response()
 
 
@@ -1564,9 +1620,14 @@ def set_judge_model(payload: SignedJudge):
 
 @app.post("/api/config/reset")
 def reset_config():
+    before = Config.network
+    if before != (DEFAULTS.network if DEFAULTS.network in CHAINS else "anvil"):
+        _check_network_switch(before, check_node=False)  # back to the default node: nothing in flight
     changes = runtime_config.reset()
     if changes:
         audit_log.add("POLICY", "settings", "reset to defaults: " + "; ".join(changes), "user")
+    if Config.network != before:
+        _switched(before)
     return _config_response()
 
 
@@ -1714,7 +1775,7 @@ def get_privacy():
     remote = [f"node {node}"] * (not node_local) + [f"model {model}"] * (not model_local)
     return {"ledger": _privacy_ledger(),
             "disclosed": _disclosure_summary(),
-            "settings": {"node": urlsplit(Config.rpc_url).netloc, "redact_logs": audit_log.redact,
+            "settings": {"node": _endpoint(Config.rpc_url)[0], "redact_logs": audit_log.redact,
                          "all_local": not remote, "remote": remote}}
 
 

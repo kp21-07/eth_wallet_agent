@@ -6,9 +6,10 @@
 //  and (for transactions) broadcasts. The private key never leaves
 //  MetaMask: not to this page, not to the backend, not to the model.
 //
-//  Two things we ask MetaMask to do:
+//  What we ask MetaMask to do:
 //    sendWithMetaMask(tx)        -> sign + send a transaction (review & sign)
 //    signMessage(text, address)  -> sign a text message (saving the policy)
+//    switchNetwork(chainId, url) -> move to the app's network (settings → network)
 //
 //  While USE_MOCK is true (see api.js), no MetaMask is needed: we return
 //  fake hashes / signatures so the screens can be demoed.
@@ -56,6 +57,30 @@ export async function currentAccount() {
 function readableError(error) {
   if (error.code === 4001) return new Error("You rejected the request in MetaMask.");
   return new Error("MetaMask error: " + (error.message || error));
+}
+
+// Asks MetaMask to move to the app's network after it changed in the settings (MetaMask asks the
+// user to approve). Sepolia is built into MetaMask; the local Anvil chain is added the first time,
+// with the node the backend uses (`localUrl`, e.g. http://127.0.0.1:8545).
+export async function switchNetwork(chainId, localUrl) {
+  if (USE_MOCK) return;
+  if (!window.ethereum) throw new Error("MetaMask not found. Install the extension and reload the page.");
+  const hex = "0x" + Number(chainId).toString(16);
+  try {
+    await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
+  } catch (error) {
+    // 4902 = MetaMask doesn't know this chain yet: only the local one is ever added from here.
+    if (error.code !== 4902 || Number(chainId) !== 31337) throw readableError(error);
+    try {
+      await window.ethereum.request({
+        method: "wallet_addEthereumChain",
+        params: [{ chainId: hex, chainName: "Anvil (local)", rpcUrls: [localUrl],
+                   nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 } }],
+      });
+    } catch (e) {
+      throw readableError(e);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------
