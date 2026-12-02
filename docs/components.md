@@ -1,89 +1,87 @@
 # Components
 
-**SAWAL** (Secure AI Wallet Access Layer; *sawāl*, सवाल = "question": it asks before it acts) is an
-access layer between an existing open-source model and the user's own Ethereum wallet. Everything
-runs on the user's machine: the models (Ollama), the chain node (Anvil, or the user's RPC), the
-access layer (a local FastAPI backend) and the UI in the browser. **Only MetaMask holds keys and
-signs.** Our team runs no server and holds no keys.
+**SAWAL** (Secure AI Wallet Access Layer; *sawāl* = "question": it asks before it acts) is an access layer between an existing open-source model and the user's own Ethereum wallet. Everything runs on the user's machine: the models (Ollama), the access layer (a local FastAPI backend) and the UI in the browser. **Only MetaMask holds keys and signs.** No servers are hosted and no keys are held.
 
-The architecture diagram, [`diagram/6621_architecture.svg`](../diagram/6621_architecture.svg), shows
-the same components and the information flows between them.
+The architecture diagram, [`diagram/6621_architecture.svg`](../diagram/6621_architecture.svg), shows the same components and the information flows between them.
 
 ## 1. Who sees what, and who can sign
 
-| Component | Existing / built by us | Runs | Can see | Never sees | Can sign |
+| Component | Existing / built by us | Runs on | Can see | Never sees | Can sign |
 |---|---|---|---|---|---|
-| **Assistant model** (gemma4:e4b) | existing, open-source | this machine (Ollama) | your request with every address and tx hash replaced by `<ADDR_n>` / `<TX_n>`; contact *names* (`@Alice`); page / file text fenced as untrusted; its last 3 turns in this chat (redacted) | real addresses, keys, seed phrases, other chats, the transaction | no |
-| **Safety-check model** (same model by default; choosing another needs a wallet signature) | existing, open-source | this machine (Ollama) | the redacted request and the fenced page / file text | real addresses, keys, seed phrases | no |
+| **Assistant model** (gemma4:e4b) | existing, open-source | this machine (Ollama) | <ul><li>user requests with every address and tx hash replaced by `<ADDR_n>` / `<TX_n>`</li> <li>contact *names* (`@Alice`)</li> <li>page / file text fenced as untrusted</li> its last 3 turns in this chat (redacted) | real addresses, keys, seed phrases, other chats, the transaction | no |
+| **Safety-check model** (same model by default) | existing, open-source | this machine (Ollama) | the redacted request and the fenced page / file text | real addresses, keys, seed phrases | no |
 | **Ollama** (model runtime) | existing | this machine | whatever the two models see | the same as the models | no |
-| **Ethereum node** (Anvil locally, or `RPC_URL`) | existing | this machine (Anvil) or a remote RPC | balance / gas / tx-status reads, your addresses, the unsigned tx it estimates, the signed tx | your messages, the models, contacts, limits | no |
-| **MetaMask** (browser wallet) | existing | the browser | the exact transaction to sign, the settings messages to sign | your chats, the models' output, the access layer's data | **yes: the only signer** |
-| **Access layer** (FastAPI backend, `source/backend/app/`) | **built** | this machine, `127.0.0.1` only | everything needed to prepare and check: your messages, real addresses, contacts, limits | private keys and seed phrases (blocked before anything else) | **no: it holds no key** |
-| **Web fetcher** (inside the access layer) | **built** | this machine | the URL you linked, the page's text | — | no |
-| **Local storage** (`~/.sawal/`: SQLite + `policy.json`) | SQLite existing, schema **built** | this machine, files mode 0600 | chats, payments, accounts, contacts, settings, the audit log (addresses shortened by default) | keys, seed phrases, page / file text (only flagged lines are kept) | no |
-| **Browser UI** (React, `source/frontend/`) | **built** | the browser, served by the access layer | what the access layer sends it | keys | no (it asks MetaMask) |
+| **Ethereum node** (Anvil locally, or `RPC_URL`) | existing | this machine (Anvil) or a remote RPC | balance / gas / tx-status reads, user addresses, the unsigned tx it estimates, the signed tx | user messages, the models, contacts, limits | no |
+| **MetaMask** (browser wallet) | existing | the browser | the exact transaction to sign, the settings messages to sign | user chats, the models' output, the access layer's data | yes (**the only signer**) |
+| **Access layer** (FastAPI backend, `source/backend/app/`) | built | this machine, `127.0.0.1` only | everything needed to prepare and check: user messages, real addresses, contacts, limits | private keys and seed phrases (blocked before anything else) | no |
+| **Web fetcher** (inside the access layer) | built | this machine | the URL linked by the user, the page's text | — | no |
+| **Local storage** (`~/.sawal/`: SQLite + `policy.json`) | SQLite existing, JSON schema built | this machine (files mode 0600) | chats, payments, accounts, contacts, settings, the audit log (addresses shortened by default) | keys, seed phrases, page / file text (only flagged lines are kept) | no |
+| **Browser UI** (React, `source/frontend/`) | built | the browser, served by the access layer | what the access layer sends it | keys | no (it asks MetaMask) |
 | **Websites you link** | external | the internet | one plain GET from your IP, at that time | your request, addresses, wallet, anything else | no |
 | **Google Fonts** (the UI's font, JetBrains Mono) | external | the internet | a font request from your IP each time the UI loads, and the time | anything about your wallet, requests or chats | no |
 | **Public chain** | external | public | what any transfer makes public: from, to, amount, gas, time (data is always `0x`) | everything else | no |
 
-The privacy page in the app shows the same information as it actually happened: every DISCLOSED
-audit entry says which party learned what (§3.10).
+The privacy page in the app shows the same information as it actually happened: every DISCLOSED audit entry says which party learned what (§3.10).
 
 ## 2. Existing components we use
 
-- **Model:** `gemma4:e4b` (open weights) through **Ollama**, on the CPU by default. One copy in memory
-  serves both the assistant and the safety check. Chosen by measurement over llama3.2 for the safety
-  check (results in `tests/results/judge_model_comparison/`).
-- **Ethereum:** **Anvil** (Foundry) as the local chain, chain id 31337, state saved in `.anvil/`;
-  any EVM RPC can be used instead (`RPC_URL`). **web3.py** for reads and for building unsigned
-  transactions.
-- **Wallet:** **MetaMask**, the user's own. It signs transactions and EIP-191 `personal_sign`
-  messages and broadcasts transactions to the network configured in MetaMask.
-- **Backend / UI:** FastAPI, SQLite, React + Vite + Tailwind; pypdf and BeautifulSoup for reading
-  attached files and pages.
+- **Model:**
+    - `gemma4:e4b` (open weights) through **Ollama**.
+    - One copy in memory serves both the assistant and the safety check.
+    - Chosen by measurement over llama3.2 for the safety check (results in `tests/results/judge_model_comparison/`).
+- **Ethereum:**
+    - **Anvil** (Foundry) as the local chain, chain id 31337, state saved in `.anvil/`
+    - Any EVM RPC can be used instead (`RPC_URL`).
+    - **web3.py** for reads and for building unsigned transactions.
+- **Wallet:**
+    - **MetaMask**, the user's own. It signs transactions and EIP-191 `personal_sign` messages and broadcasts transactions to the network configured in MetaMask.
+- **Backend / UI:**
+    - FastAPI, SQLite, React + Vite + Tailwind; pypdf and BeautifulSoup for reading attached files and pages.
 
 ## 3. What we built: the access layer
 
-The request path, in order: secret gate → untrusted content → redaction → safety check → assistant
-→ validation → (clarification form) → prepare → proposal → authorise checks → MetaMask → after-signing
-check. Code links are relative to the repository root.
+The request path, in order:
+
+```mermaid
+flowchart LR
+    A([Your request]) --> B[Secret gate]
+    B --> C[Untrusted content<br/>pages & files fenced]
+    C --> D[Redaction<br/>addresses → placeholders]
+    D --> E{Safety check}
+    E -- UNSAFE --> X([Blocked])
+    E -- SAFE --> F[Assistant<br/>JSON plan]
+    F --> G{Validation}
+    G -- missing / unclear --> H[Clarification form]
+    H --> G
+    G -- valid --> I[Prepare<br/>unsigned tx]
+    I --> J[Proposal]
+    J --> K{Authorise checks<br/>limits · hash · recipient}
+    K --> L[[MetaMask<br/>you sign]]
+    L --> M[After-signing check]
+
+    classDef model fill:#fde68a,stroke:#b45309,color:#000
+    classDef sign fill:#bbf7d0,stroke:#15803d,color:#000
+    classDef stop fill:#fecaca,stroke:#b91c1c,color:#000
+    class E,F model
+    class L sign
+    class X stop
+```
 
 ### 3.1 Secret gate — [`privacy.py`](../source/backend/app/privacy.py)
-Detects private keys (64 hex characters, or a hex key next to words like "private key") and seed
-phrases (runs of BIP-39 words) in the request, attached files and pages, **before** anything else
-runs. A request containing one is blocked: it never reaches a model, a log or the database (the
-chat stores "[withheld: looked like a key or seed phrase]").
-*Access:* the raw request. *Cannot:* sign, store the secret.
+Detects private keys (64 hex characters, or a hex key next to words like "private key") and seed phrases (runs of BIP-39 words) in the request, attached files and pages, **before** anything else runs. A request containing one is blocked: it never reaches a model, a log or the database (the chat stores "[withheld: looked like a key or seed phrase]"). *Access:* the raw request. *Cannot:* sign, store the secret.
 
 ### 3.2 Untrusted content: pages and files — [`privacy.py`](../source/backend/app/privacy.py), [`attachments.py`](../source/backend/app/attachments.py)
-- **Linked pages** are fetched only for URLs in the user's own message: http(s) only, no credentials
-  in the URL, **no redirects**, never a private / local address (checked after DNS resolution), at
-  most 200 KB and 5 s, a generic `User-Agent` (`eth-access-layer/0.1`), no cookies.
-- **Attached files** (`.txt .md .csv .json .html .pdf`, up to 1 MB by default) are read in memory and
-  never written to disk.
-- Both become *untrusted content*: fenced as data for the models (`<<<UNTRUSTED_CONTENT … >>>`),
-  marked "tainted" on everything built from them, shown to the user, and never replayed in the
-  assistant's later turns.
-*Access:* the URL / file the user gave. *Cannot:* follow redirects, reach the local network, sign.
+- **Linked pages** are fetched only for URLs in the user's own message: http(s) only, no credentials in the URL, **no redirects**, never a private / local address (checked after DNS resolution), at most 200 KB and 5 s, a generic `User-Agent` (`eth-access-layer/0.1`), no cookies. **Attached files** (`.txt .md .csv .json .html .pdf`, up to 1 MB by default) are read in memory and never written to disk.
+- Both become *untrusted content*: fenced as data for the models (`<<<UNTRUSTED_CONTENT … >>>`), marked "tainted" on everything built from them, shown to the user, and never replayed in the assistant's later turns. *Access:* the URL / file the user gave. *Cannot:* follow redirects, reach the local network, sign.
 
 ### 3.3 Redaction (placeholders) — [`privacy.py`](../source/backend/app/privacy.py)
-Every `0x` address becomes `<ADDR_n>` and every transaction hash `<TX_n>` before the text reaches a
-model; the map stays in the access layer (per chat). Values are put back only by type: an address
-placeholder only into an address argument, a hash only into a hash argument. A raw address in the
-model's output, or a placeholder that was never issued, is rejected: the model cannot invent or be
-tricked into a recipient it was never given.
+Every `0x` address becomes `<ADDR_n>` and every transaction hash `<TX_n>` before the text reaches a model; the map stays in the access layer (per chat). Values are put back only by type: an address placeholder only into an address argument, a hash only into a hash argument. A raw address in the model's output, or a placeholder that was never issued, is rejected: the model cannot invent or be tricked into a recipient it was never given.
 
 ### 3.4 Safety check — [`judge.py`](../source/backend/app/judge.py), prompt [`sysprompts/judge.txt`](../source/backend/app/sysprompts/judge.txt)
-A local model decides SAFE / UNSAFE for the redacted request plus the fenced content (manipulation:
-instruction overrides, hidden instructions in pages, requests to skip confirmations, role-play,
-prompt extraction, obfuscation). Rule-based signals add labels such as "payment redirect (in
-web:shop.test/inv)". On UNSAFE the request stops, and a second call marks the exact unsafe part,
-shown to the user as `⟦ ⟧` in the untrusted-content box. Fail-closed: an error counts as UNSAFE.
-*Access:* redacted text only. *Cannot:* sign, change anything.
+A local model decides SAFE / UNSAFE for the redacted request plus the fenced content (manipulation: instruction overrides, hidden instructions in pages, requests to skip confirmations, role-play, prompt extraction, obfuscation). Rule-based signals add labels such as "payment redirect (in web:shop.test/inv)". On UNSAFE the request stops, and a second call marks the exact unsafe part, shown to the user as `⟦ ⟧` in the untrusted-content box. Fail-closed: an error counts as UNSAFE. *Access:* redacted text only. *Cannot:* sign, change anything.
 
 ### 3.5 Assistant and function registry — [`agent.py`](../source/backend/app/agent.py), [`registry.py`](../source/backend/app/registry.py), prompt [`sysprompts/main.txt`](../source/backend/app/sysprompts/main.txt)
-The model turns the request into a JSON plan, constrained by a JSON schema generated from the
-function registry (the single source of the function list, the prompt section and the handlers):
+The model turns the request into a JSON plan, constrained by a JSON schema generated from the function registry (the single source of the function list, the prompt section and the handlers):
 
 | ID | Function | What it does |
 |---|---|---|
@@ -94,79 +92,43 @@ function registry (the single source of the function list, the prompt section an
 | 8, 9 | `read_transaction_details` / `_status` | a transaction by hash |
 | 10 | `request_clarification` | asks the user when something is missing or conflicting |
 
-Steps can be chained (`$OUT_n` refers to an earlier step). A person is named as `@Alice` and looked
-up in the local contact book; the model never sees a contact's address. Memory: the last 3 turns of
-the same chat, redacted (changeable in Settings).
-*Access:* redacted text. *Cannot:* sign, call anything outside the registry, see real values.
+Steps can be chained (`$OUT_n` refers to an earlier step). A person is named as `@Alice` and looked up in the local contact book; the model never sees a contact's address. Memory: the last 3 turns of the same chat, redacted (changeable in Settings). *Access:* redacted text. *Cannot:* sign, call anything outside the registry, see real values.
 
 ### 3.6 Validation — [`approval.py`](../source/backend/app/approval.py), [`pipeline.py`](../source/backend/app/pipeline.py)
-Code, not a model, checks the plan: strict JSON (no duplicate keys), only registered functions,
-typed arguments (EIP-55 addresses, amounts as decimal ETH turned into integer wei, 32-byte hashes),
-`$OUT_n` only where a transaction is expected, placeholders put back by type. Every ETH amount must
-appear in the user's own words; one the model worked out (e.g. "half of my balance") goes to the
-form, pre-filled and marked "check this". Invalid values (zero address, wrong kind of value) also
-go to the form instead of failing the whole request.
+Code, not a model, checks the plan: strict JSON (no duplicate keys), only registered functions, typed arguments (EIP-55 addresses, amounts as decimal ETH turned into integer wei, 32-byte hashes), `$OUT_n` only where a transaction is expected, placeholders put back by type. Every ETH amount must appear in the user's own words; one the model worked out (e.g. "half of my balance") goes to the form, pre-filled and marked "check this". Invalid values (zero address, wrong kind of value) also go to the form instead of failing the whole request.
 
 ### 3.7 Clarification form — [`approval.py`](../source/backend/app/approval.py), [`server.py`](../source/backend/app/server.py)
-One form for the whole plan, one block per step: missing values, invalid values with a note, amounts
-to check, an unknown sender or contact. Answered **without another model call**: the stored plan is
-completed with the user's values and validated again. Only the newest form can be answered; forms
-expire after 15 minutes.
+One form for the whole plan, one block per step: missing values, invalid values with a note, amounts to check, an unknown sender or contact. Answered **without another model call**: the stored plan is completed with the user's values and validated again. Only the newest form can be answered; forms expire after 15 minutes.
 
 ### 3.8 Proposal and authorise checks — [`proposals.py`](../source/backend/app/proposals.py), [`policy.py`](../source/backend/app/policy.py), [`server.py`](../source/backend/app/server.py)
-A prepared transfer becomes a **proposal**: the exact unsigned transaction, a SHA-256 *action hash*
-of it, single-use, valid for 15 minutes. The UI only ever sends back the proposal id and the amount
-the user typed, never transaction fields. At authorise, the access layer re-checks:
+A prepared transfer becomes a **proposal**: the exact unsigned transaction, a SHA-256 *action hash* of it, single-use, valid for 15 minutes. The UI only ever sends back the proposal id and the amount the user typed, never transaction fields. At authorise, the access layer re-checks:
 - the action hash (the stored transaction was not changed), expiry, single use, the chain id;
 - that the sender is one of the user's accounts (added with an ownership signature);
-- the sending account's max per transaction and max per day, and the optional total per day across
-  accounts (the spending history is kept on disk, so a restart can't reset it);
+- the sending account's max per transaction and max per day, and the optional total per day across accounts (the spending history is kept on disk, so a restart can't reset it);
 - the typed amount, above the confirmation threshold;
 - "only address-book recipients", when on;
 - for a recipient taken from a page or file: its last 6 characters, typed by the user.
 Only then does it return the exact stored transaction for MetaMask.
 
 ### 3.9 After signing — [`server.py`](../source/backend/app/server.py)
-MetaMask signs and broadcasts; the UI reports the tx hash. The access layer fetches the transaction
-from the node and compares it field by field with what was authorised (from, to, value, data, chain
-id); a mismatch is flagged and audited. It checks the nonce (a gap from an old chain is detected and,
-on Anvil, the stuck transaction dropped) and waits for the receipt: confirmed, failed (reverted) or
-still waiting for the chain.
+MetaMask signs and broadcasts; the UI reports the tx hash. The access layer fetches the transaction from the node and compares it field by field with what was authorised (from, to, value, data, chain id); a mismatch is flagged and audited. It checks the nonce (a gap from an old chain is detected and, on Anvil, the stuck transaction dropped) and waits for the receipt: confirmed, failed (reverted) or still waiting for the chain.
 
 ### 3.10 Signed settings — [`policy.py`](../source/backend/app/policy.py), [`accounts.py`](../source/backend/app/accounts.py), [`runtime_config.py`](../source/backend/app/runtime_config.py)
-What controls money or safety changes only with a MetaMask `personal_sign` message (no gas, no
-transaction), with a version number so an old message can't be replayed:
+What controls money or safety changes only with a MetaMask `personal_sign` message (no gas, no transaction), with a version number so an old message can't be replayed:
 - per-account limits (signed by that account), shared limits (signed by one of the user's accounts);
 - adding an account (signed by that account: proof the user holds it);
 - choosing a different safety-check model.
-Stored as message + signature and re-verified on every start: a hand-edited file is refused.
-Settings that don't affect safety (speed, context size, chat memory, upload size) change without a
-signature and are audited.
+Stored as message + signature and re-verified on every start: a hand-edited file is refused. Settings that don't affect safety (speed, context size, chat memory, upload size) change without a signature and are audited.
 
 ### 3.11 Privacy page, audit log and history — [`audit.py`](../source/backend/app/audit.py), [`server.py`](../source/backend/app/server.py), [`Privacy.jsx`](../source/frontend/src/components/Privacy.jsx)
-An append-only log of what happened (proposed, clarified, validated, authorised, signed, confirmed,
-blocked, settings changed) and of every disclosure: each node read, page fetch and signed transaction
-records which party learned what, by category, never the raw values. The privacy page sums it per
-party ("what left this machine"), shows whether the model and node are local or remote, and groups
-the log per payment as a history. Addresses in the log are shortened unless the user turns that off.
-Deleting a chat removes its messages, placeholder map, memory and forms from memory and disk (the
-database is compacted); its payments stay, as the spending history.
+An append-only log of what happened (proposed, clarified, validated, authorised, signed, confirmed, blocked, settings changed) and of every disclosure: each node read, page fetch and signed transaction records which party learned what, by category, never the raw values. The privacy page sums it per party ("what left this machine"), shows whether the model and node are local or remote, and groups the log per payment as a history. Addresses in the log are shortened unless the user turns that off. Deleting a chat removes its messages, placeholder map, memory and forms from memory and disk (the database is compacted); its payments stay, as the spending history.
 
 ### 3.12 Explain and live progress — [`server.py`](../source/backend/app/server.py), [`Message.jsx`](../source/frontend/src/components/Message.jsx), [`progress.py`](../source/backend/app/progress.py)
-- **Explain** (on every proposal card): what signing would do, in plain words — amount, from whom to
-  whom, once, the maximum fee, what becomes public, whether anything else is attached. Built from the
-  stored transaction with a fixed template, **not by a model**, so it can't say anything the
-  transaction doesn't do. Explaining is read-only: it prepares, authorises and signs nothing. This is
-  the "explaining" step, separate from preparing (the proposal) and signing (MetaMask).
-- **Live progress:** each step of a request (secret gate, safety check, assistant, validation, …) and
-  of a payment (wallet, on-chain check, mining) is shown as it happens. It carries counts, verdicts
-  and timings, never the request text or real addresses.
+- **Explain** (on every proposal card): what signing would do, in plain words — amount, from whom to whom, once, the maximum fee, what becomes public, whether anything else is attached. Built from the stored transaction with a fixed template, **not by a model**, so it can't say anything the transaction doesn't do. Explaining is read-only: it prepares, authorises and signs nothing. This is the "explaining" step, separate from preparing (the proposal) and signing (MetaMask).
+- **Live progress:** each step of a request (secret gate, safety check, assistant, validation, …) and of a payment (wallet, on-chain check, mining) is shown as it happens. It carries counts, verdicts and timings, never the request text or real addresses.
 
 ### 3.13 One-command start — [`app/__main__.py`](../source/backend/app/__main__.py), [`source/Makefile`](../source/Makefile)
-`make -C source app` checks the UI build, starts Ollama and Anvil if they aren't running (asking
-before downloading a model), starts the access layer on `127.0.0.1` only and opens the browser.
-The API answers only to `localhost` / `127.0.0.1` (blocks DNS-rebinding attacks from websites).
-`make -C source reset-data` deletes the saved data after the user types "delete".
+`make -C source app` checks the UI build, starts Ollama and Anvil if they aren't running (asking before downloading a model), starts the access layer on `127.0.0.1` only and opens the browser. The API answers only to `localhost` / `127.0.0.1` (blocks DNS-rebinding attacks from websites). `make -C source reset-data` deletes the saved data after the user types "delete".
 
 ## 4. What each signature authorises
 
@@ -203,3 +165,4 @@ There are no standing permissions ("grants"): every payment is authorised on its
   validation, the limits, the recipient check and the user's confirmation do not depend on it.
   Measured results and failures: [`tests/results/`](../tests/results/) and
   [`docs/failure_analysis.md`](failure_analysis.md).
+
