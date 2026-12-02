@@ -18,5 +18,8 @@ tags
 # Local anvil chain state (make run-anvil)
 .anvil/
 
+# Local environment settings: may hold a node URL with an API key (SEPOLIA_RPC_URL)
+.env
+
 # archives tests
 archive/

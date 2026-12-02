@@ -681,6 +681,7 @@ const CONFIG_DEFAULTS = {
   agent_model: "gemma4:e4b", judge_model: "gemma4:e4b", llm_num_gpu: null, llm_num_thread: null,
   llm_keep_alive: -1, llm_num_ctx: 8192, judge_num_ctx: 4096, llm_timeout: 1000, max_steps: 6,
   max_history_turns: 3, upload_max_bytes: 1000000, fetch_max_chars: 6000, fetch_timeout: 5, receipt_timeout: 60,
+  network: "anvil",
 };
 const F = (group, label, kind, extra = {}) => ({
   group, label, kind, hint: "", min: null, max: null, unit: "", signed: false, reloads: false, choices: [], ...extra,
@@ -705,6 +706,14 @@ const CONFIG_FIELDS = {
   fetch_max_chars: F("content", "Page / file text read", "int", { min: 1000, max: 30000, unit: "characters" }),
   fetch_timeout: F("content", "Page fetch timeout", "float", { min: 1, max: 30, unit: "s" }),
   receipt_timeout: F("content", "Wait for confirmation", "float", { min: 10, max: 600, unit: "s" }),
+  network: F("network", "Network", "choice", {
+    hint: "Sepolia is reached through a remote node, which sees your IP address and the addresses you use",
+    choices: [{ value: "anvil", label: "Anvil" }, { value: "sepolia", label: "Sepolia" }] }),
+};
+// The fixed list of networks (backend: networks.py). Only the node's host is ever sent.
+const MOCK_NETWORKS = {
+  anvil: { label: "Anvil", chain_id: 31337, node: "http://127.0.0.1:8545" },
+  sepolia: { label: "Sepolia", chain_id: 11155111, node: "https://ethereum-sepolia-rpc.publicnode.com" },
 };
 let configValues = { ...CONFIG_DEFAULTS };
 let judgeVersion = 0;
@@ -719,9 +728,11 @@ function configResponse() {
     judge_version: judgeVersion,
     judge_signed_by: configValues.judge_model !== CONFIG_DEFAULTS.judge_model ? WALLET_ADDRESS : null,
     max_page_chars: { 8192: 6576, 16384: 31152, 32768: 80304 },
-    read_only: { ollama_url: "http://localhost:11434", rpc_url: "http://127.0.0.1:8545", data_db: "~/.sawal/sawal.db",
+    read_only: { ollama_url: "http://localhost:11434", rpc_url: MOCK_NETWORKS[configValues.network].node, data_db: "~/.sawal/sawal.db",
       policy_file: "~/.sawal/policy.json", fetch_allow_hosts: "" },
     ollama_num_parallel: null,
+    networks: MOCK_NETWORKS,
+    network_not_supported: "Ethereum mainnet is not supported: real funds, and only test networks were tested",
     load_errors: [],
   });
 }

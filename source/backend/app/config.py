@@ -67,7 +67,15 @@ class _Config:
     llm_num_thread: int | None = _num_gpu(_env("LLM_NUM_THREAD", "auto"))
 
     # <----- [ Ethereum ] ----->
+    # Which chain the app uses: "anvil" (the local node at RPC_URL) or "sepolia" (the public testnet,
+    # at SEPOLIA_RPC_URL). A fixed list (networks.py), changeable on the settings page.
+    network: str = _env("NETWORK", "anvil")
+    # The local (anvil) node. While the app runs, rpc_url is the node of the chosen network.
     rpc_url: str = _env("RPC_URL", "http://127.0.0.1:8545")
+    # The Sepolia node. Default: a public endpoint (no signup; it sees your IP and the addresses
+    # you use). Your own node or provider URL (with its API key) goes here, in the environment only:
+    # only its host is ever shown or logged.
+    sepolia_rpc_url: str = _env("SEPOLIA_RPC_URL", "https://ethereum-sepolia-rpc.publicnode.com")
     # The user's wallet ADDRESS (default: anvil account #0). Never a key.
     active_wallet: str = _env("ACTIVE_WALLET", "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
     # How long /result waits for the signed tx to be mined.

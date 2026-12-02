@@ -9,7 +9,7 @@ import {
   warmUpModels,
   speedTest,
 } from "../api.js";
-import { signMessage } from "../wallet.js";
+import { signMessage, switchNetwork } from "../wallet.js";
 import { AlertIcon } from "./Icons.jsx";
 import { Status, Box, boxed, Section, Hint } from "./Fields.jsx";
 import { formatSize } from "./Message.jsx";
@@ -26,6 +26,7 @@ import { formatSize } from "./Message.jsx";
 //   │ [save] [undo]                                     [reset to defaults] │
 //   └──────────────────────────────────────────────────────────────────┘
 //   CONTENT LIMITS   (upload size, page text read, timeouts — same save button)
+//   NETWORK          (anvil / sepolia from a fixed list; MetaMask is asked to follow)
 //   CONNECTION       (read-only: set in the environment)
 //
 // The backend (runtime_config.py) checks every value again and has the list of what can change.
@@ -74,8 +75,25 @@ export default function ModelSettings({ signer }) {
     }
   }
 
+  // After the network changed, MetaMask has to follow, or every signature is refused (wrong chain).
+  // The backend has switched either way, so the page shows the new state before any MetaMask error.
+  async function followNetwork(next) {
+    if (next.values.network === config.values.network) return next;
+    try {
+      await switchNetwork(next.networks[next.values.network].chain_id, next.networks.anvil.node);
+    } catch (e) {
+      load(next);
+      throw new Error("network changed, but MetaMask didn't switch (" + e.message + ") — switch it in MetaMask");
+    }
+    return next;
+  }
+
   const save = () =>
-    act(() => updateConfig(Object.fromEntries(changed.map((k) => [k, toValue(config.fields[k], draft[k])]))), "saved · applies from the next request");
+    act(
+      async () =>
+        followNetwork(await updateConfig(Object.fromEntries(changed.map((k) => [k, toValue(config.fields[k], draft[k])])))),
+      changed.includes("network") ? "saved · network changed" : "saved · applies from the next request",
+    );
 
   const signJudge = () =>
     act(async () => {
@@ -86,7 +104,7 @@ export default function ModelSettings({ signer }) {
 
   const reset = () => {
     setConfirmReset(false);
-    return act(resetConfig, "back to the defaults");
+    return act(async () => followNetwork(await resetConfig()), "back to the defaults");
   };
 
   const field = (name, extra) => (
@@ -145,6 +163,16 @@ export default function ModelSettings({ signer }) {
           {field("fetch_max_chars", { note: "max " + pageLimit?.toLocaleString() })}
           {field("fetch_timeout")}
           {field("receipt_timeout")}
+        </div>
+      </Section>
+
+      <Section id="network" title="NETWORK" summary={config.networks[config.values.network]?.label} defaultOpen>
+        <div className="flex flex-col gap-3 rounded-md border border-line bg-panel p-4">
+          {field("network", { note: config.networks[value("network")]?.node })}
+          {value("network") === "sepolia" && (
+            <Warning text="A remote node sees your IP address and the addresses you use. Use a test account with Sepolia ETH from a faucet, never one that holds real funds." />
+          )}
+          <span className="text-xs text-muted">{config.network_not_supported}.</span>
         </div>
       </Section>
 

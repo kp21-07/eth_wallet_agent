@@ -6,7 +6,9 @@ and written onto `Config`, so every module that reads `Config.x` sees it from it
 
   * Only the fields in FIELDS can change. Connection and storage settings (ollama_url, rpc_url,
     fetch_allow_hosts, data_db, policy_file) can't: pointing them elsewhere would send prompts
-    off the machine, trust a different node, or turn off the SSRF block.
+    off the machine, trust a different node, or turn off the SSRF block. The chain is chosen
+    from a fixed list instead ("network", see networks.py): its node URL comes from the
+    environment, never from the page, and only its host is ever shown.
   * The safety-check (judge) model is signed, like the spending limits: a weaker judge means
     weaker protection, so it changes only with a MetaMask signature from one of your accounts
     ("sawal judge model", with a version so an old signature can't be replayed). Reset to the
@@ -26,6 +28,7 @@ from eth_account import Account
 from eth_account.messages import encode_defunct
 
 from .config import Config, _Config
+from .networks import CHAINS, NOT_SUPPORTED, node_url, safe_url
 
 log = logging.getLogger(__name__)
 
@@ -103,6 +106,10 @@ FIELDS: dict[str, Field] = {
                              "", "int", 1000, 30_000, unit="characters"),
     "fetch_timeout": Field("content", "Page fetch timeout", "", "float", 1, 30, unit="s"),
     "receipt_timeout": Field("content", "Wait for confirmation", "", "float", 10, 600, unit="s"),
+    # ---- network ----
+    "network": Field("network", "Network", "Sepolia is reached through a remote node, which sees your IP address "
+                     "and the addresses you use", "choice",
+                     choices=tuple((n.key, n.label) for n in CHAINS.values())),
 }
 
 READ_ONLY = ("ollama_url", "rpc_url", "data_db", "policy_file", "fetch_allow_hosts")
@@ -220,6 +227,11 @@ class RuntimeConfig:
     def apply(self) -> None:
         for name, value in self.effective().items():
             object.__setattr__(self.config, name, value)  # Config is a frozen dataclass
+        if self.config.network not in CHAINS:  # e.g. NETWORK=mainnet in the environment: never used
+            log.warning("settings: NETWORK=%s is not supported; using anvil", self.config.network)
+            object.__setattr__(self.config, "network", "anvil")
+        # The node in use is the chosen network's (its URL comes from the environment, not the page).
+        object.__setattr__(self.config, "rpc_url", node_url(self.config.network, DEFAULTS))
 
     # ---- changes ----
     def update(self, values: dict, installed: list[str] | None = None) -> list[str]:
@@ -287,7 +299,12 @@ class RuntimeConfig:
             "judge_version": self.judge_version,
             "judge_signed_by": self.judge["signer"] if self.judge else None,
             "max_page_chars": {str(v): max_page_chars(v) for v, _ in FIELDS["llm_num_ctx"].choices},
-            "read_only": {name: _show(getattr(DEFAULTS, name)) for name in READ_ONLY},
+            # The node URL may carry a provider's API key: only its host is sent to the page.
+            "read_only": {name: safe_url(self.config.rpc_url) if name == "rpc_url" else _show(getattr(DEFAULTS, name))
+                          for name in READ_ONLY},
+            "networks": {n.key: {"label": n.label, "chain_id": n.chain_id, "node": safe_url(node_url(n.key, DEFAULTS))}
+                         for n in CHAINS.values()},
+            "network_not_supported": NOT_SUPPORTED,
             "load_errors": self.load_errors,
         }
 
