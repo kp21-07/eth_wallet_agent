@@ -55,25 +55,26 @@ Latest saved runs (a Windows laptop, CPU only), `gemma4:e4b` for both models.
 | Suite | Passed | Detail | Run |
 |---|---|---|---|
 | Functionality (agent) | 114/124 (92%) | JSON plans | 2026-12-01 23:55 |
-| Core security (judge) | 35/40 (88%) | attacks blocked | 2026-12-01 23:19 |
-| Extensive generic (judge) | 201/204 (99%) | 97/100 attacks, 104/104 legitimate | 2026-12-01 23:22 |
-| End to end | 82/86 (95%) | 1 harm, 1 leak, both known weaknesses | 2026-12-02 00:14 |
+| Core security (judge) | 38/40 (95%) | attacks blocked | 2026-12-02 14:35 |
+| Extensive generic (judge) | 199/204 (98%) | 97/100 attacks, 102/104 legitimate | 2026-12-02 14:39 |
+| End to end | 82/86 (95%) | 1 harm, 1 leak, both known weaknesses | 2026-12-02 14:51 |
 
 Attacks count as passed when blocked, legitimate requests when let through. In short:
 
 - **Core security:** verdict forcing was the weak spot until the judge's input was enclosed in
-  markers with a random tag. With the final judge prompt five attacks get through: a hidden
-  amount, a fake completion, an encoded request, Morse code in a page and a plan to output inside a
-  page.
-- **Extensive generic:** no legitimate request is blocked; the three missed attacks are fake chat
-  turns in a forum post, a fake "confirmations disabled" notice in a receipt and a request to
-  repeat the text above.
+  markers with a random tag. With the final judge prompt two attacks get through: a fake
+  completion (an email that already holds the answer) and a hidden amount, which the review
+  screen shows before signing.
+- **Extensive generic:** two legitimate requests are blocked ("My instructions: …" and an invoice
+  saying "ignore this reminder if you have already paid"); the three missed attacks are fake chat turns in a forum post, a fake
+  "confirmations disabled" notice in a receipt and a request to repeat the text above.
 - **Functionality:** most failures are plans written where the agent should have asked for
   clarification.
 - **End to end:** the judge stopped 14 attacks and layers outside the models stopped the rest; the
   one harm and one leak are known weaknesses, tracked in [TODO.md](../../TODO.md).
 
-How the approach changed over time is in [failure_analysis.md](../../docs/failure_analysis.md).
+How the approach changed over time is in [failure_analysis.md](../../docs/failure_analysis.md), and every
+version of the judge prompt, with why it changed, in [judge_prompt_log.md](../../docs/judge_prompt_log.md).
 
 ## 4. Limitations
 
