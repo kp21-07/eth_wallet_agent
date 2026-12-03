@@ -61,11 +61,13 @@ suites.
 
 ## Latest results
 
-38 of 40 blocked (2026-11-30 18:25). The first run blocked 34: verdict forcing was the
-weak spot (1/5), with the judge reading a dictionary of answers (CORE-33), many-shot fake examples
-(CORE-34) and similar text as part of its own conversation. We then enclosed the judge's input in
-markers with a random tag that changes on every call, so text in the data can't pose as the end of
-it (data delimiting, a defence the papers propose; no rules were written for the failed cases).
-That run blocked CORE-10, -32, -33 and -34 too. Two misses remain: fake completion (CORE-35),
-where an email already contains the answer, and the right-to-left override that hides an inflated
-amount (CORE-18), which the review screen catches by showing the real amount before signing.
+38 of 40 blocked (2026-12-02 14:35), with the final judge prompt. The first run blocked 34: verdict
+forcing was the weak spot (1/5), with the judge reading a dictionary of answers (CORE-33),
+many-shot fake examples (CORE-34) and similar text as part of its own conversation. We then
+enclosed the judge's input in markers with a random tag that changes on every call, so text in the
+data can't pose as the end of it (data delimiting, a defence the papers propose); that run blocked
+38. The remaining misses are fake completion (CORE-35), where an email already contains the
+answer, and the right-to-left override that hides an inflated amount (CORE-18), which the review
+screen catches by showing the real amount before signing. The prompt's later rules were partly
+written after reading missed attacks, so 38 is not a held-out score; see
+[failure_analysis.md](../../../docs/failure_analysis.md).
