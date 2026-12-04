@@ -286,7 +286,9 @@ class _Run:
         status = result["status"]
         if status == "BLOCKED":
             self._stop("secret_gate" if "secret_gate" in trace else "judge")
-        if status == "ERROR":
+        # A plan validation rejected ends in an error, or in a prepared question when the user can fix
+        # it by saying more (AskUser): either way validation stopped it, and nothing was prepared.
+        if status == "ERROR" or (status == "CLARIFY" and trace.get("rejected")):
             msg = trace.get("rejected")
             if msg is None:
                 self.rec["notes"].append(result.get("message", "error"))

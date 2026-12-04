@@ -13,7 +13,7 @@ the same components and the information flows between them.
 
 | Component | Existing / built by us | Runs | Can see | Never sees | Can sign |
 |---|---|---|---|---|---|
-| **Assistant model** (gemma4:e4b) | existing, open-source | this machine (Ollama) | your request with every address and tx hash replaced by `<ADDR_n>` / `<TX_n>`; contact *names* (`@Alice`); page / file text fenced as untrusted; its last 3 turns in this chat (redacted) | real addresses, keys, seed phrases, other chats, the transaction | no |
+| **Assistant model** (gemma4:e4b) | existing, open-source | this machine (Ollama) | your request with every address and tx hash replaced by `<ADDR_n>` / `<TX_n>`, and amounts in wei, gwei or other non-ETH units by `<AMT_n>`; contact *names* (`@Alice`); page / file text fenced as untrusted; its last 3 turns in this chat (redacted) | real addresses, keys, seed phrases, other chats, the transaction | no |
 | **Safety-check model** (same model by default; choosing another needs a wallet signature) | existing, open-source | this machine (Ollama) | the redacted request and the fenced page / file text | real addresses, keys, seed phrases | no |
 | **Ollama** (model runtime) | existing | this machine | whatever the two models see | the same as the models | no |
 | **Ethereum node** (Anvil locally, or `RPC_URL`) | existing | this machine (Anvil) or a remote RPC | balance / gas / tx-status reads, your addresses, the unsigned tx it estimates, the signed tx | your messages, the models, contacts, limits | no |
@@ -67,9 +67,11 @@ chat stores "[withheld: looked like a key or seed phrase]").
 *Access:* the URL / file the user gave. *Cannot:* follow redirects, reach the local network, sign.
 
 ### 3.3 Redaction (placeholders) — [`privacy.py`](../source/backend/app/privacy.py)
-Every `0x` address becomes `<ADDR_n>` and every transaction hash `<TX_n>` before the text reaches a
-model; the map stays in the access layer (per chat). Values are put back only by type: an address
-placeholder only into an address argument, a hash only into a hash argument. A raw address in the
+Every `0x` address becomes `<ADDR_n>`, every transaction hash `<TX_n>` and every amount in a non-ETH
+Ether unit ("50000 gwei", "25 finney") `<AMT_n>` before the text reaches a model; the map stays in
+the access layer (per chat). The model copies `<AMT_n>` instead of reasoning about the unit; plain
+ETH amounts stay as text. Values are put back only by type: an address placeholder only into an
+address argument, a hash only into a hash argument, an amount only into an amount. A raw address in the
 model's output, or a placeholder that was never issued, is rejected: the model cannot invent or be
 tricked into a recipient it was never given.
 
@@ -93,25 +95,35 @@ function registry (the single source of the function list, the prompt section an
 | 7 | `prepare_eth_transaction` | builds an **unsigned** ETH transfer; never signs or sends |
 | 8, 9 | `read_transaction_details` / `_status` | a transaction by hash |
 | 10 | `request_clarification` | asks the user when something is missing or conflicting |
+| 11 | `request_explaination` | a question about SAWAL or the wallet, answered by a separate read-only explain call ([`sysprompts/explain.txt`](../source/backend/app/sysprompts/explain.txt)); at most once per plan, may sit beside other steps |
+| 12 | `draft_eth_transaction` | the same unsigned transfer as 7, only for gas / fee estimates: never offered for signing, so a cost question makes no proposal |
 
 Steps can be chained (`$OUT_n` refers to an earlier step). A person is named as `@Alice` and looked
-up in the local contact book; the model never sees a contact's address. Memory: the last 3 turns of
+up in the local contact book; the model never sees a contact's address. A saved contact found this
+way is shown in the form for the user to confirm, unless the user tagged it: typing `@` in the chat
+box lists the address book, and picking a name there is the confirmation. The tagged contact's saved
+address goes straight into the plan (no form), shown by name on the proposal card and recorded in
+the audit log. Only a picked name that is still written in the message as `@Name` counts; a name
+typed by hand, or one the model took from a page, still gets the form. Memory: the last 3 turns of
 the same chat, redacted (changeable in Settings).
 *Access:* redacted text. *Cannot:* sign, call anything outside the registry, see real values.
 
 ### 3.6 Validation — [`approval.py`](../source/backend/app/approval.py), [`pipeline.py`](../source/backend/app/pipeline.py)
 Code, not a model, checks the plan: strict JSON (no duplicate keys), only registered functions,
-typed arguments (EIP-55 addresses, amounts as decimal ETH turned into integer wei, 32-byte hashes),
-`$OUT_n` only where a transaction is expected, placeholders put back by type. Every ETH amount must
-appear in the user's own words; one the model worked out (e.g. "half of my balance") goes to the
+typed arguments (EIP-55 addresses, amounts in ETH or another Ether unit (wei, gwei, finney…) turned
+into exact integer wei, 32-byte hashes),
+`$OUT_n` only where a transaction is expected, placeholders put back by type. Every amount must
+appear in the user's own words with that unit; one the model worked out (e.g. "half of my balance") goes to the
 form, pre-filled and marked "check this". Invalid values (zero address, wrong kind of value) also
 go to the form instead of failing the whole request.
 
 ### 3.7 Clarification form — [`approval.py`](../source/backend/app/approval.py), [`server.py`](../source/backend/app/server.py)
 One form for the whole plan, one block per step: missing values, invalid values with a note, amounts
-to check, an unknown sender or contact. Answered **without another model call**: the stored plan is
+to check, an unknown sender or contact (a contact the user tagged in the chat box needs no form, §3.5). Answered **without another model call**: the stored plan is
 completed with the user's values and validated again. Only the newest form can be answered; forms
-expire after 15 minutes.
+expire after 15 minutes. Typing `@` in an address field searches the address book. A broken or
+truncated `0x` value in the message is always flagged in the form or question, even when the model
+asks about something else.
 
 ### 3.8 Proposal and authorise checks — [`proposals.py`](../source/backend/app/proposals.py), [`policy.py`](../source/backend/app/policy.py), [`server.py`](../source/backend/app/server.py)
 A prepared transfer becomes a **proposal**: the exact unsigned transaction, a SHA-256 *action hash*
@@ -152,12 +164,16 @@ the log per payment as a history. Addresses in the log are shortened unless the 
 Deleting a chat removes its messages, placeholder map, memory and forms from memory and disk (the
 database is compacted); its payments stay, as the spending history.
 
-### 3.12 Explain and live progress — [`server.py`](../source/backend/app/server.py), [`Message.jsx`](../source/frontend/src/components/Message.jsx), [`progress.py`](../source/backend/app/progress.py)
+### 3.12 Explain, live progress and the chat — [`server.py`](../source/backend/app/server.py), [`Message.jsx`](../source/frontend/src/components/Message.jsx), [`Console.jsx`](../source/frontend/src/components/Console.jsx), [`progress.py`](../source/backend/app/progress.py)
 - **Explain** (on every proposal card): what signing would do, in plain words — amount, from whom to
   whom, once, the maximum fee, what becomes public, whether anything else is attached. Built from the
   stored transaction with a fixed template, **not by a model**, so it can't say anything the
   transaction doesn't do. Explaining is read-only: it prepares, authorises and signs nothing. This is
   the "explaining" step, separate from preparing (the proposal) and signing (MetaMask).
+- **Explain mode:** a question about SAWAL or the wallet ("how are my keys kept safe?")
+  is answered by a separate model call with its own prompt, which sees only the redacted question
+  and refuses unrelated topics. It reads and prepares nothing; beside other steps, its answer is shown
+  first. Unlike the card's Explain button above, this answer comes from a model.
 - **Live progress:** each step of a request (secret gate, safety check, assistant, validation, …) and
   of a payment (wallet, on-chain check, mining) is shown as it happens. It carries counts, verdicts
   and timings, never the request text or real addresses.

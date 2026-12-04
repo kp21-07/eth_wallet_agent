@@ -18,7 +18,7 @@ def test_indices_are_contiguous_and_clarification_is_unique():
 
 def test_every_handler_exists_on_interface():
     handlers = bind_handlers(EthInterface(w3=None))
-    assert set(handlers) == {s.index for s in REGISTRY if s.kind is not Kind.CLARIFY}
+    assert set(handlers) == {s.index for s in REGISTRY if s.kind not in (Kind.CLARIFY, Kind.EXPLAIN)}
 
 
 def test_interface_cannot_sign():

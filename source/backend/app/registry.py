@@ -27,6 +27,8 @@ class Kind(str, Enum):
     READ = "read"        # runs immediately, no approval needed
     PREPARE = "prepare"  # builds an UNSIGNED transaction -> needs user approval
     CLARIFY = "clarify"  # asks the user a question; must be the only step
+    EXPLAIN = "explain"  # explains something to the user; at most one per plan
+    DRAFT = "draft"      # builds an unsigned transaction ONLY for estimates -> never shown as a proposal
 
 
 @dataclass(frozen=True)
@@ -48,7 +50,7 @@ class FunctionSpec:
 # ║                            REGISTRY                           ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
-_TX_NOTE = 'MUST be "$OUT_<n>" of a [ID: 7] step'
+_TX_NOTE = 'MUST be "$OUT_<n>" of a [ID: 7] or [ID: 12] step'
 
 REGISTRY: tuple[FunctionSpec, ...] = (
     FunctionSpec(0, "read_balance_wei", (("address", ArgType.ADDRESS),), Kind.READ,
@@ -86,6 +88,16 @@ REGISTRY: tuple[FunctionSpec, ...] = (
                  "MUST be called when any required parameter is missing, truncated, ambiguous, "
                  "contradictory, or when the request cannot be served by functions 0-9. When called, "
                  "this MUST be the ONLY function in the entire JSON output."),
+    FunctionSpec(11, "request_explaination",
+                 (("explaination_question", ArgType.TEXT),), Kind.EXPLAIN, None,
+                 "Call when the user asks for an explanation about the application (SAWAL) or the wallet. "
+                 "At most once per plan; it may sit beside other functions (0-9) the user also asked for."),
+    FunctionSpec(12, "draft_eth_transaction",
+                 (("source_address", ArgType.ADDRESS), ("target_address", ArgType.ADDRESS),
+                  ("amount_eth", ArgType.ETH_AMOUNT)),
+                 Kind.DRAFT, "prepare_eth_transaction",
+                 "Works out a native ETH transfer ONLY so [ID: 4, 5, 6] can estimate its gas or fee. "
+                 "Nothing is prepared or offered for signing."),
 )
 
 # ╔═══════════════════════════════════════════════════════════════╗
@@ -111,6 +123,8 @@ ACTION_LABELS: dict[str, str] = {
     "prepare_eth_transaction": "send ETH", "read_transaction_details": "look up a transaction",
     "read_transaction_status": "check a transaction's status",
     "request_clarification": "ask a question",
+    "request_explaination": "give an explaination",
+    "draft_eth_transaction": "work out a transfer's cost",
 }
 
 BY_INDEX: dict[int, FunctionSpec] = {s.index: s for s in REGISTRY}

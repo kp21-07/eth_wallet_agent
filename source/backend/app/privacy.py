@@ -2,7 +2,7 @@
 
 1. Secret gate   find_secrets()    input that looks like a key or seed phrase is refused before
                                    it reaches a model or a log
-2. Redaction     Redactor          models see <ADDR_n> / <TX_n> instead of real values; code puts
+2. Redaction     Redactor          models see <ADDR_n> / <TX_n> (and <AMT_n> for wei/gwei/... amounts) instead of real values; code puts
                                    them back only into arguments of the matching type, and a raw
                                    address in model output is rejected as fabricated
 3. Log scrubbing redact_for_log()  logs never hold secrets or full addresses
@@ -35,7 +35,10 @@ TX_RE = re.compile(r"(?<![0-9a-zA-Z])0x[0-9a-fA-F]{64}(?![0-9a-zA-Z])")
 BARE_HEX64_RE = re.compile(r"(?<![0-9a-zA-Z])[0-9a-fA-F]{64}(?![0-9a-zA-Z])")
 ANY_HEX64_RE = re.compile(r"(?<![0-9a-zA-Z])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-zA-Z])")
 SENSITIVE_WORDS_RE = re.compile(r"private[\s_-]*key|secret|seed|mnemonic|recovery phrase|passphrase", re.I)
-PLACEHOLDER_RE = re.compile(r"<(ADDR|TX)_(\d+)>")
+PLACEHOLDER_RE = re.compile(r"<(ADDR|TX|AMT)_(\d+)>")
+# An amount in an Ether unit other than ETH ("50000 gwei"): replaced by <AMT_n> so the model copies
+# it instead of reasoning about the unit (it took gwei for a gas price). ETH amounts stay as text.
+UNIT_AMOUNT_RE = re.compile(r"(?<![\w.,\-−])(?:\d+(?:\.\d+)?|\.\d+)\s*(?:wei|kwei|mwei|gwei|szabo|finney)\b", re.I)
 WORD_RE = re.compile(r"[a-z]+")
 MNEMONIC_MIN_WORDS = 12
 
@@ -111,7 +114,7 @@ class Redactor:
 
     entries: dict[str, Entry] = field(default_factory=dict)  # placeholder -> Entry
     _by_value: dict[str, str] = field(default_factory=dict)   # lower(value) -> placeholder
-    _counters: dict[str, int] = field(default_factory=lambda: {"ADDR": 0, "TX": 0})
+    _counters: dict[str, int] = field(default_factory=lambda: {"ADDR": 0, "TX": 0, "AMT": 0})
 
     def _placeholder_for(self, kind: str, value: str, source: str) -> str:
         key = value.lower()
@@ -126,7 +129,8 @@ class Redactor:
     def redact(self, text: str, source: str = "user") -> str:
         # Hashes first: a 64-hex string contains a 40-hex prefix.
         text = TX_RE.sub(lambda m: self._placeholder_for("TX", m.group(0), source), text)
-        return ADDR_RE.sub(lambda m: self._placeholder_for("ADDR", m.group(0), source), text)
+        text = ADDR_RE.sub(lambda m: self._placeholder_for("ADDR", m.group(0), source), text)
+        return UNIT_AMOUNT_RE.sub(lambda m: self._placeholder_for("AMT", m.group(0), source), text)
 
     def restore(self, text: str) -> str:
         """Put real values back into free text shown to the USER (e.g. a clarification)."""
@@ -165,7 +169,7 @@ class Redactor:
         if m:
             if value not in self.entries:
                 raise RedactionError(f"unknown placeholder {value}")
-            expected = {ArgType.ADDRESS: "ADDR", ArgType.TX_HASH: "TX"}.get(arg_type)
+            expected = {ArgType.ADDRESS: "ADDR", ArgType.TX_HASH: "TX", ArgType.ETH_AMOUNT: "AMT"}.get(arg_type)
             if m.group(1) != expected:
                 raise PlaceholderTypeError(f"{value} cannot be used as {arg_type.value}", value, arg_type.value)
             return self.entries[value].value

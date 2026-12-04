@@ -6,6 +6,8 @@ import {
   getWallet,
   answerClarification,
   getProgress,
+  stopRequest,
+  getContacts,
   UPLOAD_TYPES,
   UPLOAD_MAX_BYTES,
   getConfig,
@@ -34,10 +36,16 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [waiting, setWaiting] = useState(false); // true while backend is thinking
+  const [stopping, setStopping] = useState(false); // stop pressed, waiting for the request to end
   const [run, setRun] = useState(null); // live progress of the request being answered
   const [attached, setAttached] = useState(false); // following a request started before this chat was opened
   const [reviewingId, setReviewingId] = useState(null); // proposal open in review & sign
   const [menuIndex, setMenuIndex] = useState(0); // highlighted row in the command menu
+  // "@" tags: picking a contact from the address book here confirms it (no form asks again).
+  const [contactList, setContactList] = useState(null); // null = not loaded (reloaded after each send)
+  const [tags, setTags] = useState([]); // contact names picked for the message being typed
+  const [tagIndex, setTagIndex] = useState(0);
+  const [tagDismissed, setTagDismissed] = useState(false); // Esc closes the list until the next keystroke
   const [file, setFile] = useState(null); // attached file (one per message), sent with the next message
   const [fileError, setFileError] = useState(null);
   const [dragging, setDragging] = useState(false); // a file is being dragged over the chat
@@ -123,6 +131,28 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   const menuOpen = input.startsWith("/") && !input.includes(" ");
   const menuItems = menuOpen ? COMMANDS.filter((c) => c.name.startsWith(input.toLowerCase())) : [];
 
+  // Contact menu: shown while the text ends in "@" + part of a name.
+  const tagMatch = input.startsWith("/") ? null : input.match(/(?:^|\s)@([^@\n]{0,40})$/);
+  const tagQuery = tagMatch ? tagMatch[1].trimStart().toLowerCase() : null;
+  const tagItems =
+    tagMatch && contactList ? contactList.filter((c) => c.name.toLowerCase().includes(tagQuery)).slice(0, 8) : [];
+  // A space in the query with nothing matching means the user moved on ("@ravi sends…" isn't a name).
+  const tagOpen = !!tagMatch && !tagDismissed && (tagItems.length > 0 || !tagQuery.includes(" "));
+  const tagCurrent = Math.min(tagIndex, Math.max(tagItems.length - 1, 0));
+
+  const tagWanted = !!tagMatch;
+  useEffect(() => {
+    if (tagWanted && contactList === null)
+      getContacts().then((r) => setContactList(r.contacts || []), () => setContactList([]));
+  }, [tagWanted, contactList]);
+
+  function pickContact(contact) {
+    setInput(input.slice(0, input.length - tagMatch[1].length - 1) + "@" + contact.name + " ");
+    setTags((old) => (old.includes(contact.name) ? old : [...old, contact.name]));
+    setTagIndex(0);
+    inputRef.current?.focus();
+  }
+
   // Attach a file (from the button or a drop). Checked here for a quick message;
   // the backend checks type and size again.
   function attach(picked) {
@@ -150,6 +180,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   // The latest answer is a form still waiting for the user: queued messages wait too.
   const last = messages[messages.length - 1];
   const pausedByForm = !waiting && last?.type === "clarify" && (last.status || "open") === "open";
+  const askedQuestion = pausedByForm && !(last.fields && last.fields.length); // answered in the chat box
 
   // Send text to the backend (or run it as a command) and show the replies. While a request is
   // still being answered (or others are queued), the message joins this chat's queue instead.
@@ -157,6 +188,9 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     text = text.trim();
     if (!text) return;
     setInput("");
+    const picked = tags.filter((name) => text.includes("@" + name)); // a tag the user deleted doesn't count
+    setTags([]);
+    setContactList(null); // contacts may change before the next "@"
 
     if (text.startsWith("/")) {
       runCommand(text); // commands work at once, even while waiting
@@ -164,12 +198,12 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     }
 
     if (waiting || queued.length > 0) {
-      setQueued((old) => [...old, { id: ++queueSeq, text: text, file: file }]);
+      setQueued((old) => [...old, { id: ++queueSeq, text: text, file: file, contacts: picked }]);
       setFile(null);
       setFileError(null);
       return;
     }
-    deliver(text, file);
+    deliver(text, file, picked);
     setFile(null);
   }
 
@@ -178,11 +212,11 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     if (waiting || pausedByForm || queued.length === 0 || delivering.current) return;
     const [next, ...rest] = queued;
     setQueued(rest);
-    deliver(next.text, next.file);
+    deliver(next.text, next.file, next.contacts);
   }, [waiting, pausedByForm, queued]);
 
   // Send one message now and show the replies.
-  async function deliver(text, sent) {
+  async function deliver(text, sent, contacts = []) {
     delivering.current = true;
     // Show the user's message right away.
     const shown = { type: "user", text: text };
@@ -190,11 +224,12 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     setMessages((old) => [...old, shown]);
     setFileError(null);
     setRun(null);
+    setStopping(false);
     setWaiting(true);
     onBusy?.(sessionId); // the sidebar marks this chat until it has answered
 
     try {
-      const result = await sendMessage(sessionId, text, sent);
+      const result = await sendMessage(sessionId, text, sent, contacts);
       setMessages((old) => [...old, ...result.replies]);
     } catch (error) {
       setMessages((old) => [...old, { type: "error", text: error.message }]);
@@ -267,6 +302,23 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   //   Enter = send, Shift+Enter = new line,
   //   and when the command menu is open: arrows / Tab / Enter / Escape.
   function handleKeyDown(event) {
+    if (tagOpen && tagItems.length > 0) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setTagIndex((tagCurrent + step + tagItems.length) % tagItems.length);
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        pickContact(tagItems[tagCurrent]);
+        return;
+      }
+      if (event.key === "Escape") {
+        setTagDismissed(true);
+        return;
+      }
+    }
     if (!menuOpen || menuItems.length === 0) {
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
@@ -385,7 +437,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
         <div className="mx-auto flex max-w-3xl flex-col gap-5">
           {messages.length === 0 && !waiting && (
             <div className="text-muted">
-              Try: pay 0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D 0.05 eth · or type / for commands
+              Try: pay 0x1234567890123456789012345678901234567890 0.05 eth · or type / for commands
             </div>
           )}
 
@@ -406,14 +458,33 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
             </Fragment>
           ))}
 
-          {waiting && <LiveProgress run={run} />}
+          {waiting && (
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <LiveProgress run={run} />
+              </div>
+              <button
+                onClick={() => {
+                  setStopping(true);
+                  stopRequest(sessionId).catch(() => setStopping(false));
+                }}
+                disabled={stopping}
+                title="stop this request (a model call already running finishes first)"
+                className="shrink-0 rounded border border-line px-2 text-xs text-muted hover:border-red hover:text-red disabled:opacity-60 disabled:hover:border-line disabled:hover:text-muted"
+              >
+                {stopping ? "stopping…" : "■ stop"}
+              </button>
+            </div>
+          )}
 
           {/* Messages sent while busy, waiting their turn */}
           {queued.length > 0 && (
             <div className="flex flex-col gap-2">
               {pausedByForm && (
                 <div className="text-xs text-amber">
-                  paused: answer the form above first, or send the next one now (it closes the form)
+                  {askedQuestion
+                    ? "paused: answer the question above first, or send the next one now"
+                    : "paused: answer the form above first, or send the next one now (it closes the form)"}
                 </div>
               )}
               {queued.map((q, i) => (
@@ -427,7 +498,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
                     <button
                       onClick={() => {
                         setQueued((old) => old.slice(1));
-                        deliver(q.text, q.file);
+                        deliver(q.text, q.file, q.contacts);
                       }}
                       className="shrink-0 text-xs text-muted underline hover:text-text"
                     >
@@ -452,6 +523,40 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
 
       {/* Input box (+ command menu above it) */}
       <div className="relative mx-auto mb-5 w-full max-w-3xl">
+        {tagOpen && (
+          <ul
+            role="listbox"
+            aria-label="contacts"
+            className="absolute bottom-full mb-2 max-h-64 w-full overflow-auto rounded border border-line bg-bg"
+          >
+            {contactList === null ? (
+              <li className="px-4 py-2 text-muted">loading contacts…</li>
+            ) : tagItems.length === 0 ? (
+              <li className="px-4 py-2 text-muted">
+                {contactList.length ? "no contact matches" : "no saved contacts yet"}
+              </li>
+            ) : (
+              tagItems.map((c, i) => (
+                <li
+                  key={c.name}
+                  role="option"
+                  aria-selected={i === tagCurrent}
+                  onMouseDown={(event) => {
+                    event.preventDefault(); // keep focus in the box
+                    pickContact(c);
+                  }}
+                  onMouseEnter={() => setTagIndex(i)}
+                  className={"flex cursor-pointer justify-between gap-4 px-4 py-2 " + (i === tagCurrent ? "bg-panel" : "")}
+                >
+                  <span className="text-green wrap-anywhere">@{c.name}</span>
+                  <span className="shrink-0 text-muted">
+                    {c.address.slice(0, 6)}…{c.address.slice(-4)}
+                  </span>
+                </li>
+              ))
+            )}
+          </ul>
+        )}
         {menuItems.length > 0 && (
           <ul className="absolute bottom-full mb-2 w-full overflow-hidden rounded border border-line bg-bg">
             {menuItems.map((command, i) => (
@@ -513,6 +618,8 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
             onChange={(event) => {
               setInput(event.target.value);
               setMenuIndex(0);
+              setTagIndex(0);
+              setTagDismissed(false);
             }}
             onKeyDown={handleKeyDown}
             placeholder={
@@ -520,7 +627,9 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
                 ? "what should I do with " + file.name + "?"
                 : waiting
                   ? "type your next message — it is sent when this one is answered"
-                  : "what do you want to do?"
+                  : askedQuestion
+                    ? "type your answer"
+                    : "what do you want to do?"
             }
             autoFocus
             className="max-h-48 min-w-0 flex-1 resize-none bg-transparent leading-6 outline-none wrap-anywhere placeholder:text-muted"

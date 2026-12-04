@@ -110,13 +110,13 @@ def test_a_bad_amount_is_asked_for():
 
 def test_an_invented_placeholder_is_still_rejected():
     res = run(f"send 0.1 ETH to {ADDR}", send(to="<ADDR_7>"))
-    assert res["status"] == "ERROR" and "unknown placeholder" in res["message"]
+    assert res["status"] == "ERROR" and "couldn't match" in res["message"] and "unknown placeholder" in res["trace"]["rejected"]
 
 
 def test_an_invented_raw_address_is_still_rejected_even_with_an_invalid_value():
     res = run(f"send 0.1 ETH to {ADDR}", {**send(to="0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"),
                                           **send(to=ZERO, step="1")})
-    assert res["status"] == "ERROR" and "never given" in res["message"]
+    assert res["status"] == "ERROR" and "couldn't match" in res["message"] and "never given" in res["trace"]["rejected"]
 
 
 # ---- #2: amounts must be written by the user ----

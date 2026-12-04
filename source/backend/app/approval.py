@@ -27,6 +27,27 @@ class ValidationError(ValueError):
     """Model output rejected. Messages never echo the raw (attacker-influenced) value."""
 
 
+class AskUser(ValidationError):
+    """A plan the model got wrong in a way the user can fix by saying more: the pipeline asks
+    `question` (a prepared follow-up, never the raw error) instead of showing an error. The
+    technical reason stays in the message, for the trace."""
+    question = ("I couldn't turn that into steps I can run. Could you say it again more simply, one action "
+                "at a time (e.g. \"send 0.1 ETH to @Bob\" or \"what's my balance?\")?")
+
+    def __init__(self, message: str, question: str | None = None):
+        super().__init__(message)
+        if question:
+            self.question = question
+
+
+class BadReferenceError(AskUser):
+    """A "$OUT_n" that doesn't point at an earlier prepared or drafted step of the same plan,
+    typically "that transaction" from an earlier turn. The pipeline asks which one is meant."""
+    question = ("Which transaction do you mean? I can only work with a transfer described in this message: "
+                "tell me the recipient and amount (e.g. \"fee to send 0.05 ETH to @Bob\"). The most a "
+                "prepared transfer can cost is shown on its card (\"fee ≤ …\").")
+
+
 # ╔═══════════════════════════════════════════════════════════════╗
 # ║                     TRANSACTION VALIDATION                    ║
 # ╚═══════════════════════════════════════════════════════════════╝
@@ -110,7 +131,8 @@ def parse_transactions(json_string: str, max_steps: int | None = None) -> list[P
     if not data:
         raise ValidationError("Transaction sequence cannot be empty")
     if len(data) > max_steps:
-        raise ValidationError(f"Too many steps (max {max_steps})")
+        raise AskUser(f"Too many steps (max {max_steps})",
+                      f"That's more than {max_steps} steps in one message. Could you split it into smaller requests?")
     if list(data.keys()) != [str(i) for i in range(len(data))]:
         raise ValidationError("Execution keys must be sequential")
 
@@ -143,45 +165,59 @@ def parse_transactions(json_string: str, max_steps: int | None = None) -> list[P
 
             if value == MISSING:
                 if arg_type not in ARG_UI:
-                    raise ValidationError(f"{key} at step {step}: '?' is only allowed for addresses, amounts "
-                                          "and transaction hashes")
+                    error = BadReferenceError if arg_type is ArgType.TX_REF else ValidationError  # which transaction?
+                    raise error(f"{key} at step {step}: '?' is only allowed for addresses, amounts "
+                                "and transaction hashes")
                 args.append(value)
                 continue
 
             if arg_type is not ArgType.TEXT and contact_ref(value) is not None:
                 if arg_type is not ArgType.ADDRESS:
-                    raise ValidationError(f"{key} at step {step}: a name (@Name) is only allowed in an "
-                                          "address slot")
+                    raise AskUser(f"{key} at step {step}: a name (@Name) is only allowed in an address slot",
+                                  "I can only use a name (@Name) as an address. What should I do with that "
+                                  "person: send them ETH, or check their balance?")
                 if len(value) > CONTACT_MAX_LEN or not contact_ref(value):
-                    raise ValidationError(f"{key} at step {step}: invalid contact name")
+                    raise AskUser(f"{key} at step {step}: invalid contact name",
+                                  "I couldn't use that name as a contact. Pick one by typing @ in the chat box, "
+                                  "or paste the full address.")
                 args.append(value)
                 continue
 
             if arg_type is ArgType.TX_REF:
                 m = OUT_RE.fullmatch(value)
                 if not m:
-                    raise ValidationError(f"{key} at step {step} must be a $OUT_n reference")
+                    raise BadReferenceError(f"{key} at step {step} must be a $OUT_n reference")
                 ref = int(m.group(1))
                 if ref >= step:
-                    raise ValidationError(f"Step {step} cannot reference current or future output")
-                if txs[ref].kind is not Kind.PREPARE:
-                    raise ValidationError(f"Step {step} must reference a prepared transaction")
+                    raise BadReferenceError(f"Step {step} cannot reference current or future output")
+                if txs[ref].kind not in (Kind.PREPARE, Kind.DRAFT):
+                    raise BadReferenceError(f"Step {step} must reference a prepared or drafted transaction")
             elif "$OUT_" in value:
                 # Outputs may only flow into transaction slots. Stops e.g. "amount = my balance".
-                raise ValidationError(f"{key} at step {step} cannot reference another step's output")
+                raise AskUser(f"{key} at step {step} cannot reference another step's output",
+                              "I can't use one result as a value in another step (for example, sending my whole "
+                              "balance). What exact amount, or which address, should I use?")
 
             args.append(value)
 
         txs.append(ProposedTx(step=step, fn_idx=fn_idx, fn_name=fn_name, fn_args=args))
 
-    if any(t.kind is Kind.CLARIFY for t in txs) and len(txs) != 1:
-        raise ValidationError("request_clarification must be the only function")
+    asked = next((t for t in txs if t.kind is Kind.CLARIFY), None)
+    if asked and len(txs) != 1:  # the model asked AND planned: ask its question, run nothing
+        raise AskUser("request_clarification must be the only function", asked.fn_args[0])
+    if sum(t.kind is Kind.EXPLAIN for t in txs) > 1:
+        raise AskUser("request_explaination may appear only once",
+                      "Please ask one question about SAWAL or the wallet at a time. Which should I answer first?")
 
     return txs
 
 
 def is_clarification(txs: list[ProposedTx]) -> bool:
     return len(txs) == 1 and txs[0].kind is Kind.CLARIFY
+
+
+def is_explanation(txs: list[ProposedTx]) -> bool:
+    return len(txs) == 1 and txs[0].kind is Kind.EXPLAIN
 
 
 # <----- [ Structured clarification: missing values filled in by the user ] ----->
@@ -373,7 +409,9 @@ def fill_missing(txs: list[ProposedTx], values: dict[str, str], redact: Callable
 
 ADDR = re.compile(r"0x[0-9a-fA-F]{40}")
 TXH = re.compile(r"0x[0-9a-fA-F]{64}")
-AMT = re.compile(r"(0|[1-9][0-9]{0,29})(\.[0-9]{1,18})?")
+# Units an amount may be written in, as powers of ten of wei: all convert exactly. No unit = ETH.
+AMOUNT_UNITS = {"wei": 0, "kwei": 3, "mwei": 6, "gwei": 9, "szabo": 12, "finney": 15, "ether": 18, "eth": 18}
+AMT = re.compile(r"(0|[1-9][0-9]{0,29})(?:\.([0-9]{1,18}))?(?:\s*([a-zA-Z]+))?")
 
 
 def parse_address(v: Any) -> str:
@@ -394,11 +432,16 @@ def parse_tx_hash(v: Any) -> str:
 
 
 def parse_eth_amount(v: Any) -> int:
-    """ETH decimal STRING -> int wei. Floats rejected on purpose (precision)."""
-    if not isinstance(v, str) or not AMT.fullmatch(v):
+    """Amount STRING -> int wei: "0.25" (ETH) or "<number> <unit>" ("50000 gwei", "1000000000 wei").
+    Floats rejected on purpose (precision); less than 1 wei is refused, never rounded."""
+    m = AMT.fullmatch(v.strip()) if isinstance(v, str) else None
+    places = AMOUNT_UNITS.get((m.group(3) or "eth").lower()) if m else None
+    if places is None:
         raise ValidationError("Invalid ETH amount")
-    whole, _, frac = v.partition(".")
-    wei = int(whole) * 10**18 + int(frac.ljust(18, "0"))
+    whole, frac = m.group(1), m.group(2) or ""
+    if len(frac.rstrip("0")) > places:
+        raise ValidationError("Amount is smaller than 1 wei")
+    wei = int(whole) * 10**places + int(frac.ljust(places, "0")[:places] or 0)
     if wei <= 0:
         raise ValidationError("Amount must be greater than zero")
     return wei
@@ -430,7 +473,9 @@ def canonicalise_txs(txs: list[ProposedTx], substitute: Substitute | None = None
                 case ArgType.ADDRESS:
                     if raw == ACTIVE_WALLET:
                         if name == "target_address":
-                            raise ValidationError("$ACTIVE_WALLET cannot be the recipient")
+                            raise AskUser("$ACTIVE_WALLET cannot be the recipient",
+                                          "Who should receive it? Your wallet can't send to itself: paste an "
+                                          "address, or pick a contact by typing @.")
                         canonical.append(parse_address(active_wallet()))
                     else:
                         canonical.append(parse_address(substitute(raw, arg_type)))
@@ -452,7 +497,7 @@ def process_txs(txs: list[ProposedTx], handlers: dict[int, Callable]) -> list[An
     """Run READ and PREPARE steps in order. Nothing here signs or sends."""
     outputs: list[Any] = []
     for tx in txs:
-        if tx.kind is Kind.CLARIFY:
+        if tx.kind in (Kind.CLARIFY, Kind.EXPLAIN):
             outputs.append(tx.args[0])
             continue
         if tx.fn_idx not in handlers:

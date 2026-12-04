@@ -113,7 +113,11 @@ let lastSessionSeq = sessions.length; // ids of deleted chats are never reused (
 export function createSession() {
   lastSessionSeq += 1;
   const id = "s" + lastSessionSeq;
-  const session = { id: id, title: "new-" + lastSessionSeq };
+  // Named like the backend: count the chats named "new...", next free number.
+  const titles = sessions.map((s) => s.title);
+  let n = titles.filter((t) => t.startsWith("new")).length + 1;
+  while (titles.includes("new-" + n)) n += 1;
+  const session = { id: id, title: "new-" + n };
   sessions.push(session);
   history[id] = [];
   return later(session);
@@ -679,7 +683,7 @@ export function saveSetup(done) {
 // ---------------- model, speed and content limits ----------------
 const CONFIG_DEFAULTS = {
   agent_model: "gemma4:e4b", judge_model: "gemma4:e4b", llm_num_gpu: null, llm_num_thread: null,
-  llm_keep_alive: -1, llm_num_ctx: 8192, judge_num_ctx: 4096, llm_timeout: 1000, max_steps: 6,
+  llm_keep_alive: -1, llm_num_ctx: 16384, judge_num_ctx: 4096, llm_timeout: 1000, max_steps: 6,
   max_history_turns: 3, upload_max_bytes: 1000000, fetch_max_chars: 6000, fetch_timeout: 5, receipt_timeout: 60,
   network: "anvil",
 };
@@ -695,7 +699,7 @@ const CONFIG_FIELDS = {
     choices: [{ value: -1, label: "always" }, { value: "30m", label: "30 minutes" },
       { value: "5m", label: "5 minutes" }, { value: 0, label: "unload after each request" }] }),
   llm_num_ctx: F("model", "Context size (assistant)", "choice", { unit: "tokens", reloads: true,
-    choices: [{ value: 8192, label: "8k" }, { value: 16384, label: "16k" }, { value: 32768, label: "32k" }] }),
+    choices: [{ value: 16384, label: "16k" }, { value: 32768, label: "32k" }] }),
   judge_num_ctx: F("model", "Context size (safety check)", "choice", { unit: "tokens", reloads: true,
     choices: [{ value: 4096, label: "4k" }, { value: 8192, label: "8k" }, { value: 16384, label: "16k" },
       { value: 32768, label: "32k" }] }),
@@ -727,7 +731,7 @@ function configResponse() {
     installed_models: ["gemma4:e4b", "llama3.2:latest", "qwen3:4b"],
     judge_version: judgeVersion,
     judge_signed_by: configValues.judge_model !== CONFIG_DEFAULTS.judge_model ? WALLET_ADDRESS : null,
-    max_page_chars: { 8192: 6576, 16384: 31152, 32768: 80304 },
+    max_page_chars: { 16384: 22152, 32768: 71304 },
     read_only: { ollama_url: "http://localhost:11434", rpc_url: MOCK_NETWORKS[configValues.network].node, data_db: "~/.sawal/sawal.db",
       policy_file: "~/.sawal/policy.json", fetch_allow_hosts: "" },
     ollama_num_parallel: null,
@@ -802,6 +806,10 @@ function findContactIndex(name) {
 
 function sortedContacts() {
   return [...contacts].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+}
+
+export function stopRequest() {
+  return later({ stopping: false }); // shortcut: the mock answers too fast to stop
 }
 
 export function getContacts() {

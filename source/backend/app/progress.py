@@ -30,6 +30,7 @@ LABELS = {
     "redact": "Hiding addresses behind placeholders",
     "judge": "Safety check",
     "explain": "Marking the unsafe part",
+    "explaining": "Answering your question",
     "agent": "Model is working out what you want",
     "validate": "Checking the model's plan",
     "clarify": "Asking you for missing details",

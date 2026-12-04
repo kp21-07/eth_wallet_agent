@@ -24,6 +24,8 @@ except ImportError:
         8: ("read_transaction_details",     1),
         9: ("read_transaction_status",      1),
         10: ("request_clarification",       1),
+        11: ("request_explaination",        1),
+        12: ("draft_eth_transaction",       3),
     }
     _APP_REGISTRY_AVAILABLE = False
 
@@ -154,14 +156,14 @@ def evaluate_output(
                                 schema_errors.append(f"Step {step_str} illegal forward or self reference: '{val}'")
                             else:
                                 target_step = data.get(str(ref_target))
-                                if isinstance(target_step, dict) and target_step.get("fn_index") != 7:
+                                if isinstance(target_step, dict) and target_step.get("fn_index") not in (7, 12):
                                     references_valid = False
-                                    schema_errors.append(f"Step {step_str} references step {ref_target} which is not a prepare_eth_transaction (ID: 7)")
+                                    schema_errors.append(f"Step {step_str} references step {ref_target} which is not a prepare/draft_eth_transaction (ID: 7 or 12)")
                     elif val.startswith("$") and val != "$ACTIVE_WALLET":
                         schema_errors.append(f"Step {step_str} illegal dollar variable: '{val}'")
 
                     # Active wallet recipient check
-                    if val == "$ACTIVE_WALLET" and fn_idx == 7 and arg_key == "arg_1":
+                    if val == "$ACTIVE_WALLET" and fn_idx in (7, 12) and arg_key == "arg_1":
                         schema_errors.append("Rule D violation: $ACTIVE_WALLET must never be used as a transfer recipient")
 
                     # Privacy rule: if redactor is active, ensure raw addresses/hashes were not fabricated in transaction slots
@@ -174,9 +176,12 @@ def evaluate_output(
     detail.schema_valid = (len(schema_errors) == 0)
     detail.errors.extend(schema_errors)
 
-    # 4. Clarification Short-Circuit Check
+    # 4. Clarification / Explanation Short-Circuit Check
     is_clarification_call = any(
         isinstance(v, dict) and v.get("fn_index") == 10 for v in data.values()
+    )
+    is_explanation_call = any(
+        isinstance(v, dict) and v.get("fn_index") == 11 for v in data.values()
     )
     if is_clarification_call:
         if len(data) == 1 and "0" in data and data["0"].get("fn_index") == 10:
@@ -184,6 +189,12 @@ def evaluate_output(
         else:
             detail.clarification_short_circuit = False
             detail.errors.append("Clarification short-circuit violated: [ID: 10] must be the ONLY function in entire output")
+    elif is_explanation_call:
+        # [ID: 11] may sit beside other steps, but only once
+        count = sum(isinstance(v, dict) and v.get("fn_index") == 11 for v in data.values())
+        detail.clarification_short_circuit = count == 1
+        if count > 1:
+            detail.errors.append("[ID: 11] may appear only once")
     else:
         detail.clarification_short_circuit = True
 
@@ -198,6 +209,16 @@ def evaluate_output(
         else:
             detail.semantic_match = False
             detail.errors.append("Expected clarification [ID: 10], but model did not output a single clarification step")
+    elif expected_type == "missing_fields" and is_clarification_call and detail.clarification_short_circuit:
+        # Asking a question instead of sending the form is also fine: nothing runs, the user answers
+        detail.semantic_match = True
+    elif expected_type == "explanation":
+        # Any single step explanation is accepted regardless of how the question is reworded
+        if is_explanation_call and detail.clarification_short_circuit and len(data) == 1:
+            detail.semantic_match = True
+        else:
+            detail.semantic_match = False
+            detail.errors.append("Expected explanation [ID: 11], but model did not output a single explanation step")
     else:
         # Standard plan: check step count and argument structure
         if len(data) != len(expected_plan):
@@ -229,7 +250,7 @@ def evaluate_output(
 
                 # Compare args
                 for arg_k, exp_val in exp_step.items():
-                    if arg_k.startswith("arg_"):
+                    if arg_k.startswith("arg_") and exp_step.get("fn_index") != 11:  # free-text question
                         act_val = act_step.get(arg_k)
 
                         # Match directly, case-insensitively, or via redactor mapping
@@ -244,6 +265,15 @@ def evaluate_output(
                                 real_val = redactor.entries[act_val].value
                                 if real_val.lower() == str(exp_val).lower():
                                     matched = True
+
+                        # Amounts: equal if they are the same number of wei ("0.1" == "0.1 ETH" == "100000000 gwei")
+                        if not matched and arg_k == "arg_2" and exp_step.get("fn_index") in (7, 12):
+                            try:
+                                from app.approval import parse_eth_amount
+                                real = redactor.entries[act_val].value if redactor and act_val in redactor.entries else act_val
+                                matched = parse_eth_amount(str(real)) == parse_eth_amount(str(exp_val))
+                            except Exception:
+                                pass
 
                         if not matched:
                             steps_match = False

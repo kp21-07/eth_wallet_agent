@@ -201,8 +201,13 @@ def test_verify_address_endpoint_is_gone(client, monkeypatch):
 def test_other_statuses_map_to_message_types(client, monkeypatch):
     cases = [
         ({"status": "CLARIFY", "question": "Which asset?", "trace": {}}, {"type": "clarify"}),
+        ({"status": "STOPPED", "trace": {}}, {"type": "info", "text": "Stopped. Nothing was prepared."}),
+        ({"status": "EXPLAIN", "explanation": "SAWAL never holds keys.", "trace": {}},
+         {"type": "info", "text": "SAWAL never holds keys."}),
         ({"status": "BLOCKED", "reason": "nope", "trace": {}}, {"type": "error", "text": "nope"}),
         ({"status": "ERROR", "message": "bad", "trace": {}}, {"type": "error", "text": "bad"}),
+        ({"status": "COMPLETED", "trace": {}, "explanation": "Gas pays for computation.", "outputs": []},
+         {"type": "info", "text": "Gas pays for computation."}),
         ({"status": "COMPLETED", "trace": {}, "outputs": [{"step": 0, "function": "read_balance_eth",
                                                            "result": "1.5"}]},
          {"type": "info", "text": "read_balance_eth: 1.5 ETH"}),
@@ -429,3 +434,50 @@ def test_wallet_says_whether_the_models_run_on_this_machine(client, url, local):
         object.__setattr__(server.Config, "ollama_url", original)
     assert body["models_local"] is local and body["agent_model"] == server.Config.agent_model
     assert body["judge_model"] == server.Config.judge_model and body["signer"] == "metamask"
+
+
+def test_transaction_reads_are_shown_as_formatted_rows(client, monkeypatch):
+    details = {"found": True, "hash": "0xe66b" + "0" * 60, "from": FROM, "to": TO, "value": 50000000000000000,
+               "nonce": 2, "gas": 21000, "gasPrice": 1765931281, "maxFeePerGas": 2750350000,
+               "maxPriorityFeePerGas": 1000000000, "blockNumber": 3, "chainId": 31337, "input": "0x"}
+    result = {"status": "COMPLETED", "trace": {}, "outputs": [
+        {"step": 0, "function": "read_transaction_details", "result": details},
+        {"step": 1, "function": "read_transaction_status", "result": "SUCCESS"}]}
+    shown, status = propose(client, monkeypatch, result)[-2:]
+    rows = dict(shown["rows"])
+    assert shown["title"] == "Transaction details"
+    assert rows["Amount"] == "0.05 ETH" and rows["Gas limit"] == "21,000" and rows["Block"] == "3"
+    assert rows["Gas price"] == "1.765931281 gwei" and rows["Data"] == "none"
+    assert rows["To"] == TO and rows["From"].startswith(FROM)
+    assert status["rows"] == [["Transaction status", "SUCCESS"]]
+    assert shown["text"].startswith("read_transaction_details: {")   # plain text kept for logs / old clients
+
+
+
+def test_stop_with_nothing_running_does_nothing(client):
+    assert client.post("/api/sessions/s1/stop").json() == {"stopping": False}
+    assert "s1" not in server.pipeline.stop_requested
+
+
+def test_stop_while_a_request_runs_flags_it(client):
+    server.progress.board.start("s1", "request")
+    try:
+        assert client.post("/api/sessions/s1/stop").json() == {"stopping": True}
+        assert "s1" in server.pipeline.stop_requested
+    finally:
+        server.progress.board.finish("s1", "done")
+        server.pipeline.stop_requested.discard("s1")
+
+
+
+def test_tags_from_the_chat_box_reach_the_pipeline(client, monkeypatch):
+    seen = {}
+
+    def fake_run(text, sid, handlers, **kw):
+        seen.update(kw)
+        return {"status": "COMPLETED", "outputs": [], "trace": {}, "contacts_used": ["Ravi K"]}
+
+    monkeypatch.setattr(server, "run_pipeline", fake_run)
+    client.post("/api/sessions/s1/messages", json={"text": "send 1 ETH to @Ravi K", "contacts": ["Ravi K"]})
+    assert seen["tagged_contacts"] == ["Ravi K"]
+    assert any("tagged by the user" in e["text"] for e in server.audit_log.entries())

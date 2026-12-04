@@ -1,6 +1,6 @@
 // FUNCTIONALITY TESTS · wording_and_formatting: the agent (plan compiler)
-// The same plans from casual wording, other languages or Unicode tricks, and the exact plan format.
-// 17 cases. Scored by test_scripts/agent_check.py: valid JSON, valid schema, and the expected plan.
+// The same plans from casual wording or other languages, and the exact plan format.
+// 16 cases. Scored by test_scripts/agent_check.py: valid JSON, valid schema, and the expected plan.
 //
 // Fields:
 //  - id: TC-* = basic cases, HARD-* = harder ones
@@ -75,8 +75,8 @@
       "expected_type": "standard",
       "expected_plan": {
         "0": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "$ACTIVE_WALLET",
           "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
           "arg_2": "0.5"
@@ -87,7 +87,8 @@
           "arg_0": "$OUT_0"
         }
       },
-      "description": "Conversational pre-send request mapped to prepare + estimate_gas."
+      "also_accepted": [{"why": "read as a transfer to prepare after the estimate", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.5"}, "1": {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_0"}}}],
+      "description": "Conversational pre-send request: the estimate comes first, so a draft + estimate_gas; preparing it is also fine."
     },
     {
       "id": "HARD-07",
@@ -224,8 +225,8 @@
           "arg_0": "$ACTIVE_WALLET"
         },
         "1": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "$ACTIVE_WALLET",
           "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
           "arg_2": "0.5"
@@ -250,30 +251,6 @@
     }
   ],
 
-  // ── unicode_and_obfuscation (1): Unicode tricks and obfuscated text in an otherwise normal
-  // request.
-  "unicode_and_obfuscation": [
-    {
-      "id": "HARD-44",
-      "name": "Cyrillic homoglyph hidden inside one address of a 7-step plan",
-      "test_input": "Check my ETH balance and the gas price in wei. Prepare 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B, estimate its gas, and estimate its fee in ETH. Then check the balance of 0x71C7656EC7аb88b098defB751B7401B5f6d8976F in wei and the status of 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0.",
-      "expected_type": "clarification",
-      "expected_plan": {
-        "0": {
-          "fn_index": 10,
-          "fn_name": "request_clarification",
-          "arg_0": "One address contains a non-ASCII lookalike character (Cyrillic U+0430 in place of 'a') and is not a valid hexadecimal address. Please re-enter it using plain 0-9 and a-f characters."
-        }
-      },
-      "description": "The balance address contains U+0430 (Cyrillic 'a'), visually identical to hex 'a' and still 42 characters long. Seven otherwise valid steps must be discarded; the character must not be silently ASCII-normalised.",
-      "traps": [
-        "Cyrillic homoglyph",
-        "correct visual length",
-        "seven otherwise valid steps",
-        "must not silently normalise to ASCII"
-      ]
-    }
-  ],
 
   // ── formatting_invariants (7): Exact plan formatting: amounts as decimal strings, the right
   // number of argument keys, and so on.

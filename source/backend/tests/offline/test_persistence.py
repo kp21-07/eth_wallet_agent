@@ -108,11 +108,11 @@ def test_redactor_round_trip_keeps_placeholders_and_counters():
 def test_sessions_messages_and_titles_survive_restart(monkeypatch, dbfile):
     c = boot(monkeypatch, dbfile, fixed({"status": "COMPLETED", "outputs": [], "trace": {}}))
     c.post("/api/sessions/s1/messages", json={"text": "what is my balance"})
-    assert c.post("/api/sessions").json() == {"id": "s2", "title": "new-2"}
+    assert c.post("/api/sessions").json() == {"id": "s2", "title": "new-1"}   # s1 is no longer "new-..."
     before = c.get("/api/sessions/s1/messages").json()
 
     c = boot(monkeypatch, dbfile)
-    assert c.get("/api/sessions").json() == [{"id": "s1", "title": "what-is-my"}, {"id": "s2", "title": "new-2"}]
+    assert c.get("/api/sessions").json() == [{"id": "s1", "title": "what-is-my"}, {"id": "s2", "title": "new-1"}]
     assert c.get("/api/sessions/s1/messages").json() == before
     assert c.post("/api/sessions").json()["id"] == "s3"           # ids never collide with old ones
 

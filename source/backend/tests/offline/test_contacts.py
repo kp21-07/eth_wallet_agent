@@ -371,3 +371,36 @@ def test_only_address_book_refuses_a_typed_address(client, book, monkeypatch):
                          json={"values": {"0.arg_1": ADDR2, "0.arg_2": "1"}}).json()["replies"]  # not saved
     assert any(not c["ok"] and "not a saved contact" in c["name"] for c in prop["checks"])
     assert _authorise(client, prop).status_code == 403
+
+
+# ── contacts tagged in the chat box ("@Name" picked from the address book) ──
+
+def tagged(text, output, book, tags):
+    return pipeline.run_pipeline(text, "s", HANDLERS, judge=Judge(), contacts=book, tagged_contacts=tags,
+                                 agent_fn=lambda *a, **k: json.dumps(output))
+
+
+def test_a_tagged_contact_needs_no_confirmation(book):
+    book.add_contact("Ravi K", ADDR)
+    res = tagged("send 1 ETH to @Ravi K", {"0": send("@Ravi K")}, book, ["Ravi K"])
+    assert res["status"] == "AWAITING_APPROVAL"                        # no form: the pick confirmed it
+    assert res["proposals"][0]["tx"]["to"].lower() == ADDR.lower()
+    assert res["proposals"][0]["contact_name"] == "Ravi K" and res["contacts_used"] == ["Ravi K"]
+    assert res["proposals"][0]["recipient_source"] == "contact:Ravi K"
+
+
+@pytest.mark.parametrize("text, tags, why", [
+    ("send 1 ETH to @Ravi K", [], "typed by hand, not picked"),
+    ("send 1 ETH to Ravi K", ["Ravi K"], "the tag isn't in the message"),
+    ("send 1 ETH to @Ravi K", ["Bob"], "a different contact was tagged"),
+])
+def test_anything_but_a_tag_in_the_message_still_asks(book, text, tags, why):
+    book.add_contact("Ravi K", ADDR)
+    res = tagged(text, {"0": send("@Ravi K")}, book, tags)
+    assert res["status"] == "NEEDS_INPUT", why
+
+
+def test_a_tag_for_a_name_not_in_the_book_still_asks_for_the_address(book):
+    res = tagged("send 1 ETH to @Zed", {"0": send("@Zed")}, book, ["Zed"])
+    assert res["status"] == "NEEDS_INPUT"
+    assert any(f.get("contact", {}).get("status") == "new" for f in res["fields"])

@@ -326,7 +326,7 @@ function Disclosures({ rows, neverShared }) {
   const parties = [...new Set(rows.map((row) => row.party))].join(" · ");
   return (
     <div className="border-b border-line px-5 py-4">
-      <Section id="review-who-will-see" title="WHO WILL SEE THIS" summary={parties} defaultOpen>
+      <Section id="review-who-will-see" title="WHO WILL SEE THIS" summary={parties}>
         <ul className="flex flex-col gap-3">
           {rows.map((row, i) => (
             <li key={i} className="flex flex-col gap-0.5 sm:flex-row sm:gap-4">

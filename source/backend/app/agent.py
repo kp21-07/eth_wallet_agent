@@ -1,6 +1,6 @@
 """Agent LLM: turns a redacted request into a JSON function plan.
 
-The model sees only the system prompt, redacted text (<ADDR_n> / <TX_n>) and fenced untrusted
+The model sees only the system prompt, redacted text (<ADDR_n> / <TX_n> / <AMT_n>) and fenced untrusted
 content for the current turn. It cannot execute anything: approval.py validates its output.
 """
 
@@ -16,6 +16,7 @@ from .registry import output_json_schema, render_prompt_section
 log = get_logger(__name__)
 
 PROMPT_PATH = Path(__file__).parent / "sysprompts" / "main.txt"
+EXPLAIN_PROMPT_PATH = Path(__file__).parent / "sysprompts" / "explain.txt"
 
 
 def load_system_prompt() -> str:
@@ -26,6 +27,7 @@ def load_system_prompt() -> str:
 
 
 SYSTEM_PROMPT = load_system_prompt()
+EXPLAIN_PROMPT = EXPLAIN_PROMPT_PATH.read_text(encoding="utf-8")
 OUTPUT_SCHEMA = output_json_schema(Config.max_steps)
 
 
@@ -108,3 +110,19 @@ def model(query: str, session_key: str, external: list[ExternalContent] | None =
     log.debug("agent output (%.2fs, %s tokens): %s", resp.latency, resp.eval_count, resp.content)
     _remember(session_key, query, external, resp.content)
     return resp.content
+
+
+def explain(question: str, session_key: str, external: list[ExternalContent] | None = None) -> str | None:
+    """Generate a plain-text explanation for an explanation-only request. Inputs must already be redacted."""
+    messages = [{"role": "system", "content": EXPLAIN_PROMPT}]
+    for user_msg, assistant_msg in history.get(session_key, []):
+        messages.append({"role": "user", "content": user_msg})
+        messages.append({"role": "assistant", "content": assistant_msg})
+    messages.append({"role": "user", "content": _build_user_message(question, external)})
+    try:
+        resp = llm.chat(Config.agent_model, messages)
+    except llm.LLMError as e:
+        log.error("explain LLM call failed: %s", e)
+        return None
+    log.debug("explain output (%.2fs, %s tokens)", resp.latency, resp.eval_count)
+    return resp.content.strip()

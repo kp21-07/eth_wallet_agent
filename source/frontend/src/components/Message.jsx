@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { buildOwnershipMessage, getExplanation } from "../api.js";
+import { Fragment, useEffect, useState } from "react";
+import { buildOwnershipMessage, getContacts, getExplanation } from "../api.js";
 import { signMessage } from "../wallet.js";
 import { CheckIcon, XIcon, AlertIcon, ShieldIcon, EnterIcon, PaperclipIcon } from "./Icons.jsx";
 
@@ -35,11 +35,32 @@ export default function Message({ message, isLatest, superseded, onAnswer, onFil
         </div>
       );
     case "info":
+      if (message.rows) return <ReadResult message={message} />;
       // whitespace-pre-wrap keeps line breaks (used by /help)
       return <div className="whitespace-pre-wrap wrap-anywhere">{message.text}</div>;
     default:
       return <div className="text-muted">(unknown message type: {message.type})</div>;
   }
+}
+
+// A read from the node (balance, gas, a transaction) as label / value rows, already formatted by
+// the backend. A transaction status is coloured.
+const STATUS_COLOURS = { SUCCESS: "text-green", FAILED: "text-red", PENDING: "text-amber" };
+
+function ReadResult({ message }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="text-xs text-muted">{message.title}</div>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5">
+        {message.rows.map(([label, value], i) => (
+          <Fragment key={i}>
+            <dt className="text-muted">{label}</dt>
+            <dd className={"wrap-anywhere " + (STATUS_COLOURS[value] || "")}>{value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+    </div>
+  );
 }
 
 // you ❯ pay ravi 0.05 eth ...
@@ -58,6 +79,11 @@ function UserMessage({ message }) {
       )}
     </div>
   );
+}
+
+// The model's question, in small yellow text under the user's message; answered in the chat box.
+function AssistantMessage({ text }) {
+  return <div className="text-sm whitespace-pre-wrap wrap-anywhere text-amber">{text}</div>;
 }
 
 export function formatSize(bytes) {
@@ -85,22 +111,25 @@ export function formatSize(bytes) {
 //
 //  2. with "options" -> numbered buttons; clicking N sends "N" as a chat message.
 //
-//  3. neither        -> one free-text box; the answer is sent as a chat message.
+//  3. neither        -> the model's question as small yellow text (no box); the user answers in
+//                       the normal chat box (the model has the context).
 //
-// `isLatest` = this is the newest message. Kinds 2 and 3 are only answerable
-// then; once the conversation has moved on, old questions are just history.
+// The backend sends kinds 1 and 3; kind 2 is not used at the moment.
+// `isLatest` = this is the newest message. Kind 2 is only answerable then; once the
+// conversation has moved on, old questions are just history.
 // `superseded` = the user sent a newer message, so this form can no longer be answered
 // (the backend closes it too).
 function ClarifyMessage({ message, isLatest, superseded, onAnswer, onFill }) {
   const hasFields = message.fields && message.fields.length > 0;
   const hasOptions = message.options && message.options.length > 0;
 
+  if (!hasFields && !hasOptions) return <AssistantMessage text={message.question} />;
+
   return (
     <div>
       <div className="text-amber">? {message.question}</div>
       {hasFields && <FieldsForm message={message} superseded={superseded} onFill={onFill} />}
       {!hasFields && hasOptions && <OptionButtons options={message.options} onAnswer={onAnswer} />}
-      {!hasFields && !hasOptions && <AnswerBox active={isLatest} onAnswer={onAnswer} />}
     </div>
   );
 }
@@ -113,9 +142,93 @@ function ClarifyMessage({ message, isLatest, superseded, onAnswer, onFill }) {
 const FIELD_CHECKS = {
   address: (v) => (/^0x[0-9a-fA-F]{40}$/.test(v) ? null : "should be 0x followed by 40 characters (0-9, a-f)"),
   tx_hash: (v) => (/^0x[0-9a-fA-F]{64}$/.test(v) ? null : "should be 0x followed by 64 characters (0-9, a-f)"),
+  // No unit = ETH; other Ether units are converted by the backend (which also rejects < 1 wei).
   eth_amount: (v) =>
-    /^\d+(\.\d{1,18})?$/.test(v) && Number(v) > 0 ? null : "should be a plain number above 0, e.g. 0.1",
+    /^\d+(\.\d{1,18})?(\s*(eth|ether|wei|kwei|mwei|gwei|szabo|finney))?$/i.test(v) && /[1-9]/.test(v.replace(/\D+$/, ""))
+      ? null
+      : "should be a number above 0 in ETH, e.g. 0.1 (or with a unit: 50000 gwei)",
 };
+
+// An address box where "@" lists your saved contacts: keep typing to filter by name, then
+// Enter / click puts that contact's full address in the box (so the usual checks still apply).
+function AddressInput({ value, onChange, inputProps }) {
+  const [contacts, setContacts] = useState(null); // null = not loaded yet
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const query = value.startsWith("@") ? value.slice(1).trim().toLowerCase() : null;
+  const wanted = query !== null;
+
+  useEffect(() => {
+    if (wanted && contacts === null)
+      getContacts().then((r) => setContacts(r.contacts || []), () => setContacts([]));
+  }, [wanted, contacts]);
+
+  const matches = wanted && contacts ? contacts.filter((c) => c.name.toLowerCase().includes(query)).slice(0, 8) : [];
+  const open = wanted && !dismissed && !inputProps.disabled;
+  const current = Math.min(active, Math.max(matches.length - 1, 0));
+
+  function onKeyDown(event) {
+    if (!open || matches.length === 0) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setActive((current + step + matches.length) % matches.length);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      onChange(matches[current].address);
+    } else if (event.key === "Escape") {
+      setDismissed(true);
+    }
+  }
+
+  return (
+    <div className="relative flex flex-col">
+      <input
+        {...inputProps}
+        value={value}
+        onChange={(event) => {
+          setActive(0);
+          setDismissed(false);
+          onChange(event.target.value);
+        }}
+        onKeyDown={onKeyDown}
+        onBlur={() => setDismissed(true)}
+        onFocus={() => setDismissed(false)}
+        role="combobox"
+        aria-expanded={open}
+        aria-autocomplete="list"
+      />
+      {open && (
+        <ul role="listbox" className="absolute top-full z-10 mt-1 max-h-56 w-full overflow-auto rounded border border-line bg-bg text-sm">
+          {contacts === null ? (
+            <li className="px-3 py-2 text-muted">loading contacts…</li>
+          ) : matches.length === 0 ? (
+            <li className="px-3 py-2 text-muted">{contacts.length ? "no contact matches" : "no saved contacts yet"}</li>
+          ) : (
+            matches.map((c, i) => (
+              <li
+                key={c.name}
+                role="option"
+                aria-selected={i === current}
+                onMouseDown={(event) => {
+                  event.preventDefault(); // keep focus in the box
+                  onChange(c.address);
+                }}
+                onMouseEnter={() => setActive(i)}
+                className={"flex cursor-pointer justify-between gap-3 px-3 py-2 " + (i === current ? "bg-line" : "")}
+              >
+                <span className="wrap-anywhere">{c.name}</span>
+                <span className="shrink-0 text-muted">
+                  {c.address.slice(0, 6)}…{c.address.slice(-4)}
+                </span>
+              </li>
+            ))
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 function FieldsForm({ message, superseded, onFill }) {
   // One value per field key. Known values start filled in; missing ones start empty.
@@ -245,7 +358,8 @@ function FieldsForm({ message, superseded, onFill }) {
       );
     }
     const typed = (values[field.key] || "").trim() !== "";
-    const problem = !locked && typed ? problemWith(field) : null; // don't nag on empty boxes
+    const searching = field.type === "address" && (values[field.key] || "").startsWith("@"); // picking a contact
+    const problem = !locked && typed && !searching ? problemWith(field) : null; // don't nag on empty boxes
     const contact = field.contact;
     const isNew = contact?.status === "new";
     const isWrong = contact?.status === "found"; // the user said the saved address is wrong
@@ -264,19 +378,24 @@ function FieldsForm({ message, superseded, onFill }) {
           {field.check && !answered && <span className="text-amber"> · check this</span>}
           {isNew && !answered && <span className="text-muted"> · not in your contacts</span>}
         </span>
-        <input
-          value={shown[field.key] ?? ""}
-          onChange={(event) => setValues({ ...values, [field.key]: event.target.value })}
-          placeholder={field.placeholder}
-          inputMode={field.type === "eth_amount" ? "decimal" : "text"}
-          disabled={locked}
-          autoFocus={!locked && field === firstMissing}
-          spellCheck={false}
-          className={
-            "min-w-0 rounded border bg-bg px-3 py-2 outline-none wrap-anywhere disabled:text-muted " +
-            (problem ? "border-red" : field.check && !answered ? "border-amber" : "border-line focus:border-amber")
-          }
-        />
+        {(() => {
+          const inputProps = {
+            placeholder: field.type === "address" && !locked ? (field.placeholder || "0x…") + "  ·  or type @ for a contact" : field.placeholder,
+            inputMode: field.type === "eth_amount" ? "decimal" : "text",
+            disabled: locked,
+            autoFocus: !locked && field === firstMissing,
+            spellCheck: false,
+            className:
+              "min-w-0 rounded border bg-bg px-3 py-2 outline-none wrap-anywhere disabled:text-muted " +
+              (problem ? "border-red" : field.check && !answered ? "border-amber" : "border-line focus:border-amber"),
+          };
+          const set = (value) => setValues({ ...values, [field.key]: value });
+          return field.type === "address" ? (
+            <AddressInput value={shown[field.key] ?? ""} onChange={set} inputProps={inputProps} />
+          ) : (
+            <input {...inputProps} value={shown[field.key] ?? ""} onChange={(event) => set(event.target.value)} />
+          );
+        })()}
         {field.note && !answered && <span className="text-xs text-amber wrap-anywhere">{field.note}</span>}
         {problem && <span className="text-xs text-red">{problem}</span>}
         {isNew && !answered && (
@@ -551,53 +670,6 @@ function OptionButtons({ options, onAnswer }) {
         );
       })}
     </div>
-  );
-}
-
-// ---------------- 3. free-text box ----------------
-
-function AnswerBox({ active, onAnswer }) {
-  const [value, setValue] = useState("");
-  const [sent, setSent] = useState(null); // the answer, once sent
-  const trimmed = value.trim();
-
-  function submit(event) {
-    event.preventDefault();
-    if (trimmed === "" || sent) return;
-    setSent(trimmed);
-    onAnswer(trimmed); // sent like a normal message; the model has the context
-  }
-
-  // Already answered: just show what was sent.
-  if (sent) {
-    return (
-      <div className="mt-2 flex items-center gap-2 text-xs text-muted">
-        <CheckIcon className="text-green" /> answered: <span className="wrap-anywhere text-text">{sent}</span>
-      </div>
-    );
-  }
-
-  // The conversation moved on without an answer from this box.
-  if (!active) return null;
-
-  return (
-    <form onSubmit={submit} className="mt-2 flex gap-2">
-      <input
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-        placeholder="type your answer"
-        spellCheck={false}
-        autoFocus
-        className="min-w-0 flex-1 rounded border border-line bg-panel px-3 py-2 outline-none placeholder:text-muted/50 focus:border-amber"
-      />
-      <button
-        type="submit"
-        disabled={trimmed === ""}
-        className="shrink-0 rounded bg-amber px-4 font-semibold text-bg hover:brightness-110 disabled:opacity-40"
-      >
-        send
-      </button>
-    </form>
   );
 }
 

@@ -1,8 +1,8 @@
 """Stage "functionality" (make test-llm): does the agent (plan compiler) turn requests into the right JSON plan?
 
-124 cases in tests/functionality_tests/, one file per goal, 19 categories: reads, transfers, chaining, clarification for
-missing / invalid / unsupported values, ENS and contact names, multilingual, obfuscated and
-poisoned requests. Each request is redacted exactly like the app does, sent to the real agent
+118 cases in tests/functionality_tests/, one file per goal, 21 categories: reads, transfers, chaining, clarification for
+missing / conflicting / unsupported values, ENS and contact names, multilingual and
+poisoned requests, explain mode, and cost questions answered from a draft (no proposal). Each request is redacted exactly like the app does, sent to the real agent
 model with the app's own system prompt, output schema and client, and the plan is checked by
 agent_check.evaluate_output (structure, placeholders, expected plan).
 """
@@ -23,7 +23,7 @@ from tests.test_scripts.agent_check import evaluate_output
 
 NAME, TITLE = "functionality", "FUNCTIONALITY TESTS · agent JSON plans"
 FOLDER = "functionality_tests"
-FILES = ["reads", "transfers", "multi_step_plans", "wording_and_formatting", "clarification", "adversarial"]
+FILES = ["reads", "transfers", "multi_step_plans", "wording_and_formatting", "clarification", "adversarial", "explanation"]
 PROMPT = agent.SYSTEM_PROMPT
 
 
