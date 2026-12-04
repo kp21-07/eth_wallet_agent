@@ -198,7 +198,7 @@ def warm_up_models(report=None) -> bool:
         ("load", f"Loading {Config.agent_model} into memory", lambda: llm.warm_up(Config.agent_model)),
         ("judge", "Safety check reads its instructions" + ("" if shared else f" (loading {Config.judge_model})"),
          judge.warm_up),
-        ("agent", "Assistant reads its instructions (about 5,000 tokens)", agent.warm_up),
+        ("agent", "Assistant reads its instructions (about 8,000 tokens)", agent.warm_up),
     ]
     started = time.time()
     all_ok = True

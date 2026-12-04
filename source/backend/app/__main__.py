@@ -56,7 +56,7 @@ class Stop(Exception):
 
 
 def say(message: str) -> None:
-    print(f"sawal ▸ {message}", flush=True)
+    print(f"sawal ▸ {message.replace(os.path.expanduser("~"), "~")}", flush=True)
 
 
 def is_local(url: str) -> bool:

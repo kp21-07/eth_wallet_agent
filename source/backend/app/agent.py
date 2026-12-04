@@ -114,11 +114,10 @@ def model(query: str, session_key: str, external: list[ExternalContent] | None =
 
 def explain(question: str, session_key: str, external: list[ExternalContent] | None = None) -> str | None:
     """Generate a plain-text explanation for an explanation-only request. Inputs must already be redacted."""
-    messages = [{"role": "system", "content": EXPLAIN_PROMPT}]
-    for user_msg, assistant_msg in history.get(session_key, []):
-        messages.append({"role": "user", "content": user_msg})
-        messages.append({"role": "assistant", "content": assistant_msg})
-    messages.append({"role": "user", "content": _build_user_message(question, external)})
+    # No chat history: its assistant turns are JSON plans (this one's included), which the model
+    # copied back instead of answering. The planner already wrote `question` with that context.
+    messages = [{"role": "system", "content": EXPLAIN_PROMPT},
+                {"role": "user", "content": _build_user_message(question, external)}]
     try:
         resp = llm.chat(Config.agent_model, messages)
     except llm.LLMError as e:

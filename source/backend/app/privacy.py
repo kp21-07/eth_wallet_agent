@@ -16,6 +16,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import os
 import re
 import socket
 from dataclasses import dataclass, field
@@ -196,6 +197,7 @@ def redact_for_log(text: str) -> str:
         text = str(text)
     if find_secrets(text):
         return "[withheld: possible secret]"
+    text = text.replace(os.path.expanduser("~"), "~")  # the home folder name is usually the user's name
     text = TX_RE.sub(_short, text)
     return ADDR_RE.sub(_short, text)
 

@@ -54,7 +54,7 @@ class _Config:
     # blocked 0/59 legitimate requests (llama3.2: 47/79) and caught 58/61 attacks.
     judge_model: str = _env("JUDGE_MODEL", "gemma4:e4b")
     llm_timeout: float = float(_env("LLM_TIMEOUT", "1000"))  # a cold prompt is slow on CPU
-    # The agent prompt alone is ~5k tokens; a smaller context would silently truncate it.
+    # The agent prompt alone is ~8k tokens; a smaller context would silently truncate it.
     llm_num_ctx: int = int(_env("LLM_NUM_CTX", "16384"))
     # Used only when the judge runs a different model from the agent.
     judge_num_ctx: int = int(_env("JUDGE_NUM_CTX", "4096"))

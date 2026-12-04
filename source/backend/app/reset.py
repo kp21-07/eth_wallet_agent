@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None, ask=input) -> int:
         return 0
     print("sawal ▸ this deletes SAWAL's saved data:")
     for p in paths:
-        print(f"           {p}  ({_size(os.path.getsize(p))})")
+        print(f"           {p.replace(os.path.expanduser("~"), "~")}  ({_size(os.path.getsize(p))})")
     print("         = all chats, payments and the spending history behind the daily limits, your accounts,\n"
           "           contacts, the audit log, settings and the signed limits. The app starts on its\n"
           "           first-run screen again. Not touched: the local chain (make reset-anvil) and MetaMask.")

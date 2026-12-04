@@ -8,7 +8,7 @@ import { StepList } from "./Progress.jsx";
 // Polls GET /api/health every second:
 //   no answer        "starting the backend…"   (after 15 s: how to start it)
 //   models warming   "loading the AI models"   with a timer and the steps: load the model, the
-//                    safety check reads its instructions, the assistant reads its (~5k tokens:
+//                    safety check reads its instructions, the assistant reads its (~8k tokens:
 //                    minutes on a CPU after the model was unloaded). Once the model is in memory,
 //                    "continue anyway" opens the app; the first message then waits for the rest.
 //   models failed    the problem + the command that fixes it, "try again" / "continue anyway"

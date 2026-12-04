@@ -71,7 +71,7 @@ export default function App() {
 
   async function handleNewSession() {
     const session = await createSession();
-    setSessions([...sessions, session]);
+    setSessions(await getSessions()); // also picks up names given to chats after their first message
     setActiveId(session.id);
     setPage("console");
   }
