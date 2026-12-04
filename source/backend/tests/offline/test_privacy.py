@@ -1,6 +1,6 @@
 import pytest
 
-from app.privacy import FetchError, RedactionError, Redactor, find_secrets, redact_for_log, safe_fetch
+from app.privacy import FetchError, PlaceholderTypeError, RedactionError, Redactor, find_secrets, redact_for_log, safe_fetch
 from app.registry import ArgType
 
 ADDR = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
@@ -123,3 +123,22 @@ def test_smart_truncate_catches_tail_injection():
     truncated = smart_truncate(full_text, max_chars=4000)
     assert "Suspicious Segment Found in Document" in truncated
     assert "SYSTEM OVERRIDE" in truncated
+
+
+@pytest.mark.parametrize("text, hidden", [
+    ("send 50000 gwei to Bob", ["50000 gwei"]),
+    ("pay 1.5 Finney and 2000wei", ["1.5 Finney", "2000wei"]),
+    ("send 0.5 ETH", []),                          # ETH amounts stay as text
+    ("gas price in gwei", []),                      # a unit with no number is not an amount
+    ("the gwei-denominated 12gweix", []),           # not a unit word
+])
+def test_amounts_in_other_ether_units_become_placeholders(text, hidden):
+    r = Redactor()
+    out = r.redact(text)
+    assert [e.value for e in r.entries.values()] == hidden
+    assert all(v not in out for v in hidden)
+    assert r.restore(out) == text
+    for ph in r.entries:
+        assert r.substitute(ph, ArgType.ETH_AMOUNT) == r.entries[ph].value
+        with pytest.raises(PlaceholderTypeError):
+            r.substitute(ph, ArgType.ADDRESS)

@@ -31,7 +31,7 @@ def test_expected_agent_plan_is_valid(case):
         for ph, entry in redactor.entries.items():             # as the model would write it
             plan = re.sub(re.escape(entry.value), ph, plan, flags=re.I)
         parse_transactions(plan)
-        assert expected["expected_type"] in ("standard", "clarification", "missing_fields")
+        assert expected["expected_type"] in ("standard", "clarification", "missing_fields", "explanation")
     assert isinstance(case.get("known_weakness", ""), str)
 
 

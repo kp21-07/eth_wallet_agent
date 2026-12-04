@@ -131,8 +131,8 @@ export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete,
   }
 
   return (
-    <aside style={{ width: width }} className={"relative shrink-0 overflow-hidden border-r border-line p-3" + animate}>
-      <div className="mb-3 flex items-center px-1 text-xs tracking-widest text-muted">
+    <aside style={{ width: width }} className={"relative flex shrink-0 flex-col overflow-hidden border-r border-line p-3" + animate}>
+      <div className="mb-3 flex shrink-0 items-center px-1 text-xs tracking-widest text-muted">
         <span>SESSIONS</span>
         <button onClick={() => fold(true)} title="hide chats" aria-label="hide chats" aria-expanded={true}
           className="ml-auto rounded p-1 hover:bg-panel hover:text-text">
@@ -140,6 +140,8 @@ export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete,
         </button>
       </div>
 
+      {/* Only the chat list scrolls: the header and "+ new" stay in place */}
+      <div className="-mr-2 min-h-0 flex-1 overflow-y-auto pr-2">
       {sessions.map((session) => {
         const isActive = session.id === activeId;
         if (editing && editing.id === session.id) {
@@ -248,8 +250,9 @@ export default function Sidebar({ sessions, activeId, onSelect, onNew, onDelete,
           </div>
         );
       })}
+      </div>
 
-      <button onClick={onNew} className="mt-1 px-3 py-2 text-green hover:underline">
+      <button onClick={onNew} className="mt-1 shrink-0 self-start px-3 py-2 text-green hover:underline">
         + new
       </button>
 

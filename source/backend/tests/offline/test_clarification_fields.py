@@ -114,7 +114,7 @@ def test_missing_value_becomes_needs_input_then_completes_without_llm():
 
 def test_fabricated_address_in_partial_plan_is_still_rejected():
     res = ask(f"send ETH to {ADDR}", {"0": send(to=ADDR2, amount="?")})  # raw address the model never saw
-    assert res["status"] == "ERROR" and "never given" in res["message"]
+    assert res["status"] == "ERROR" and "couldn't match" in res["message"] and "never given" in res["trace"]["rejected"]
 
 
 def test_invalid_answer_raises_with_label():

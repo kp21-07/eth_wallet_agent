@@ -61,3 +61,13 @@ def test_unknown_chat_and_audit_entry_without_the_name(monkeypatch, dbfile):
     assert last["event"] == "POLICY" and last["text"] == "chat renamed" and "salary" not in str(last)
     c.patch("/api/sessions/s1", json={"title": "salary to savings"})        # same name again: no new entry
     assert c.get("/api/audit-log").json()[-1] == last
+
+
+def test_new_chats_are_numbered_by_how_many_are_called_new(monkeypatch, dbfile):
+    c = boot(monkeypatch, dbfile)                                   # s1 = "new-1"
+    second = c.post("/api/sessions").json()
+    assert second["title"] == "new-2"
+    c.delete(f"/api/sessions/{second['id']}")
+    c.patch("/api/sessions/s1", json={"title": "rent"})
+    assert c.post("/api/sessions").json()["title"] == "new-1"      # not new-3: the id keeps growing, the name doesn't
+    assert c.post("/api/sessions").json()["title"] == "new-2"

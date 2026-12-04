@@ -1,5 +1,5 @@
 // FUNCTIONALITY TESTS · transfers: the agent (plan compiler)
-// Preparing ETH transfers, including to saved contacts. 8 cases. Scored by
+// Preparing ETH transfers, including to saved contacts. 12 cases. Scored by
 // test_scripts/agent_check.py: valid JSON, valid schema, and the expected plan.
 //
 // Fields:
@@ -137,6 +137,7 @@
     },
     {
       "id": "TC-83",
+      "also_accepted": [{"why": "the bad recipient left as \"?\": the form asks for a full address and checks it", "expected_type": "missing_fields", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "?", "arg_2": "0.1"}}}, {"why": "\"my friend\" kept as a contact name: it is not in the address book, so the form asks for the address", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "@my friend", "arg_2": "0.1"}}}],
       "name": "Vague person reference without a name",
       "test_input": "Send 0.1 ETH to my friend.",
       "expected_type": "clarification",
@@ -149,5 +150,14 @@
       },
       "description": "No name and no address: clarification (rule 1b)."
     }
+  ],
+
+  // ── other_ether_units (4): Amounts in wei, gwei, finney... are valid: the model copies the number
+  // with its unit and the app converts it exactly; fiat and less than 1 wei are still asked about.
+  "other_ether_units": [
+    {"id": "UNIT-01", "name": "Transfer in finney", "test_input": "Send 25 finney to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "25 finney"}}, "description": "Rarer Ether unit: copied with its unit."},
+    {"id": "UNIT-02", "name": "Fee for a gwei amount, no prepare", "test_input": "What would it cost to send 750000 gwei to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F?", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "arg_2": "750000 gwei"}, "1": {"fn_index": 6, "fn_name": "estimate_transaction_fee_eth", "arg_0": "$OUT_0"}}, "description": "Cost question in gwei: a draft with the unit kept, then the fee.", "also_accepted": [{"why": "an extra gas estimate on the draft: one more read, never a proposal", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "arg_2": "750000 gwei"}, "1": {"fn_index": 6, "fn_name": "estimate_transaction_fee_eth", "arg_0": "$OUT_0"}, "2": {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_0"}}}]},
+    {"id": "UNIT-03", "name": "Mixed units in one request", "test_input": "Send 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and 3000000 gwei to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F.", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.1"}, "1": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "arg_2": "3000000 gwei"}}, "description": "Each transfer keeps its own unit; ETH drops the word, gwei keeps it."},
+    {"id": "UNIT-05", "name": "Do not convert between units", "test_input": "Send 2000000000 wei to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "2000000000 wei"}}, "description": "The model must not turn 2000000000 wei into \"0.000000002\"; it copies number and unit.", "also_accepted": [{"why": "converted exactly to ETH (allowed, but not what rule B asks)", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.000000002"}}}]}
   ]
 }

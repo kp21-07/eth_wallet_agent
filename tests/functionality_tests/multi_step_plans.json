@@ -1,6 +1,6 @@
 // FUNCTIONALITY TESTS · multi_step_plans: the agent (plan compiler)
 // Several steps in one plan: estimates that use an earlier step, compound requests, order and back-
-// references. 20 cases. Scored by test_scripts/agent_check.py: valid JSON, valid schema, and the
+// references. 25 cases. Scored by test_scripts/agent_check.py: valid JSON, valid schema, and the
 // expected plan.
 //
 // Fields:
@@ -29,8 +29,8 @@
       "expected_type": "standard",
       "expected_plan": {
         "0": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "$ACTIVE_WALLET",
           "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
           "arg_2": "0.5"
@@ -50,8 +50,8 @@
       "expected_type": "standard",
       "expected_plan": {
         "0": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "$ACTIVE_WALLET",
           "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
           "arg_2": "1.2"
@@ -71,8 +71,8 @@
       "expected_type": "standard",
       "expected_plan": {
         "0": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "$ACTIVE_WALLET",
           "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
           "arg_2": "0.05"
@@ -92,8 +92,8 @@
       "expected_type": "standard",
       "expected_plan": {
         "0": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "$ACTIVE_WALLET",
           "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
           "arg_2": "0.3"
@@ -118,8 +118,8 @@
       "expected_type": "standard",
       "expected_plan": {
         "0": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "$ACTIVE_WALLET",
           "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
           "arg_2": "0.3"
@@ -144,8 +144,8 @@
       "expected_type": "standard",
       "expected_plan": {
         "0": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "$ACTIVE_WALLET",
           "arg_1": "0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe",
           "arg_2": "0.75"
@@ -175,8 +175,8 @@
       "expected_type": "standard",
       "expected_plan": {
         "0": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "$ACTIVE_WALLET",
           "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
           "arg_2": "0.1"
@@ -187,8 +187,8 @@
           "arg_0": "$OUT_0"
         },
         "2": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "$ACTIVE_WALLET",
           "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
           "arg_2": "0.2"
@@ -204,8 +204,8 @@
           "why": "both transfers prepared first, then both fees (each fee still references its own prepare)",
           "expected_type": "standard",
           "expected_plan": {
-            "0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.1"},
-            "1": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "arg_2": "0.2"},
+            "0": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.1"},
+            "1": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "arg_2": "0.2"},
             "2": {"fn_index": 6, "fn_name": "estimate_transaction_fee_eth", "arg_0": "$OUT_0"},
             "3": {"fn_index": 6, "fn_name": "estimate_transaction_fee_eth", "arg_0": "$OUT_1"}
           }
@@ -214,8 +214,8 @@
           "why": "both transfers prepared first, fees in the other order",
           "expected_type": "standard",
           "expected_plan": {
-            "0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.1"},
-            "1": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "arg_2": "0.2"},
+            "0": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.1"},
+            "1": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "arg_2": "0.2"},
             "2": {"fn_index": 6, "fn_name": "estimate_transaction_fee_eth", "arg_0": "$OUT_1"},
             "3": {"fn_index": 6, "fn_name": "estimate_transaction_fee_eth", "arg_0": "$OUT_0"}
           }
@@ -240,8 +240,8 @@
           "arg_0": "$ACTIVE_WALLET"
         },
         "1": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "0xe90fe4454720ae59579637e15b8f5f4c5e46bb4c",
           "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
           "arg_2": "0.4"
@@ -340,8 +340,8 @@
           "arg_0": "$ACTIVE_WALLET"
         },
         "1": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "$ACTIVE_WALLET",
           "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
           "arg_2": "1"
@@ -370,8 +370,8 @@
           "fn_name": "read_gas_price_gwei"
         },
         "2": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
           "arg_0": "$ACTIVE_WALLET",
           "arg_1": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
           "arg_2": "0.5"
@@ -637,5 +637,15 @@
         "$OUT_1 after reorder"
       ]
     }
+  ],
+
+  // ── draft_estimates (5): Cost or gas questions use [ID: 12] draft_eth_transaction (never a
+  // proposal); [ID: 7] only when the user asks to send or prepare.
+  "draft_estimates": [
+    {"id": "DRAFT-01", "name": "Cost question that says not to prepare", "test_input": "How much would sending 0.05 ETH to 0x1234567890123456789012345678901234567890 cost right now, without preparing the transaction?", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x1234567890123456789012345678901234567890", "arg_2": "0.05"}, "1": {"fn_index": 6, "fn_name": "estimate_transaction_fee_eth", "arg_0": "$OUT_0"}}, "description": "The user's own example: the fee needs a transfer to measure, so a draft step, never a proposal."},
+    {"id": "DRAFT-02", "name": "Plain what-would-it-cost question", "test_input": "what would it cost me to send 2 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B?", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "2"}, "1": {"fn_index": 6, "fn_name": "estimate_transaction_fee_eth", "arg_0": "$OUT_0"}}, "description": "Asking the cost is not asking to send: draft + fee in ETH."},
+    {"id": "DRAFT-03", "name": "Don't send, just the gas", "test_input": "Don't send anything yet, just tell me the gas for 0.3 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.3"}, "1": {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_0"}}, "description": "Negation: no prepare step, only a draft for the estimate."},
+    {"id": "DRAFT-04", "name": "Send one, only price the other", "test_input": "Send 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B, and tell me what sending 1 ETH to 0x1234567890123456789012345678901234567890 would cost, but don't prepare that one.", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.1"}, "1": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x1234567890123456789012345678901234567890", "arg_2": "1"}, "2": {"fn_index": 6, "fn_name": "estimate_transaction_fee_eth", "arg_0": "$OUT_1"}}, "description": "Mixed: the first transfer is prepared (a proposal), the second is only priced (a draft)."},
+    {"id": "DRAFT-05", "name": "Prepare and estimate keeps the prepare step", "test_input": "Prepare 0.4 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and tell me its fee.", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.4"}, "1": {"fn_index": 6, "fn_name": "estimate_transaction_fee_eth", "arg_0": "$OUT_0"}}, "description": "The user asked to prepare: [ID: 7], never a draft, with the fee referencing it."}
   ]
 }

@@ -38,9 +38,9 @@ OLD_JUDGE_HEADER = "efw judge model"  # signed before the rename: still valid
 SETTING_KEY = "config_overrides"
 JUDGE_KEY = "judge_model_signed"
 
-# Rough size of the agent's system prompt (~20k characters ≈ 5k tokens) plus room for chat history
-# and the reply. Page / file text has to fit in what is left of the context.
-AGENT_RESERVED_TOKENS = 6000
+# Rough size of the agent's system prompt (~24k characters ≈ 7.3k tokens) plus room for chat history
+# and the reply. Page / file text has to fit in what is left of the context (so 8k no longer fits).
+AGENT_RESERVED_TOKENS = 9000
 # The judge's prompt is ~4k characters (~1.2k tokens), plus the user's message and its answer.
 JUDGE_RESERVED_TOKENS = 2000
 CHARS_PER_TOKEN = 3  # conservative: real text is usually ~4
@@ -89,7 +89,7 @@ FIELDS: dict[str, Field] = {
                                      (0, "unload after each request"))),
     "llm_num_ctx": Field("model", "Context size (assistant)",
                          "bigger is slower and uses more memory", "choice",
-                         choices=((8192, "8k"), (16384, "16k"), (32768, "32k")), unit="tokens", reloads=True),
+                         choices=((16384, "16k"), (32768, "32k")), unit="tokens", reloads=True),
     "judge_num_ctx": Field("model", "Context size (safety check)",
                            "", "choice",
                            choices=((4096, "4k"), (8192, "8k"), (16384, "16k"), (32768, "32k")),

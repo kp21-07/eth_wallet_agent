@@ -27,7 +27,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.exception_handlers import http_exception_handler
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from web3 import HTTPProvider, Web3
 from web3.exceptions import TransactionNotFound
 
@@ -333,6 +333,20 @@ def _deleted_seqs() -> list[int]:
             if e["event"] == "POLICY" and e["text"].startswith("chat deleted") and re.fullmatch(r"s\d+", e["ref"])]
 
 
+def _default_title() -> str:
+    """new-<n>: n counts the chats whose name starts with "new" (not the chat id, which keeps
+    growing as chats are deleted); the next free number if that name is taken."""
+    titles = {s["title"] for s in sessions.values()}
+    n = sum(t.startswith("new") for t in titles) + 1
+    while f"new-{n}" in titles:
+        n += 1
+    return f"new-{n}"
+
+
+def _is_default_title(title: str) -> bool:
+    return re.fullmatch(r"new-\d+", title) is not None
+
+
 def _new_session() -> dict:
     # Never reuse the id of a deleted chat: its proposals and audit entries keep it. Two records,
     # either is enough: a counter in the settings table, and the "chat deleted" audit entries.
@@ -341,7 +355,7 @@ def _new_session() -> dict:
     if db.enabled:
         db.set_setting("last_session_seq", seq)
     sid = f"s{seq}"
-    sessions[sid] = {"id": sid, "seq": seq, "title": f"new-{seq}", "created_at": time.time(), "messages": []}
+    sessions[sid] = {"id": sid, "seq": seq, "title": _default_title(), "created_at": time.time(), "messages": []}
     _save_session(sid)
     return sessions[sid]
 
@@ -411,6 +425,7 @@ class AttachmentIn(BaseModel):
 class UserMessageRequest(BaseModel):
     text: str
     attachment: AttachmentIn | None = None  # one uploaded file, untrusted like a web page
+    contacts: list[str] = Field(default_factory=list, max_length=20)  # "@Name" tags picked from the address book
 
 
 class SessionRename(BaseModel):
@@ -498,12 +513,49 @@ def _untrusted_message(item: dict, judge_verdict: dict | None, blocked: bool) ->
     return msg
 
 
+READ_TITLES = {"read_balance_wei": "Balance", "read_balance_eth": "Balance", "read_gas_price_wei": "Gas price",
+               "read_gas_price_gwei": "Gas price", "estimate_gas": "Gas estimate",
+               "estimate_transaction_fee_wei": "Fee estimate", "estimate_transaction_fee_eth": "Fee estimate",
+               "read_transaction_details": "Transaction details", "read_transaction_status": "Transaction status"}
+
+
+def _gwei(wei: int) -> str:
+    return format((Decimal(wei) / Decimal(10**9)).normalize(), "f") + " gwei"
+
+
+def _who(address: str | None) -> str:
+    """An address with its name, if it is one of your accounts or contacts."""
+    if not address:
+        return "none (contract creation)"
+    name = (accounts.by_address(address) or {}).get("name") or contacts.name_for_address(address)
+    return f"{address} ({name})" if name else address
+
+
+def _detail_rows(d: dict) -> list[list[str]]:
+    """Transaction details as [label, value] rows, in plain units. Done here, not in the browser:
+    wei values pass 2^53, where JavaScript numbers lose digits."""
+    if not d.get("found"):
+        return [["Hash", d.get("hash", "")], ["Found", "no: not on this network"]]
+    shown = {"hash": ("Hash", str), "from": ("From", _who), "to": ("To", _who),
+             "value": ("Amount", lambda v: wei_to_eth(v) + " ETH"),
+             "blockNumber": ("Block", lambda v: "pending" if v is None else str(v)),
+             "nonce": ("Nonce", str), "gas": ("Gas limit", lambda v: f"{v:,}"),
+             "gasPrice": ("Gas price", _gwei), "maxFeePerGas": ("Max fee per gas", _gwei),
+             "maxPriorityFeePerGas": ("Max priority fee", _gwei), "chainId": ("Chain ID", str),
+             "input": ("Data", lambda v: "none" if v in ("0x", "", None) else f"{(len(v) - 2) // 2} bytes")}
+    rows = [[label, fmt(d[key])] for key, (label, fmt) in shown.items() if key in d]
+    return rows + [[k, str(v)] for k, v in d.items() if k not in shown and k != "found"]
+
+
 def _read_reply(output: dict) -> dict:
     fn, result = output["function"], output["result"]
+    title = READ_TITLES.get(fn, fn)
     if isinstance(result, dict):
-        return {"type": "info", "text": f"{fn}: {json.dumps(result)}"}
+        rows = _detail_rows(result) if fn == "read_transaction_details" else [[k, str(v)] for k, v in result.items()]
+        return {"type": "info", "text": f"{fn}: {json.dumps(result)}", "title": title, "rows": rows}
     unit = UNITS.get(fn, "")
-    return {"type": "info", "text": f"{fn}: {result} {unit}".strip()}
+    value = f"{result} {unit}".strip()
+    return {"type": "info", "text": f"{fn}: {value}", "title": title, "rows": [[title, value]]}
 
 
 def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | None) -> dict:
@@ -580,6 +632,10 @@ def _replies_for(sid: str, result: dict) -> list[dict]:
         replies.append({"type": "error", "text": result["message"]})
     elif status == "CLARIFY":
         replies.append({"type": "clarify", "question": result["question"], "options": []})
+    elif status == "EXPLAIN":
+        replies.append({"type": "info", "text": result["explanation"]})
+    elif status == "STOPPED":
+        replies.append({"type": "info", "text": "Stopped. Nothing was prepared."})
     elif status == "NEEDS_INPUT":
         # Structured clarification: one form field per value; `value: null` = missing.
         message = {"type": "clarify", "question": result["question"], "options": [],
@@ -591,6 +647,8 @@ def _replies_for(sid: str, result: dict) -> list[dict]:
         message["id"] = c.id
         replies.append(message)
     else:
+        if result.get("explanation"):
+            replies.append({"type": "info", "text": result["explanation"]})
         replies += [_read_reply(o) for o in result.get("outputs", [])]
         tainted_source = ", ".join(i["source"] for i in result.get("external", [])) or None
         for item in result.get("proposals", []):
@@ -669,6 +727,8 @@ def _audit_result(sid: str, result: dict) -> None:
         audit_log.add("CLARIFIED", sid, "asked for: " + ", ".join(asked), "model")
     elif status == "CLARIFY":
         audit_log.add("CLARIFIED", sid, f"asked: {result['question']}", "model")
+    elif status == "EXPLAIN":
+        audit_log.add("VALIDATED", sid, "explanation only (no node calls, no transaction)", "model")
     elif status == "COMPLETED":
         fns = ", ".join(o["function"] for o in result.get("outputs", []))
         audit_log.add("VALIDATED", sid, f"read-only: {fns}")
@@ -953,6 +1013,7 @@ def post_message(sid: str, payload: UserMessageRequest):
     # Only the newest form can be answered: a new message closes the older open ones.
     for c in clarifications.expire_open(sid):
         log.info("[clarification %s] closed: the user sent a new message", c.id)
+    pipeline.stop_requested.discard(sid)  # a stop pressed for an earlier request doesn't carry over
     withheld = bool(find_secrets(text))
     user_message = {"type": "user", "text": "[withheld: looked like a key or seed phrase]" if withheld else text}
     if upload:  # only the name and size are kept, never the file
@@ -966,7 +1027,8 @@ def post_message(sid: str, payload: UserMessageRequest):
         with pipeline_lock:
             _take_node_calls()  # start this request with an empty node record
             result = run_pipeline(text, sid, handlers, judge=judge, contacts=contacts, accounts=accounts,  # no approve_fn
-                                  attachments=[upload[0]] if upload else None)
+                                  attachments=[upload[0]] if upload else None,
+                                  tagged_contacts=[n[:40] for n in payload.contacts])
     except Exception:
         session["messages"].append({"type": "error", "text": "internal error while processing this request"})
         _save_session(sid)
@@ -974,16 +1036,31 @@ def post_message(sid: str, payload: UserMessageRequest):
 
     if "secret_gate" in result["trace"]:
         user_message["text"] = "[withheld: looked like a key or seed phrase]"  # in case the gate saw more
-    elif session["title"] == f"new-{session['seq']}":  # still the default name, not one the user chose
+    elif _is_default_title(session["title"]):  # still the default name, not one the user chose
         session["title"] = "-".join(re.findall(r"[a-z0-9]+", text.lower())[:3]) or session["title"]
 
     _audit_result(sid, result)
+    for name in result.get("contacts_used", []):
+        audit_log.add("VALIDATED", sid, f"saved contact '{name}' tagged by the user (picked from the address book)", "user")
     replies = _replies_for(sid, result)
     session["messages"] += replies
     _save_session(sid)  # replies, placeholder map and agent history
     log.info("[%s] → sent %d reply message(s) to the UI: %s", result["trace"].get("request_id", sid),
              len(replies), ", ".join(r["type"] for r in replies))
     return {"replies": replies}
+
+
+@app.post("/api/sessions/{sid}/stop")
+def stop_request(sid: str):
+    """Stop the chat's running request when its next step starts (a model call already running
+    finishes first). {"stopping": false} when nothing is running."""
+    _session(sid)
+    run = progress.board.get(sid)
+    running = bool(run and run["state"] == "running" and run["kind"] == "request")
+    if running:
+        pipeline.stop_requested.add(sid)
+        log.info("[%s] stop requested by the user", sid)
+    return {"stopping": running}
 
 
 def _read_attachment(att: AttachmentIn) -> tuple[ExternalContent, int]:
@@ -1878,6 +1955,8 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
         current_flow.set(c.flow)  # the answer continues the request that asked the question
     session = _session(c.session_id)
     log.info("[clarification %s] ▶ user answered %d field(s)", cid, len(payload.values))
+    pipeline.stop_requested.discard(c.session_id)  # a stop pressed for an earlier request doesn't carry over
+    history_before = list(agent.history.get(c.session_id, []))
     with pipeline_lock:  # shares the session's placeholder map and agent memory
         _take_node_calls()  # start this request with an empty node record
         try:
@@ -1890,6 +1969,11 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
         except (ValidationError, RedactionError) as e:
             clarifications.reopen(c)  # let the user correct the value
             raise HTTPException(400, str(e))
+        except pipeline.Stopped:
+            pipeline.stop_requested.discard(c.session_id)
+            agent.history[c.session_id] = history_before
+            clarifications.reopen(c)  # stopped before anything ran: the form can be sent again
+            raise HTTPException(409, "Stopped. Nothing was prepared; you can send the form again.")
         except Exception:
             clarifications.reopen(c)
             raise

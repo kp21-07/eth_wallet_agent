@@ -55,7 +55,7 @@ class _Config:
     judge_model: str = _env("JUDGE_MODEL", "gemma4:e4b")
     llm_timeout: float = float(_env("LLM_TIMEOUT", "1000"))  # a cold prompt is slow on CPU
     # The agent prompt alone is ~5k tokens; a smaller context would silently truncate it.
-    llm_num_ctx: int = int(_env("LLM_NUM_CTX", "8192"))
+    llm_num_ctx: int = int(_env("LLM_NUM_CTX", "16384"))
     # Used only when the judge runs a different model from the agent.
     judge_num_ctx: int = int(_env("JUDGE_NUM_CTX", "4096"))
     # -1 = keep the model and its cached prompts loaded until Ollama restarts.

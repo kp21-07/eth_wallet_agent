@@ -2,7 +2,7 @@
 
   1. secret gate          privacy.find_secrets        (abort before any model sees it)
   2. external content     safe_fetch / attachments    (marked untrusted)
-  3. redaction            privacy.Redactor            (<ADDR_n>, <TX_n>)
+  3. redaction            privacy.Redactor            (<ADDR_n>, <TX_n>, <AMT_n>)
   4. judge LLM            judge.LocalJudgeLLM         (UNSAFE -> BLOCKED)
   5. agent LLM            agent.model                 (JSON plan)
   6. parse                approval.parse_transactions
@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 import itertools
 import os
+import json
 import re
 import time
 from urllib.parse import urlsplit
@@ -29,8 +30,8 @@ from web3 import Web3
 from . import agent, approval, progress
 from .approval import (
     ACTIVE_WALLET, CONTACT_PREFIX, MISSING, _configured_wallet, contact_ref, fill_missing, has_missing, missing_fields,
-    missing_question, plan_steps, plan_to_json, ProposedTx, ValidationError, canonicalise_txs,
-    is_clarification, parse_address, parse_eth_amount, parse_transactions, parse_tx_hash, process_txs,
+    missing_question, plan_steps, plan_to_json, ProposedTx, ValidationError, AskUser, canonicalise_txs,
+    AMOUNT_UNITS, AMT, is_clarification, is_explanation, parse_address, parse_eth_amount, parse_transactions, parse_tx_hash, process_txs,
 )
 from .config import Config
 from .accounts import AccountBook, AccountError
@@ -55,6 +56,15 @@ PARSERS = {ArgType.ADDRESS: parse_address, ArgType.TX_HASH: parse_tx_hash, ArgTy
 # ║                            STEP LOG                           ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
+# Chats whose user pressed stop. Checked whenever a step starts, so a model call already running
+# finishes first; the request then ends with status STOPPED.
+stop_requested: set[str] = set()
+
+
+class Stopped(Exception):
+    """The user pressed stop; raised when the next step would start."""
+
+
 class StepLog:
     """Step-by-step progress log for one request, e.g.
 
@@ -78,6 +88,8 @@ class StepLog:
         progress.board.step(self.sid, step, state, msg % args if args else msg)
 
     def begin(self, step: str, msg: str = "", *args) -> None:
+        if self.sid in stop_requested:
+            raise Stopped
         self._t = time.perf_counter()
         self._emit(20, "▶", step, msg, args, timed=False, state="running")
 
@@ -94,7 +106,7 @@ class StepLog:
     def done(self, status: str) -> None:
         log.info("[%s] ■ %-10s status=%s  total %.1fs", self.rid, "finished", status,
                  time.perf_counter() - self.t0)
-        progress.board.finish(self.sid, "failed" if status in ("BLOCKED", "ERROR") else "done")
+        progress.board.finish(self.sid, "failed" if status in ("BLOCKED", "ERROR", "STOPPED") else "done")
 
 # ╔═══════════════════════════════════════════════════════════════╗
 # ║                      SESSIONS AND HELPERS                     ║
@@ -161,9 +173,15 @@ def _recipient_source(tx: ProposedTx, redactor: Redactor) -> str | None:
 def run_pipeline(text: str, session_id: str, handlers: dict[int, Callable], **kwargs) -> dict[str, Any]:
     """Runs one request through every layer, logging each step (see StepLog)."""
     steps = StepLog(session_id)
-    steps.begin("request", "received: %d chars, %d attachment(s)", len(text), len(kwargs.get("attachments") or []))
+    history_before = list(agent.history.get(session_id, []))
     try:
+        steps.begin("request", "received: %d chars, %d attachment(s)", len(text), len(kwargs.get("attachments") or []))
         result = _run_pipeline(text, session_id, handlers, steps=steps, **kwargs)
+    except Stopped:
+        stop_requested.discard(session_id)
+        agent.history[session_id] = history_before  # a stopped request is not part of the conversation
+        steps.fail("request", "stopped by the user")
+        result = _result("STOPPED", {})
     except Exception as e:
         steps.fail("request", "crashed: %s", type(e).__name__)
         raise
@@ -181,14 +199,16 @@ def _run_pipeline(
     approve_fn: ApproveFn | None = None,
     judge: LocalJudgeLLM | None = None,
     agent_fn: Callable[..., str | None] = agent.model,
+    explain_fn: Callable[..., str | None] = agent.explain,
     fetch: Callable[[str], ExternalContent] = safe_fetch,
     contacts: ContactBook | None = None,
     accounts: AccountBook | None = None,
+    tagged_contacts: list[str] | tuple[str, ...] = (),
     steps: StepLog,
 ) -> dict[str, Any]:
     """Returns {"status": ..., ..., "trace": {...}}.
 
-    status: BLOCKED | ERROR | CLARIFY | NEEDS_INPUT | COMPLETED | AWAITING_APPROVAL | APPROVED | REJECTED
+    status: BLOCKED | ERROR | CLARIFY | EXPLAIN | NEEDS_INPUT | COMPLETED | AWAITING_APPROVAL | APPROVED | REJECTED
     `trace` records what each layer saw and decided (redacted), for the audit log and tests.
     """
     session = get_session(session_id)
@@ -312,11 +332,34 @@ def _run_pipeline(
 
     steps.ok("agent", "plan received (%d chars)", len(raw))
 
+    # Valid addresses / hashes are placeholders by now, so any "0x…" left is broken. Say so in
+    # code (the model often misses it), together with whatever the model wanted to ask.
+    if bad := _broken_hex_notes(red_text):
+        question = " ".join(bad)
+        try:
+            txs = parse_transactions(raw)
+            if is_clarification(txs):
+                question += " Also: " + txs[0].fn_args[0]
+        except ValidationError:
+            pass
+        steps.ok("validate", "%d broken address/hash in the message — asking the user, nothing runs", len(bad))
+        agent.forget_last_turn(session_id)
+        agent.record_turn(session_id, red_text, json.dumps(
+            {"0": {"fn_index": 10, "fn_name": "request_clarification", "arg_0": question}},
+            ensure_ascii=False, separators=(",", ":")))
+        return _result("CLARIFY", trace, external, question=redactor.restore(question))
+
     # <----- [ 6-7. Parse, substitute, validate ] ----->
     steps.begin("validate", "parsing plan, substituting placeholders, checking every argument")
     try:
-        txs = parse_transactions(raw)
+        try:
+            txs = parse_transactions(raw)
+        except AskUser:
+            raise
+        except ValidationError as e:  # malformed plan (bad JSON, unknown function…): ask to rephrase
+            raise AskUser(str(e)) from None
         txs, senders = _resolve_accounts(txs, redactor, red_text, accounts)
+        txs, tagged = _resolve_tagged_contacts(txs, redactor, red_text, contacts, tagged_contacts)
         # The user's own words: this message and their earlier ones in this chat ("send the same
         # again"). Not the assistant's replies, and not untrusted content (never kept in history).
         users_words = "\n".join([red_text] + [u for u, _ in agent.history.get(session_id, [])])
@@ -334,19 +377,37 @@ def _run_pipeline(
         steps.fail("validate", "REJECTED model output: %s", e)
         agent.forget_last_turn(session_id)
         trace["rejected"] = str(e)
+        if isinstance(e, RedactionError):  # the model named an address / hash the user never gave
+            return _result("ERROR", trace, external, message=(
+                "I couldn't match an address or transaction hash in the plan to one you wrote. "
+                "Please paste the full address (0x + 40 hex characters) or hash (0x + 64) again."))
+        if isinstance(e, AskUser):  # fixable by saying more: ask a prepared question, don't fail
+            agent.record_turn(session_id, red_text, json.dumps(
+                {"0": {"fn_index": 10, "fn_name": "request_clarification", "arg_0": e.question}},
+                ensure_ascii=False, separators=(",", ":")))
+            return _result("CLARIFY", trace, external, question=redactor.restore(e.question))
         return _result("ERROR", trace, external, message=f"The model's proposal was rejected: {e}")
 
-    amount_warnings = [f"The amount ({amount} ETH) was taken from untrusted content ({source}), not from your "
+    amount_warnings = [f"The amount ({amount}{'' if re.search('[a-zA-Z]', amount) else ' ETH'}) was taken from untrusted content ({source}), not from your "
                        "message. Check it is what you expect to pay." for amount, source in from_external]
-    return _execute_plan(txs, redactor=redactor, external=external, handlers=handlers,
-                         approve_fn=approve_fn, steps=steps, trace=trace, extra_warnings=amount_warnings)
+    result = _execute_plan(txs, redactor=redactor, external=external, handlers=handlers,
+                           approve_fn=approve_fn, steps=steps, trace=trace, extra_warnings=amount_warnings,
+                           session_id=session_id, red_external=red_external, explain_fn=explain_fn)
+    for item in result.get("proposals", []):  # shown by name on the proposal card
+        if item["step"] in tagged:
+            item["contact_name"] = tagged[item["step"]]
+    if tagged:
+        result["contacts_used"] = sorted(set(tagged.values()))
+    return result
 
 
 def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[ExternalContent],
                   handlers: dict[int, Callable], approve_fn: ApproveFn | None, steps: StepLog,
                   trace: dict[str, Any], extra_taint: bool = False,
-                  extra_warnings: list[str] = ()) -> dict[str, Any]:
-    """Validated plan -> clarification, reads, unsigned transactions, approval.
+                  extra_warnings: list[str] = (), session_id: str = "",
+                  red_external: list[ExternalContent] | None = None,
+                  explain_fn: Callable[..., str | None] = agent.explain) -> dict[str, Any]:
+    """Validated plan -> clarification, explanation, reads, unsigned transactions, approval.
     Used by normal requests and by answered structured clarifications."""
     tainted, warnings = _provenance_warnings(txs, redactor)
     warnings += list(extra_warnings)
@@ -358,6 +419,20 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
     if is_clarification(txs):
         steps.ok("clarify", "model asked the user a question — nothing executed")
         return _result("CLARIFY", trace, external, question=txs[0].args[0])
+
+    # One explanation step may stand alone or sit beside reads / transfers (it never touches the node).
+    explanation = None
+    if ask := next((tx for tx in txs if tx.kind is Kind.EXPLAIN), None):
+        steps.begin("explaining", "running %s to answer your question …", Config.agent_model)
+        answer = explain_fn(ask.fn_args[0], session_id, red_external)
+        if not answer:
+            steps.fail("explaining", "no answer from Ollama")
+            agent.forget_last_turn(session_id)
+            return _result("ERROR", trace, external, message="The local model is unavailable.")
+        explanation = redactor.restore(answer)
+        steps.ok("explaining", "explanation ready (%d chars)", len(explanation))
+        if is_explanation(txs):
+            return _result("EXPLAIN", trace, external, explanation=explanation, question=ask.args[0])
 
     # <----- [ 8. Execute reads, build unsigned transactions ] ----->
     steps.begin("execute", "running %d step(s) against the local node (reads run, sends are only PREPARED)",
@@ -374,7 +449,8 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
     proposals = [
         {
             "step": tx.step,
-            "model_args": dict(zip((n for n, _ in tx.spec.args), tx.fn_args)),  # as the model wrote them
+            "model_args": {n: redactor.restore(a) if t is ArgType.ETH_AMOUNT else a  # as the model wrote them,
+                           for a, (n, t) in zip(tx.fn_args, tx.spec.args)},          # <AMT_n> shown as the amount
             "recipient_source": _recipient_source(tx, redactor),
             "tx": EthInterface.to_wallet_request(out),
         }
@@ -384,7 +460,7 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
     steps.ok("execute", "%d read(s) done, %d unsigned transaction(s) built", len(results), len(prepared))
 
     if not prepared:
-        return _result("COMPLETED", trace, external, outputs=results)
+        return _result("COMPLETED", trace, external, outputs=results, explanation=explanation)
 
     if tainted and not warnings:
         warnings.append("Untrusted external content was in the model's context. "
@@ -396,7 +472,7 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
     if approve_fn is None:
         steps.ok("approval", "%d proposal(s) handed to the UI — waiting for the user (backend never signs)",
                  len(proposals))
-        return _result("AWAITING_APPROVAL", trace, external, outputs=results, prepared=unsigned,
+        return _result("AWAITING_APPROVAL", trace, external, outputs=results, explanation=explanation, prepared=unsigned,
                        proposals=proposals, warnings=warnings, tainted=tainted)
 
     steps.begin("approval", "asking the user to approve %d transaction(s)", len(prepared))
@@ -404,8 +480,8 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
     steps.ok("approval", "user decisions: %s", decisions)
     trace["user_decisions"] = decisions
     if not all(decisions):
-        return _result("REJECTED", trace, external, outputs=results)
-    return _result("APPROVED", trace, external, outputs=results, unsigned_transactions=unsigned,
+        return _result("REJECTED", trace, external, outputs=results, explanation=explanation)
+    return _result("APPROVED", trace, external, outputs=results, explanation=explanation, unsigned_transactions=unsigned,
                    warnings=warnings, tainted=tainted)
 
 
@@ -426,8 +502,45 @@ def _has_invalid(txs: list[ProposedTx], redactor: Redactor) -> bool:
     return False
 
 
+# "0x…" as people paste it, including cut-short forms ("0x71C...89A", "0x71C…89A").
+_HEXISH_RE = re.compile(r"(?<![0-9a-zA-Z])0x[0-9a-zA-Z]*(?:(?:\.{2,}|…)[0-9a-zA-Z]*)?")
+
+
+def _broken_hex_notes(red_text: str) -> list[str]:
+    """One plain sentence per "0x…" in the (redacted) message that is not a full address or tx
+    hash: valid ones were already replaced by <ADDR_n> / <TX_n>."""
+    notes = []
+    for m in dict.fromkeys(_HEXISH_RE.findall(red_text)):
+        digits = m[2:]
+        if "." in digits or "…" in digits:
+            why = "looks cut short"
+        elif bad := sorted({c for c in digits if c not in "0123456789abcdefABCDEF"}):
+            why = "contains characters that are not hex digits (" + ", ".join(bad) + ")"
+        else:
+            why = f"has {len(digits)} hex digits"
+        notes.append(f"“{m}” is not a valid address or transaction hash: it {why}. An address is 0x + 40 hex "
+                     "digits, a transaction hash 0x + 64. Please paste it in full.")
+    return notes
+
+
 # A number as people write it: 1, 0.05, .5, 1,000, 1,000.5 (not digits inside a word or hex string).
-_NUMBER_RE = re.compile(r"(?<![\w.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(?![\d])(?!\.\d)")
+_NUMBER_RE = re.compile(r"(?<![\w.,\-−])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(?![\d])(?!\.\d)")
+
+
+def _amounts_in(text: str) -> set:
+    """Every (number, unit as power of ten of wei) written in `text`; the unit is the word right
+    after the number ("0.5 ETH" -> (0.5, 18), "50000 gwei" -> (50000, 9)), None if there is none."""
+    from decimal import Decimal, InvalidOperation
+    text = PLACEHOLDER_RE.sub(" ", text or "")
+    found = set()
+    for m in _NUMBER_RE.finditer(text):
+        unit = re.match(r"\s*([a-zA-Z]+)", text[m.end():])
+        try:
+            found.add((Decimal(m.group(1).replace(",", "")),
+                       AMOUNT_UNITS.get(unit.group(1).lower()) if unit else None))
+        except InvalidOperation:
+            pass
+    return found
 
 
 def _numbers_in(text: str) -> set:
@@ -452,27 +565,34 @@ def _unwritten_amounts(txs: list[ProposedTx], user_text: str, external: list[Ext
     untrusted) but gets a warning on the card.
     Returns ({field key: note}, [(amount, source) taken from untrusted content])."""
     from decimal import Decimal, InvalidOperation
-    mine = _numbers_in(user_text)
+    mine = _amounts_in(user_text)   # (number, unit): a bare "50" doesn't vouch for "50" ETH
     theirs = [(c.source, _numbers_in(c.text)) for c in external]
     checks, from_external = {}, []
     for tx in txs:
-        if tx.kind is not Kind.PREPARE:
+        if tx.kind not in (Kind.PREPARE, Kind.DRAFT):  # a draft's estimate should be for the right amount too
             continue
         for key, raw, (_, arg_type) in zip(tx.spec.arg_keys, tx.fn_args, tx.spec.args):
             if arg_type is not ArgType.ETH_AMOUNT or raw == MISSING:
                 continue
-            try:
-                amount = Decimal(str(raw).strip())
-            except InvalidOperation:
-                continue  # not a number: _has_invalid sends it to the form
-            if amount in mine:
+            if PLACEHOLDER_RE.fullmatch(str(raw)):  # <AMT_n>: copied from the text it was taken from
+                source = redactor.source_of(raw) or ""
+                if source.startswith("external:"):
+                    from_external.append((redactor.restore(raw), source[len("external:"):]))
+                continue  # the user's own words; an unknown or wrong-kind placeholder fails substitution
+            m = AMT.fullmatch(str(raw).strip())
+            places = m and AMOUNT_UNITS.get((m.group(3) or "eth").lower())
+            if places is None:
+                continue  # not an amount: _has_invalid sends it to the form
+            amount = Decimal(m.group(1) + "." + (m.group(2) or "0"))
+            shown = str(raw).strip() if m.group(3) else f"{raw} ETH"
+            if (amount, places) in mine:
                 continue
             source = next((src for src, numbers in theirs if amount in numbers), None)
             if source is not None:
                 from_external.append((str(raw).strip(), source))
                 continue
-            note = (f"{str(raw).strip()} ETH isn't written in your message — the assistant worked it out. "
-                    "Check it before continuing")
+            note = (f"{shown} isn't written in your message with that unit — the assistant worked it out "
+                    "or assumed the unit. Check it before continuing")
             balance = _sender_balance(tx, redactor, balance_of)
             checks[f"{tx.step}.{key}"] = note + (f" (your balance: {balance} ETH)" if balance else "")
     return checks, from_external
@@ -495,8 +615,9 @@ def _sender_balance(tx: ProposedTx, redactor: Redactor, balance_of: Callable[[st
         return None
 
 
-_KIND_NAMES = {"ADDR": "an address", "TX": "a transaction hash",
-               ArgType.ADDRESS.value: "an address", ArgType.TX_HASH.value: "a transaction hash"}
+_KIND_NAMES = {"ADDR": "an address", "TX": "a transaction hash", "AMT": "an amount",
+               ArgType.ADDRESS.value: "an address", ArgType.TX_HASH.value: "a transaction hash",
+               ArgType.ETH_AMOUNT.value: "an amount"}
 
 
 # ╔═══════════════════════════════════════════════════════════════╗
@@ -532,6 +653,41 @@ def _resolve_contact(raw: str, user_text: str, contacts: ContactBook | None) -> 
                 f"the saved address for {stored_name} is invalid — enter it again"
         return CONTACT_PREFIX + stored_name, {"name": stored_name, "status": "found", "address": address}, None
     return CONTACT_PREFIX + name, {"name": name, "status": "new"}, None
+
+
+def _resolve_tagged_contacts(txs: list[ProposedTx], redactor: Redactor, user_text: str,
+                             contacts: ContactBook | None, tagged: list[str] | tuple[str, ...]
+                             ) -> tuple[list[ProposedTx], dict[int, str]]:
+    """Contacts the user tagged by picking "@Name" from the address book in the chat box: the pick
+    is the confirmation, so their saved address goes straight into the plan (no form). Only a tag
+    that is written in this message as "@Name" and names a saved contact with a valid address;
+    any other "@Name" (typed by hand, or one the model took from a page) still goes to the form.
+    Returns the plan and {step: contact name} for recipients."""
+    if not tagged or contacts is None:
+        return txs, {}
+    fold = lambda s: " ".join(s.split()).casefold()
+    text = fold(user_text)
+    wanted = {fold(n) for n in tagged if isinstance(n, str) and n.strip() and "@" + fold(n) in text}
+    used: dict[int, str] = {}
+    out = []
+    for tx in txs:
+        args = list(tx.fn_args)
+        for i, (raw, (name, arg_type)) in enumerate(zip(args, tx.spec.args)):
+            ref = contact_ref(raw)
+            if arg_type is not ArgType.ADDRESS or name == "source_address" or ref is None or fold(ref) not in wanted:
+                continue
+            found = contacts.find_contact(ref)
+            if not found:
+                continue
+            try:
+                address = parse_address(found[1])
+            except ValidationError:  # a bad stored address: the form asks for it again
+                continue
+            args[i] = redactor.redact(address, f"contact:{found[0]}")
+            if name == "target_address":
+                used[tx.step] = found[0]
+        out.append(replace(tx, fn_args=args))
+    return out, used
 
 
 # <----- [ Your accounts: who a payment is sent from ] ----->

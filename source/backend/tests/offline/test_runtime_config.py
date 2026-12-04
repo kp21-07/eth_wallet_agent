@@ -75,7 +75,7 @@ def test_setting_a_value_back_to_its_default_drops_the_override(db):
     ({"max_steps": 2.5}, "whole number"),
     ({"max_steps": True}, "whole number"),
     ({"llm_timeout": "soon"}, "must be a number"),
-    ({"llm_num_ctx": 2048}, "must be one of 8k, 16k, 32k"),   # would cut off the agent's prompt
+    ({"llm_num_ctx": 8192}, "must be one of 16k, 32k"),    # would cut off the agent's prompt
     ({"llm_keep_alive": "1h"}, "must be one of"),
     ({"ollama_url": "http://evil.example"}, "can't be changed here"),
     ({"rpc_url": "http://evil.example"}, "can't be changed here"),
@@ -101,13 +101,13 @@ def test_auto_means_let_ollama_decide(db):
 
 def test_page_text_must_fit_in_the_assistant_context(db):
     rc = make(db)
-    too_big = max_page_chars(8192) + 1
-    with pytest.raises(ConfigError, match="8k assistant context"):
+    too_big = max_page_chars(16384) + 1
+    with pytest.raises(ConfigError, match="16k assistant context"):
         rc.update({"fetch_max_chars": too_big})
-    rc.update({"llm_num_ctx": 16384, "fetch_max_chars": too_big})  # together: fine
+    rc.update({"llm_num_ctx": 32768, "fetch_max_chars": too_big})  # together: fine
     assert Config.fetch_max_chars == too_big
     with pytest.raises(ConfigError, match="instructions get cut off"):
-        rc.update({"llm_num_ctx": 8192})                           # would now be too small
+        rc.update({"llm_num_ctx": 16384})                          # would now be too small
 
 
 def test_hand_edited_values_are_ignored_on_load(db):

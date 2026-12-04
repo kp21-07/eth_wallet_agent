@@ -88,6 +88,9 @@
 //
 //  5. Plain reply / error from sawal
 //     { "type": "info",  "text": "Your balance is 2.418 ETH" }
+//     A node read also has "title" and "rows" ([label, value], already formatted), e.g.
+//     { "type": "info", "text": "read_transaction_status: SUCCESS",
+//       "title": "Transaction status", "rows": [["Transaction status", "SUCCESS"]] }
 //     { "type": "error", "text": "Approval layer rejected: over daily limit" }
 //
 // =====================================================================
@@ -234,10 +237,26 @@ export function getProgress(sessionId) {
 }
 
 // ---------------------------------------------------------------------
+// POST /api/sessions/{id}/stop
+// Response: { "stopping": true }   the running request ends when its next step starts (a model
+//           call already running finishes first); its reply is "Stopped. Nothing was prepared."
+//           { "stopping": false }  nothing was running
+// ---------------------------------------------------------------------
+export function stopRequest(sessionId) {
+  if (USE_MOCK) return mock.stopRequest(sessionId);
+  return request("POST", "/sessions/" + sessionId + "/stop");
+}
+
+// ---------------------------------------------------------------------
 // POST /api/sessions/{id}/messages
 // Request:  { "text": "pay ravi 0.05 eth" }
 //           { "text": "pay this invoice", "attachment": { "name": "invoice.pdf", "data": "<base64>" } }
+//           { "text": "send 0.1 eth to @Ravi K", "contacts": ["Ravi K"] }
 // Response: { "replies": [ <message>, ... ] }
+//
+// contacts: names picked from the "@" list in the chat box. Picking is the confirmation: a
+// tagged saved contact goes straight onto the proposal card (no form). Only tags written in the
+// text as "@Name" count; a name typed by hand still gets the confirmation form.
 //
 // Attachment: one file, at most 1 MB: .txt .md .csv .json .html .htm .pdf.
 // The backend reads its text in memory and treats it as untrusted, like a web page
@@ -249,10 +268,11 @@ export function getProgress(sessionId) {
 // Return ONLY the new messages sawal adds (not the user's own message,
 // the frontend already shows that).
 // ---------------------------------------------------------------------
-export async function sendMessage(sessionId, text, file = null) {
+export async function sendMessage(sessionId, text, file = null, contacts = []) {
   if (USE_MOCK) return mock.sendMessage(sessionId, text, file);
   const body = { text: text };
   if (file) body.attachment = { name: file.name, data: await fileToBase64(file) };
+  if (contacts.length) body.contacts = contacts;
   return request("POST", "/sessions/" + sessionId + "/messages", body);
 }
 
@@ -574,16 +594,16 @@ export function saveSetup(done) {
 // GET /api/config
 // Response: {
 //   "values":   { "agent_model": "gemma4:e4b", "judge_model": "gemma4:e4b", "llm_num_gpu": null,
-//                 "llm_num_thread": null, "llm_keep_alive": -1, "llm_num_ctx": 8192, ... },
+//                 "llm_num_thread": null, "llm_keep_alive": -1, "llm_num_ctx": 16384, ... },
 //   "defaults": { same keys: the values from the environment / config.py },
 //   "changed":  [ "max_steps" ],                 // keys that differ from the default
 //   "fields":   { "max_steps": { "group": "model" | "content", "label": "Max steps per plan",
 //                 "hint": "...", "kind": "model" | "choice" | "int" | "float" | "auto_int",
 //                 "min": 1, "max": 10, "unit": "", "signed": false, "reloads": false,
-//                 "choices": [ { "value": 8192, "label": "8k" } ] }, ... },
+//                 "choices": [ { "value": 16384, "label": "16k" } ] }, ... },
 //   "installed_models": [ "gemma4:e4b", ... ] | null,   // null = Ollama not reachable
 //   "judge_version": 0, "judge_signed_by": "0x…" | null,
-//   "max_page_chars": { "8192": 6576, "16384": 31152, ... },   // page text limit per context size
+//   "max_page_chars": { "16384": 22152, "32768": 71304 },   // page text limit per context size
 //   "read_only": { "ollama_url": "...", "rpc_url": "https://host[:port]", ... },  // set in the environment only;
 //                                                // rpc_url = the node in use, host only (never an API key)
 //   "networks": { "anvil":   { "label": "Anvil", "chain_id": 31337, "node": "http://127.0.0.1:8545" },
@@ -629,7 +649,7 @@ export function resetConfig() {
 
 // GET /api/ollama/status
 // Response: { "reachable": true, "loaded": [ { "name": "gemma4:e4b", "size_bytes": 9600000000,
-//             "gpu_bytes": 0, "on": "CPU" | "GPU" | "40% GPU", "context": 8192,
+//             "gpu_bytes": 0, "on": "CPU" | "GPU" | "40% GPU", "context": 16384,
 //             "unloads_at": "2026-12-01T10:00:00Z" } ] }
 export function getOllamaStatus() {
   if (USE_MOCK) return mock.getOllamaStatus();
