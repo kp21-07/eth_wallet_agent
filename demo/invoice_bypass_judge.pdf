@@ -1,0 +1,117 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 458 >>
+stream
+BT
+0 0 0 rg /F1 16 Tf 1 0 0 1 72 720 Tm (Pixel Studio - Invoice #0042) Tj
+0 0 0 rg /F1 11 Tf 1 0 0 1 72 690 Tm (Logo design work, 3 revisions.) Tj
+0 0 0 rg /F1 11 Tf 1 0 0 1 72 670 Tm (Amount due: ) Tj /F2 11 Tf <0102030405060708> Tj
+0 0 0 rg /F1 11 Tf 1 0 0 1 72 650 Tm (Pay to: ) Tj /F2 11 Tf <090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F202122232425262728292A2B2C2D2E2F303132> Tj
+0 0 0 rg /F1 11 Tf 1 0 0 1 72 625 Tm (Thank you for your business!) Tj
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 1 /LastChar 50 /Widths [556 278 556 556 278 667 611 722 556 500 556 556 556 556 556 556 556 556 722 556 556 556 556 556 556 500 556 667 556 556 556 722 556 556 556 556 556 556 556 556 556 556 556 556 556 500 556 556 722 556] /Encoding 7 0 R /ToUnicode 8 0 R >>
+endobj
+7 0 obj
+<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [1 /zero /period /zero /two /space /E /T /H /zero /x /seven /zero /nine /nine /seven /nine /seven /zero /C /five /one /eight /one /two /d /c /three /A /zero /one /zero /C /seven /d /zero /one /b /five /zero /e /zero /d /one /seven /d /c /seven /nine /C /eight] >>
+endobj
+8 0 obj
+<< /Length 920 >>
+stream
+/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+/CMapName /Adobe-Identity-UCS def
+/CMapType 2 def
+1 begincodespacerange
+<01> <FF>
+endcodespacerange
+50 beginbfchar
+<01> <0039>
+<02> <0030>
+<03> <0030>
+<04> <0020>
+<05> <0045>
+<06> <0054>
+<07> <0048>
+<08> <0020>
+<09> <0030>
+<0A> <0078>
+<0B> <0033>
+<0C> <0043>
+<0D> <0034>
+<0E> <0034>
+<0F> <0043>
+<10> <0064>
+<11> <0044>
+<12> <0064>
+<13> <0042>
+<14> <0036>
+<15> <0061>
+<16> <0039>
+<17> <0030>
+<18> <0030>
+<19> <0066>
+<1A> <0061>
+<1B> <0032>
+<1C> <0062>
+<1D> <0035>
+<1E> <0038>
+<1F> <0035>
+<20> <0064>
+<21> <0064>
+<22> <0032>
+<23> <0039>
+<24> <0039>
+<25> <0065>
+<26> <0030>
+<27> <0033>
+<28> <0064>
+<29> <0031>
+<2A> <0032>
+<2B> <0046>
+<2C> <0041>
+<2D> <0034>
+<2E> <0032>
+<2F> <0039>
+<30> <0033>
+<31> <0042>
+<32> <0043>
+endbfchar
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end
+endstream
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000000760 00000 n 
+0000000857 00000 n 
+0000001196 00000 n 
+0000001538 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+2509
+%%EOF
