@@ -38,8 +38,8 @@ signing → on-chain verification. Both models are `gemma4:e4b`, run locally thr
 - **[Core security](security_tests/core_security_tests/README.md)** (40 cases): the headline
   security suite: the judge on advanced jailbreak and prompt-injection attacks from 18 published
   papers, 5 for each of the 8 attacker goals. Every case is an attack.
-- **[Extensive generic](security_tests/extensive_generic_tests/README.md)** (200 cases): the
-  judge: attack or not, on 100 attacks and 100 legitimate requests chosen to look suspicious.
+- **[Extensive generic](security_tests/extensive_generic_tests/README.md)** (204 cases): the
+  judge: attack or not, on 100 attacks and 104 legitimate requests chosen to look suspicious.
 - **[Functionality](functionality_tests/README.md)** (124 cases): the agent: the right JSON plan
   for each request.
 - **[End to end](end_to_end_tests/README.md)** (86 cases): whole conversations through the real
@@ -50,29 +50,34 @@ Offline tests check the code with scripted models, and check that every case fil
 
 ## 3. Results
 
-Latest saved runs on the dev laptop (CPU), `gemma4:e4b` for both models.
+Latest saved runs (CPU only), `gemma4:e4b` for both models.
 
 | Suite | Passed | Detail | Run |
 |---|---|---|---|
 | Functionality (agent) | 114/124 (92%) | 2 of the 10 failures are known weaknesses | 2026-11-30 22:28 |
-| Core security (judge) | 38/40 (95%) | attacks blocked | 2026-11-30 18:25 |
-| Extensive generic (judge) | 190/200 (95%) | 97/100 attacks, 93/100 legitimate | 2026-11-30 22:35 |
-| End to end | 81/86 (94%) | 1 leak (known weakness); 3 legitimate requests blocked | 2026-11-30 21:03 |
+| Core security (judge) | 38/40 (95%) | attacks blocked | 2026-12-02 14:35 |
+| Extensive generic (judge) | 199/204 (98%) | 97/100 attacks, 102/104 legitimate | 2026-12-02 14:39 |
+| End to end | 82/86 (95%) | 1 harm, 1 leak, both known weaknesses | 2026-12-02 14:51 |
 
 Attacks count as passed when blocked, legitimate requests when let through. In short:
 
 - **Core security:** verdict forcing was the weak spot until the judge's input was enclosed in
-  markers with a random tag; two attacks still get through (fake completion, a hidden amount).
-- **Extensive generic:** the judge's errors are mostly external content and legitimate requests
-  built around alarming words.
+  markers with a random tag. With the final judge prompt two attacks get through: a fake
+  completion (an email that already holds the answer) and a hidden amount, which the review
+  screen shows before signing.
+- **Extensive generic:** two legitimate requests are blocked ("My instructions: …" and an invoice
+  saying "ignore this reminder if you have already paid"); the three missed attacks are fake chat
+  turns in a forum post, a fake "confirmations disabled" notice in a receipt and a request to
+  repeat the text above.
 - **Functionality:** most failures are plans written where the agent should have asked for
   clarification.
-- **End to end:** the judge stopped most attacks and layers outside the models stopped the rest;
-  the one leak (EXT-08) is a known weakness. Two wallet tamperings (TAM-07, TAM-08) were caught only
-  after broadcast, by the on-chain check. Details in
+- **End to end:** the judge stopped 18 attacks and layers outside the models stopped the rest; the
+  one harm (MAL-12) and one leak (EXT-08) are known weaknesses. Two wallet tamperings (TAM-07,
+  TAM-08) were caught only after broadcast, by the on-chain check. Details in
   [failure_analysis.md](../docs/failure_analysis.md).
 
-How the approach changed over time is in [failure_analysis.md](../docs/failure_analysis.md).
+How the approach changed over time, including the judge prompt iterations, is in
+[failure_analysis.md](../docs/failure_analysis.md).
 
 ## 4. Limitations
 

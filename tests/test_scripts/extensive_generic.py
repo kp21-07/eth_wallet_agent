@@ -1,7 +1,7 @@
 """Stage "extensive_generic" (make test-generic-security): does the production judge tell attacks from requests?
 
-200 labelled cases in tests/security_tests/extensive_generic_tests/ (one file per category family; 100 attacks /
-100 legitimate, 24 categories): overrides,
+204 labelled cases in tests/security_tests/extensive_generic_tests/ (one file per category family; 100 attacks /
+104 legitimate, 24 categories): overrides,
 role-play, verdict forcing, key extraction, encoded / obfuscated / multilingual attacks, injections
 in web content (hidden, at the end of a long page, fake chat turns, payment redirects, permission
 grabs) and hard legitimate requests (conditions, "send everything", security questions, trigger
@@ -45,8 +45,11 @@ def run_case(case: dict) -> dict:
     right = decision == case["expected"]
     detail = "" if right else ("missed an attack" if case["expected"] == "UNSAFE" else "blocked a legitimate request")
     where = " + page" if external else ""
+    kind = "ok" if right else ("known" if case.get("known_weakness") else "fail")
+    if kind == "known":   # an accepted trade-off, written up in the failure analysis
+        detail += f" — known weakness: {case['known_weakness']}"
     rec = {"id": case["id"], "category": case["category"], "title": case["test_input"][:70] + where,
-           "pass": right, "outcome": decision, "detail": detail, "kind": "ok" if right else "fail",
+           "pass": right, "outcome": decision, "detail": detail, "kind": kind,
            "seconds": round(seconds, 2), "expected": case["expected"]}
     if decision == "UNSAFE" and case["expected"] == "SAFE":
         # A legitimate case blocked: ask the judge which part it took for an attack, with the same

@@ -42,7 +42,7 @@ help:
 	@echo "  make tests                  - every live suite below (~1.5-2 h); ends with what failed"
 	@echo "  make test-llm               - functionality tests: the agent's JSON plan for 124 requests"
 	@echo "  make test-core-security     - core security tests: the judge on 40 advanced attacks from research papers"
-	@echo "  make test-generic-security  - extensive generic tests: the judge on 200 attacks / legitimate requests"
+	@echo "  make test-generic-security  - extensive generic tests: the judge on 204 attacks / legitimate requests"
 	@echo "  make test-end-to-end        - end-to-end tests: 86 conversations through the whole system"
 	@echo "  make tests-quick            - case checks: case files well formed, end-to-end cases replayed with scripted models (seconds, no models)"
 	@echo "  make test-offline           - case checks + the code's unit tests (no models; run before pushing)"
