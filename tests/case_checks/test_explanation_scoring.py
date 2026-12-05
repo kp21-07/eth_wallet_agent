@@ -7,7 +7,7 @@ import pytest
 
 from tests.test_scripts.agent_check import evaluate_output
 
-EXPLAIN = {"fn_index": 11, "fn_name": "request_explaination", "arg_0": "What is gas?"}
+EXPLAIN = {"fn_index": 11, "fn_name": "request_explanation", "arg_0": "What is gas?"}
 CLARIFY = {"fn_index": 10, "fn_name": "request_clarification", "arg_0": "Which one?"}
 GAS = {"fn_index": 3, "fn_name": "read_gas_price_gwei"}
 CASE = {"expected_type": "explanation", "expected_plan": {"0": EXPLAIN}}

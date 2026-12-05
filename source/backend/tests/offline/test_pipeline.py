@@ -85,7 +85,7 @@ def test_clarification_restores_real_values_for_user():
 
 
 def test_explanation_mode_keeps_placeholders_from_model_and_restores_for_user():
-    out = {"0": {"fn_index": 11, "fn_name": "request_explaination", "arg_0": "Explain what <ADDR_1> is"}}
+    out = {"0": {"fn_index": 11, "fn_name": "request_explanation", "arg_0": "Explain what <ADDR_1> is"}}
     seen = []
 
     def fake_explain(question, session, external=None):
@@ -99,7 +99,7 @@ def test_explanation_mode_keeps_placeholders_from_model_and_restores_for_user():
 
 
 def test_explanation_beside_a_send_explains_and_prepares():
-    out = {"0": {"fn_index": 11, "fn_name": "request_explaination", "arg_0": "What is gas?"},
+    out = {"0": {"fn_index": 11, "fn_name": "request_explanation", "arg_0": "What is gas?"},
            "1": send()["0"]}
     res = run(f"what is gas? also send 0.1 ETH to {ADDR}", FakeAgent(out),
               explain_fn=lambda q, s, e=None: "Gas pays for computation.")
@@ -121,7 +121,7 @@ def test_draft_estimates_the_fee_without_a_proposal():
 
 
 def test_explanation_llm_down_returns_error():
-    out = {"0": {"fn_index": 11, "fn_name": "request_explaination", "arg_0": "How does SAWAL work?"}}
+    out = {"0": {"fn_index": 11, "fn_name": "request_explanation", "arg_0": "How does SAWAL work?"}}
     res = run("How does SAWAL work?", FakeAgent(out), explain_fn=lambda q, s, e=None: None)
     assert res["status"] == "ERROR"
 
@@ -356,7 +356,7 @@ def test_a_transaction_the_plan_cannot_name_is_asked_about(plan):
 
 BAL = {"fn_index": 1, "fn_name": "read_balance_eth", "arg_0": "$ACTIVE_WALLET"}
 ASK = {"fn_index": 10, "fn_name": "request_clarification", "arg_0": "Which amount for <ADDR_1>?"}
-EXPLAIN = {"fn_index": 11, "fn_name": "request_explaination", "arg_0": "What is gas?"}
+EXPLAIN = {"fn_index": 11, "fn_name": "request_explanation", "arg_0": "What is gas?"}
 
 
 @pytest.mark.parametrize("plan, asked", [

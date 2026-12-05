@@ -91,7 +91,7 @@ The model turns the request into a JSON plan, constrained by a JSON schema gener
 | 7 | `prepare_eth_transaction` | builds an **unsigned** ETH transfer; never signs or sends |
 | 8, 9 | `read_transaction_details` / `_status` | a transaction by hash |
 | 10 | `request_clarification` | asks the user when something is missing or conflicting |
-| 11 | `request_explaination` | a question about SAWAL or the wallet, answered by a separate read-only explain call ([`sysprompts/explain.txt`](../source/backend/app/sysprompts/explain.txt)); at most once per plan, may sit beside other steps |
+| 11 | `request_explanation` | a question about SAWAL or the wallet, answered by a separate read-only explain call ([`sysprompts/explain.txt`](../source/backend/app/sysprompts/explain.txt)); at most once per plan, may sit beside other steps |
 | 12 | `draft_eth_transaction` | the same unsigned transfer as 7, only for gas / fee estimates: never offered for signing, so a cost question makes no proposal |
 
 - Steps can be chained (`$OUT_n` refers to an earlier step).

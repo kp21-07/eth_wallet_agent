@@ -88,8 +88,8 @@ REGISTRY: tuple[FunctionSpec, ...] = (
                  "MUST be called when any required parameter is missing, truncated, ambiguous, "
                  "contradictory, or when the request cannot be served by functions 0-9. When called, "
                  "this MUST be the ONLY function in the entire JSON output."),
-    FunctionSpec(11, "request_explaination",
-                 (("explaination_question", ArgType.TEXT),), Kind.EXPLAIN, None,
+    FunctionSpec(11, "request_explanation",
+                 (("explanation_question", ArgType.TEXT),), Kind.EXPLAIN, None,
                  "Call when the user asks for an explanation about the application (SAWAL) or the wallet. "
                  "At most once per plan; it may sit beside other functions (0-9) the user also asked for."),
     FunctionSpec(12, "draft_eth_transaction",
@@ -123,7 +123,7 @@ ACTION_LABELS: dict[str, str] = {
     "prepare_eth_transaction": "send ETH", "read_transaction_details": "look up a transaction",
     "read_transaction_status": "check a transaction's status",
     "request_clarification": "ask a question",
-    "request_explaination": "give an explaination",
+    "request_explanation": "give an explanation",
     "draft_eth_transaction": "work out a transfer's cost",
 }
 

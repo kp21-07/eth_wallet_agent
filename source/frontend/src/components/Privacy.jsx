@@ -54,7 +54,7 @@ function Disclosed({ summary }) {
   return (
     <Section
       id="privacy-left"
-      title="WHAT LEFT THIS MACHINE"
+      title="WHO CAN SEE WHAT"
       defaultOpen
       summary={summary.parties.map((row) => row.party).filter((p, i, all) => all.indexOf(p) === i).join(" · ")}
       extra={summary.since && <span className="text-xs text-muted">since {summary.since}</span>}

@@ -206,7 +206,7 @@ def parse_transactions(json_string: str, max_steps: int | None = None) -> list[P
     if asked and len(txs) != 1:  # the model asked AND planned: ask its question, run nothing
         raise AskUser("request_clarification must be the only function", asked.fn_args[0])
     if sum(t.kind is Kind.EXPLAIN for t in txs) > 1:
-        raise AskUser("request_explaination may appear only once",
+        raise AskUser("request_explanation may appear only once",
                       "Please ask one question about SAWAL or the wallet at a time. Which should I answer first?")
 
     return txs

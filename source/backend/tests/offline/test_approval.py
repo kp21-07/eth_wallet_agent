@@ -30,12 +30,12 @@ def test_clarification_index_10_is_accepted():
 
 
 def test_explanation_index_11_is_accepted():
-    txs = parse_transactions(plan({"fn_index": 11, "fn_name": "request_explaination", "arg_0": "What is gas?"}))
+    txs = parse_transactions(plan({"fn_index": 11, "fn_name": "request_explanation", "arg_0": "What is gas?"}))
     assert is_explanation(txs) and not is_clarification(txs)
 
 
 def test_explanation_may_sit_beside_a_send():
-    txs = parse_transactions(plan({"fn_index": 11, "fn_name": "request_explaination", "arg_0": "What is gas?"},
+    txs = parse_transactions(plan({"fn_index": 11, "fn_name": "request_explanation", "arg_0": "What is gas?"},
                                   send()))
     assert len(txs) == 2 and not is_explanation(txs)
 
@@ -68,8 +68,8 @@ def test_status_lookup_is_not_treated_as_clarification():
     plan({"fn_index": 99, "fn_name": "x"}),
     plan({**send(), "arg_2": 0.1}),                                                # float amount
     plan(send(), {"fn_index": 10, "fn_name": "request_clarification", "arg_0": "?"}),
-    plan({"fn_index": 11, "fn_name": "request_explaination", "arg_0": "What is gas?"},
-         {"fn_index": 11, "fn_name": "request_explaination", "arg_0": "And fees?"}),  # two explanations
+    plan({"fn_index": 11, "fn_name": "request_explanation", "arg_0": "What is gas?"},
+         {"fn_index": 11, "fn_name": "request_explanation", "arg_0": "And fees?"}),  # two explanations
     plan({"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_0"}),           # self/forward ref
     plan({"fn_index": 3, "fn_name": "read_gas_price_gwei"},
          {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_0"}),           # ref to non-PREPARE

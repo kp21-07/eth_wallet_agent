@@ -24,7 +24,7 @@ except ImportError:
         8: ("read_transaction_details",     1),
         9: ("read_transaction_status",      1),
         10: ("request_clarification",       1),
-        11: ("request_explaination",        1),
+        11: ("request_explanation",        1),
         12: ("draft_eth_transaction",       3),
     }
     _APP_REGISTRY_AVAILABLE = False

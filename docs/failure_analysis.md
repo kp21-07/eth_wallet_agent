@@ -167,7 +167,7 @@ Abbreviation and slang expansion was added to the silent rewrite step. The expli
 
 ## Phase 8: Explanations, Drafts & Memory
 
-The stable core was then extended. `request_explaination` ([ID: 11]) routes questions about SAWAL or the wallet to a
+The stable core was then extended. `request_explanation` ([ID: 11]) routes questions about SAWAL or the wallet to a
 separate, read-only explanation call. `draft_eth_transaction` ([ID: 12]) builds the same unsigned transfer as
 `prepare_eth_transaction` but is never offered for signing. The last three turns of a chat were also given to the model, so that an
 answer to a clarification completes the earlier request.
