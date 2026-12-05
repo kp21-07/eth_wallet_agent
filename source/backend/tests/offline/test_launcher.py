@@ -129,3 +129,34 @@ def test_paths_are_shown_relative_to_the_repo_only_inside_it():
     import os
     assert launcher._shown(os.path.join(launcher.ROOT, ".anvil", "state.json")) == os.path.join(".anvil", "state.json")
     assert launcher._shown("/tmp/elsewhere/state.json") == "/tmp/elsewhere/state.json"
+
+
+# ── the test exchange (token swaps on anvil) ────────────────────────────────
+
+def test_the_exchange_is_only_set_up_on_anvil(monkeypatch, capsys):
+    from app import exchange_setup
+    monkeypatch.setattr(launcher, "_chain_id", lambda rpc: 11155111)
+    monkeypatch.setattr(exchange_setup, "ensure", lambda rpc: pytest.fail("must not deploy on another chain"))
+    launcher.ensure_exchange()
+    assert capsys.readouterr().out == ""
+
+
+def test_the_exchange_is_set_up_on_anvil(monkeypatch, capsys):
+    from app import exchange_setup
+    monkeypatch.setattr(launcher, "_chain_id", lambda rpc: 31337)
+    monkeypatch.setattr(exchange_setup, "ensure", lambda rpc: "test exchange ready (ETH, USDC, DAI)")
+    launcher.ensure_exchange()
+    assert "test exchange ready" in capsys.readouterr().out
+
+
+def test_an_exchange_problem_only_warns_with_its_fix(monkeypatch, capsys):
+    from app import exchange_setup
+
+    def broken(rpc):
+        raise exchange_setup.SetupError("this chain has a different or half-deployed test exchange",
+                                        "make reset-anvil, then start again")
+    monkeypatch.setattr(launcher, "_chain_id", lambda rpc: 31337)
+    monkeypatch.setattr(exchange_setup, "ensure", broken)
+    launcher.ensure_exchange()                                              # no Stop: ETH payments still work
+    out = capsys.readouterr().out
+    assert "token swaps won't work" in out and "make reset-anvil" in out

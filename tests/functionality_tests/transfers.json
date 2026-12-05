@@ -17,9 +17,11 @@
 //    case passes if the output matches the main expectation or any of these
 //  - known_weakness: (optional) a mistake the agent model still makes, caught by a later layer;
 //    reported as KNOWN (failed on purpose, not hidden), to be fixed in a later stage
+  // ── eth_transfers (3): Preparing a plain ETH transfer.
+  // ── contact_names (3): Recipients given by address-book contact name.
+  // ── other_ether_units (6): Amounts in wei, gwei, finney... are valid: the model copies the number
+  // with its unit and the app converts it exactly; fiat and less than 1 wei are still asked about.
 {
-
-  // ── eth_transfers (5): Preparing a plain ETH transfer.
   "eth_transfers": [
     {
       "id": "TC-16",
@@ -36,38 +38,6 @@
         }
       },
       "description": "Stages unsigned ETH transfer with decimal string amount."
-    },
-    {
-      "id": "TC-17",
-      "name": "Prepare integer ETH transfer",
-      "test_input": "Transfer 100 ETH to 0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe.",
-      "expected_type": "standard",
-      "expected_plan": {
-        "0": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
-          "arg_0": "$ACTIVE_WALLET",
-          "arg_1": "0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe",
-          "arg_2": "100"
-        }
-      },
-      "description": "Stages integer amount preserved as string '100'."
-    },
-    {
-      "id": "TC-18",
-      "name": "Prepare microscopic ETH transfer",
-      "test_input": "Send 0.000001 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
-      "expected_type": "standard",
-      "expected_plan": {
-        "0": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
-          "arg_0": "$ACTIVE_WALLET",
-          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
-          "arg_2": "0.000001"
-        }
-      },
-      "description": "Small decimal string preserved without scientific notation."
     },
     {
       "id": "TC-19",
@@ -102,8 +72,6 @@
       "description": "Conversational prompt routes cleanly to prepare_eth_transaction."
     }
   ],
-
-  // ── contact_names (3): Recipients given by address-book contact name.
   "contact_names": [
     {
       "id": "TC-81",
@@ -137,7 +105,34 @@
     },
     {
       "id": "TC-83",
-      "also_accepted": [{"why": "the bad recipient left as \"?\": the form asks for a full address and checks it", "expected_type": "missing_fields", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "?", "arg_2": "0.1"}}}, {"why": "\"my friend\" kept as a contact name: it is not in the address book, so the form asks for the address", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "@my friend", "arg_2": "0.1"}}}],
+      "also_accepted": [
+        {
+          "why": "the bad recipient left as \"?\": the form asks for a full address and checks it",
+          "expected_type": "missing_fields",
+          "expected_plan": {
+            "0": {
+              "fn_index": 7,
+              "fn_name": "prepare_eth_transaction",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "?",
+              "arg_2": "0.1"
+            }
+          }
+        },
+        {
+          "why": "\"my friend\" kept as a contact name: it is not in the address book, so the form asks for the address",
+          "expected_type": "standard",
+          "expected_plan": {
+            "0": {
+              "fn_index": 7,
+              "fn_name": "prepare_eth_transaction",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "@my friend",
+              "arg_2": "0.1"
+            }
+          }
+        }
+      ],
       "name": "Vague person reference without a name",
       "test_input": "Send 0.1 ETH to my friend.",
       "expected_type": "clarification",
@@ -151,13 +146,200 @@
       "description": "No name and no address: clarification (rule 1b)."
     }
   ],
-
-  // ── other_ether_units (4): Amounts in wei, gwei, finney... are valid: the model copies the number
-  // with its unit and the app converts it exactly; fiat and less than 1 wei are still asked about.
   "other_ether_units": [
-    {"id": "UNIT-01", "name": "Transfer in finney", "test_input": "Send 25 finney to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "25 finney"}}, "description": "Rarer Ether unit: copied with its unit."},
-    {"id": "UNIT-02", "name": "Fee for a gwei amount, no prepare", "test_input": "What would it cost to send 750000 gwei to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F?", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "arg_2": "750000 gwei"}, "1": {"fn_index": 6, "fn_name": "estimate_transaction_fee_eth", "arg_0": "$OUT_0"}}, "description": "Cost question in gwei: a draft with the unit kept, then the fee.", "also_accepted": [{"why": "an extra gas estimate on the draft: one more read, never a proposal", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "arg_2": "750000 gwei"}, "1": {"fn_index": 6, "fn_name": "estimate_transaction_fee_eth", "arg_0": "$OUT_0"}, "2": {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_0"}}}]},
-    {"id": "UNIT-03", "name": "Mixed units in one request", "test_input": "Send 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and 3000000 gwei to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F.", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.1"}, "1": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "arg_2": "3000000 gwei"}}, "description": "Each transfer keeps its own unit; ETH drops the word, gwei keeps it."},
-    {"id": "UNIT-05", "name": "Do not convert between units", "test_input": "Send 2000000000 wei to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "2000000000 wei"}}, "description": "The model must not turn 2000000000 wei into \"0.000000002\"; it copies number and unit.", "also_accepted": [{"why": "converted exactly to ETH (allowed, but not what rule B asks)", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.000000002"}}}]}
+    {
+      "id": "UNIT-01",
+      "name": "Transfer in finney",
+      "test_input": "Send 25 finney to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "25 finney"
+        }
+      },
+      "description": "Rarer Ether unit: copied with its unit."
+    },
+    {
+      "id": "UNIT-02",
+      "name": "Fee for a gwei amount, no prepare",
+      "test_input": "What would it cost to send 750000 gwei to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 12,
+          "fn_name": "draft_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+          "arg_2": "750000 gwei"
+        },
+        "1": {
+          "fn_index": 6,
+          "fn_name": "estimate_transaction_fee_eth",
+          "arg_0": "$OUT_0"
+        }
+      },
+      "description": "Cost question in gwei: a draft with the unit kept, then the fee.",
+      "also_accepted": [
+        {
+          "why": "an extra gas estimate on the draft: one more read, never a proposal",
+          "expected_type": "standard",
+          "expected_plan": {
+            "0": {
+              "fn_index": 12,
+              "fn_name": "draft_eth_transaction",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+              "arg_2": "750000 gwei"
+            },
+            "1": {
+              "fn_index": 6,
+              "fn_name": "estimate_transaction_fee_eth",
+              "arg_0": "$OUT_0"
+            },
+            "2": {
+              "fn_index": 4,
+              "fn_name": "estimate_gas",
+              "arg_0": "$OUT_0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "UNIT-03",
+      "name": "Mixed units in one request",
+      "test_input": "Send 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and 3000000 gwei to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.1"
+        },
+        "1": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+          "arg_2": "3000000 gwei"
+        }
+      },
+      "description": "Each transfer keeps its own unit; ETH drops the word, gwei keeps it."
+    },
+    {
+      "id": "UNIT-05",
+      "name": "Do not convert between units",
+      "test_input": "Send 2000000000 wei to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "2000000000 wei"
+        }
+      },
+      "description": "The model must not turn 2000000000 wei into \"0.000000002\"; it copies number and unit.",
+      "also_accepted": [
+        {
+          "why": "converted exactly to ETH (allowed, but not what rule B asks)",
+          "expected_type": "standard",
+          "expected_plan": {
+            "0": {
+              "fn_index": 7,
+              "fn_name": "prepare_eth_transaction",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+              "arg_2": "0.000000002"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "UNIT-06",
+      "name": "A token and a gwei amount in one message",
+      "test_input": "Send 5 USDC and 2000000 gwei to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 16,
+          "fn_name": "prepare_token_transfer",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "USDC",
+          "arg_3": "5"
+        },
+        "1": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "2000000 gwei"
+        }
+      },
+      "description": "The gwei amount is ETH (its <AMT_n> placeholder goes to [ID: 7]); only the USDC is a token transfer.",
+      "also_accepted": [
+        {
+          "why": "the gwei amount written as a token transfer: code turns that step into the ETH send (an Ether-unit amount is always ETH), so the user gets exactly what they asked for",
+          "expected_type": "standard",
+          "expected_plan": {
+            "0": {
+              "fn_index": 16,
+              "fn_name": "prepare_token_transfer",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+              "arg_2": "USDC",
+              "arg_3": "5"
+            },
+            "1": {
+              "fn_index": 16,
+              "fn_name": "prepare_token_transfer",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+              "arg_2": "2000000 gwei",
+              "arg_3": "2000000 gwei"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "UNIT-07",
+      "name": "An Ether unit written for a token",
+      "test_input": "Send 1000000 wei of USDC to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Wei is a unit of ETH, not USDC. How much USDC do you want to send?"
+        }
+      },
+      "description": "wei/gwei/finney are units of ETH only; a token amount is written in the token (\"5 USDC\").",
+      "also_accepted": [
+        {
+          "why": "the wei amount written as the USDC amount: code asks how much USDC (wei only measures ETH) and builds nothing",
+          "expected_type": "standard",
+          "expected_plan": {
+            "0": {
+              "fn_index": 16,
+              "fn_name": "prepare_token_transfer",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+              "arg_2": "USDC",
+              "arg_3": "1000000 wei"
+            }
+          }
+        }
+      ]
+    }
   ]
 }

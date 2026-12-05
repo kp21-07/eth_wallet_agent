@@ -192,11 +192,15 @@ def _short(m: re.Match) -> str:
     return s[:6] + "…" + s[-4:]
 
 
+PROJECT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+
 def redact_for_log(text: str) -> str:
     if not isinstance(text, str):
         text = str(text)
     if find_secrets(text):
         return "[withheld: possible secret]"
+    text = text.replace(PROJECT, ".")  # the folders above the project can name the user or their school
     text = text.replace(os.path.expanduser("~"), "~")  # the home folder name is usually the user's name
     text = TX_RE.sub(_short, text)
     return ADDR_RE.sub(_short, text)

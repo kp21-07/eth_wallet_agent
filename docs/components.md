@@ -19,7 +19,7 @@ The architecture diagram, [`diagram/6621_architecture.svg`](../diagram/6621_arch
 | **Browser UI** (React, `source/frontend/`) | built | the browser, served by the access layer | what the access layer sends it | keys | no (it asks MetaMask) |
 | **Websites you link** | external | the internet | one plain GET from your IP, at that time | your request, addresses, wallet, anything else | no |
 | **Google Fonts** (the UI's font, JetBrains Mono) | external | the internet | a font request from your IP each time the UI loads, and the time | anything about your wallet, requests or chats | no |
-| **Public chain** | external | public | what any transfer makes public: from, to, amount, gas, time (data is always `0x`) | everything else | no |
+| **Public chain** | external | public | what any transfer makes public: from, to, amount, gas, time (data is `0x` for ETH; a swap or token transfer carries its contract call) | everything else | no |
 
 The privacy page in the app shows the same information as it actually happened: every DISCLOSED audit entry says which party learned what (§3.10).
 
@@ -33,6 +33,7 @@ The privacy page in the app shows the same information as it actually happened: 
     - **Anvil** (Foundry) as the local chain, chain id 31337, state saved in `.anvil/`
     - Any EVM RPC can be used instead (`RPC_URL`).
     - **web3.py** for reads and for building unsigned transactions.
+    - A test exchange and tokens (USDC, DAI), deployed on Anvil by `make app` (`source/backend/contracts`); the reviewed token list is `app/chains/31337.json`.
 - **Wallet:**
     - **MetaMask**, the user's own. It signs transactions and EIP-191 `personal_sign` messages and broadcasts transactions to the network configured in MetaMask.
 - **Backend / UI:**
@@ -93,6 +94,10 @@ The model turns the request into a JSON plan, constrained by a JSON schema gener
 | 10 | `request_clarification` | asks the user when something is missing or conflicting |
 | 11 | `request_explanation` | a question about SAWAL or the wallet, answered by a separate read-only explain call ([`sysprompts/explain.txt`](../source/backend/app/sysprompts/explain.txt)); at most once per plan, may sit beside other steps |
 | 12 | `draft_eth_transaction` | the same unsigned transfer as 7, only for gas / fee estimates: never offered for signing, so a cost question makes no proposal |
+| 13 | `read_token_balance` | balance of a token from the token list |
+| 14 | `quote_swap` | what a swap would give now; builds nothing |
+| 15 | `prepare_swap` | builds an **unsigned** swap; selling a token first needs an approval for exactly that amount |
+| 16 | `prepare_token_transfer` | builds an **unsigned** transfer of a listed token (USDC, DAI) |
 
 - Steps can be chained (`$OUT_n` refers to an earlier step).
 - A person is named as `@Alice` and looked up in the local contact book; the model never sees a contact's address.
@@ -101,7 +106,7 @@ The model turns the request into a JSON plan, constrained by a JSON schema gener
 - *Cannot:* sign, call anything outside the registry, see real values.
 
 ### 3.6 Validation — [`approval.py`](../source/backend/app/approval.py), [`pipeline.py`](../source/backend/app/pipeline.py)
-Code, not a model, checks the plan: strict JSON (no duplicate keys), only registered functions, typed arguments (EIP-55 addresses, amounts in ETH or another Ether unit (wei, gwei, etc) turned into exact integer wei, 32-byte hashes), `$OUT_n` only where a transaction is expected, placeholders put back by type. Every amount must appear in the user's own words with that unit; one the model worked out (e.g. "half of my balance") goes to the form, pre-filled and marked "check this". Invalid values (zero address, wrong kind of value) also go to the form instead of failing the whole request.
+Code, not a model, checks the plan: strict JSON (no duplicate keys), only registered functions, typed arguments (EIP-55 addresses, amounts in ETH or another Ether unit (wei, gwei, etc) turned into exact integer wei, 32-byte hashes), `$OUT_n` only where a transaction is expected, placeholders put back by type. Every amount must appear in the user's own words with that unit; one the model worked out (e.g. "half of my balance") goes to the form, pre-filled and marked "check this". Invalid values (zero address, wrong kind of value) also go to the form instead of failing the whole request. An amount in wei, gwei, … is always ETH: written as a token, that step becomes an ETH send; written as a token's amount, the user is asked.
 
 ### 3.7 Clarification form — [`approval.py`](../source/backend/app/approval.py), [`server.py`](../source/backend/app/server.py)
 - One form for the whole plan, one block per step: missing values, invalid values with a note, amounts to check, an unknown sender or contact (a contact the user tagged in the chat box needs no form, §3.5).
@@ -115,7 +120,8 @@ A prepared transfer becomes a **proposal**: the exact unsigned transaction, a SH
 - the sending account's max per transaction and max per day, and the optional total per day across accounts (the spending history is kept on disk, so a restart can't reset it);
 - the typed amount, above the confirmation threshold;
 - "only address-book recipients", when on;
-- for a recipient taken from a page or file: its last 6 characters, typed by the user.
+- for a recipient taken from a page or file: its last 6 characters, typed by the user;
+- swaps and token transfers count at their ETH value toward the limits; a token transfer's recipient is read from inside the transfer, for the address-book and last-6-characters checks.
 Only then does it return the exact stored transaction for MetaMask.
 
 ### 3.9 After signing — [`server.py`](../source/backend/app/server.py)
@@ -165,7 +171,7 @@ There are no standing permissions ("grants"): every payment is authorised on its
 
 - A website sees the user's IP address and the time when a linked page is fetched (shown in the privacy page). A remote `RPC_URL` sees the user's addresses and IP.
 - The UI loads its font from Google Fonts (`source/frontend/index.html`), so Google sees the user's IP and when the UI is opened. Nothing about the wallet is sent; bundling the font locally removes it.
-- Only plain ETH transfers and reads are supported; token transfers, approvals and swaps are not.
+- Tokens and swaps work only for the reviewed token list (USDC, DAI on the local test exchange); NFTs and approvals asked for directly are not supported.
 - Anyone who can write the user's files can restore an older signed policy (the user's own signature, still valid); out of scope ("assume the laptop is clean").
 - The safety check is a model: it can miss attacks and block legitimate requests. It is one layer; validation, the limits, the recipient check and the user's confirmation do not depend on it. Measured results and failures: [`tests/results/`](../tests/results/) and [`docs/failure_analysis.md`](failure_analysis.md).
 

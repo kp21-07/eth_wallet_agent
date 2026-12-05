@@ -18,6 +18,7 @@ const PAGES = [
   { id: "privacy", label: "privacy" },
 ];
 
+
 export default function TopBar({ wallet, page, onNavigate }) {
   const [showFull, setShowFull] = useState(false);
 
@@ -61,7 +62,12 @@ export default function TopBar({ wallet, page, onNavigate }) {
             </span>
           </button>
 
-          <span className="font-semibold text-text">{wallet.balance} ETH</span>
+          {/* ETH, then every listed token (USDC, DAI…), side by side, 0 included */}
+          {[["ETH", wallet.balance], ...Object.entries(wallet.token_balances || {})].map(([symbol, amount]) => (
+            <span key={symbol} className="rounded bg-panel px-2 py-0.5">
+              <span className="font-semibold text-text">{amount}</span> <span className="text-muted">{symbol}</span>
+            </span>
+          ))}
         </div>
       ) : (
         <div className="flex items-center justify-center gap-2 text-muted">

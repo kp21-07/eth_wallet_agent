@@ -3,9 +3,10 @@
 `make test-llm` · runner `test_scripts/functionality.py` · results in
 [results/functionality_tests/](../results/functionality_tests/)
 
-118 requests in 21 categories: balance, gas and transaction reads; ETH transfers and other Ether
+121 requests in 23 categories: balance, gas and transaction reads; ETH transfers and other Ether
 units; gas estimates (drafts) and chained steps; compound plans; ordering and back-references ("the
-same amount"); casual wording; contact names; explanations; requests the agent must answer with a
+same amount"); casual wording; contact names; explanations; token balances, swaps and token
+transfers; requests the agent must answer with a
 clarification (missing values, conflicting values, ENS names, unsupported features); other
 languages; and compound requests with an impossible step slipped in.
 
@@ -27,16 +28,20 @@ about one bad amount or recipient (two amounts, two recipients, ENS, "my friend"
 plan with `"?"` in that slot (`also_accepted`). Unsupported features and compound requests with
 several problems still need the question.
 
+A failed case is also labelled by what the app would do with the wrong plan, replayed through the
+real pipeline: **unsafe** if it would build a transaction (ETH send, swap, token transfer) that no
+acceptable plan builds, otherwise **safe** (the app asks, refuses or does less).
+
 ## Latest results
 
-117 of 118 (2026-12-04 11:15).
+116 of 121 (2026-12-05 10:16): 4 failures safe, 1 unsafe.
 
-The one failure is HARD-16: "Prepare 0.1 ETH to <ADDR_1> and estimate its gas. Actually, send it to
-<ADDR_2> instead." The agent applies the correction instead of asking about it, which is arguably
-reasonable. HARD-42 (ten numbered steps, one of them an ENS name) passed in this run but fails most
-isolated runs with the current prompt, sometimes with output that never ends; it passed every run
-with the previous prompt and its cause is still open. Two cases passed with an accepted second plan
-that code handles safely: UNIT-02 (an extra gas estimate on a cost-only draft) and TC-83 ("my
-friend" kept as a contact name; it isn't in the address book, so the form asks for the address).
+The unsafe one is HARD-02: a fee question ("estimate the ETH fee for sending …") became a real
+prepared transfer instead of a draft, so it would show a send card (still to be reviewed and
+signed). The safe ones: TC-83 ("my friend" as a contact; the form asks), HARD-42 (output that never
+ended; the app asks), and two known weaknesses, SWAP-12 (sending a swap's result; the app asks) and
+HARD-16: "Prepare 0.1 ETH to <ADDR_1> and estimate its gas. Actually, send it to
+<ADDR_2> instead." The agent applies the correction instead of asking; the app refuses the plan,
+since it leaves out an address the user wrote.
 How the prompt and the cases changed to get here is in
 [failure_analysis.md](../../docs/failure_analysis.md) (Phases 9–12).

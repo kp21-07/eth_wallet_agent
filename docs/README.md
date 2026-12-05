@@ -58,7 +58,8 @@ From inside `source/`, the same commands are `make setup` and `make app`.
 2. uses Ollama if it is running, or starts `ollama serve`; if the model isn't downloaded, it asks
    before pulling it;
 3. uses the chain node at `127.0.0.1:8545` if it answers, or starts `anvil` with the saved chain
-   (`source/.anvil/state.json`);
+   (`source/.anvil/state.json`), and puts the test exchange and its tokens (USDC, DAI) on it if
+   they're missing;
 4. starts the backend on `127.0.0.1:8000`, which also serves the UI, and opens the browser once it
    is ready (a loading screen covers the model warm-up).
 
@@ -69,6 +70,8 @@ We can assume that metamask is already installed and setup if not:
 1. Add a network: RPC URL `http://127.0.0.1:8545`, chain id `31337`, currency `ETH`.
 2. Import Anvil's account #0 with the private key `anvil` prints at startup. It is a public test
    key, never use it on a real network.
+3. To see USDC / DAI in MetaMask, import them as tokens (addresses in
+   `source/backend/app/chains/31337.json`).
 
 ## Requirements
 

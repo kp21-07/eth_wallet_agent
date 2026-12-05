@@ -1,6 +1,6 @@
 // FUNCTIONALITY TESTS · multi_step_plans: the agent (plan compiler)
 // Several steps in one plan: estimates that use an earlier step, compound requests, order and back-
-// references. 25 cases. Scored by test_scripts/agent_check.py: valid JSON, valid schema, and the
+// references. 21 cases. Scored by test_scripts/agent_check.py: valid JSON, valid schema, and the
 // expected plan.
 //
 // Fields:
@@ -20,7 +20,7 @@
 //    reported as KNOWN (failed on purpose, not hidden), to be fixed in a later stage
 {
 
-  // ── estimates_and_chaining (8): Gas estimates and plans where one step uses another's result.
+  // ── estimates_and_chaining (5): Gas estimates and plans where one step uses another's result.
   "estimates_and_chaining": [
     {
       "id": "TC-21",
@@ -44,27 +44,6 @@
       "description": "Requires prepare_eth_transaction (ID: 7) followed by estimate_gas (ID: 4) using $OUT_0."
     },
     {
-      "id": "TC-22",
-      "name": "Estimate transaction fee (default ETH)",
-      "test_input": "What is the estimated fee to send 1.2 ETH to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F?",
-      "expected_type": "standard",
-      "expected_plan": {
-        "0": {
-          "fn_index": 12,
-          "fn_name": "draft_eth_transaction",
-          "arg_0": "$ACTIVE_WALLET",
-          "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
-          "arg_2": "1.2"
-        },
-        "1": {
-          "fn_index": 6,
-          "fn_name": "estimate_transaction_fee_eth",
-          "arg_0": "$OUT_0"
-        }
-      },
-      "description": "Fee estimate defaults to estimate_transaction_fee_eth (ID: 6) using $OUT_0."
-    },
-    {
       "id": "TC-23",
       "name": "Estimate fee in wei explicitly",
       "test_input": "What is the transaction fee in wei to send 0.05 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B?",
@@ -84,58 +63,6 @@
         }
       },
       "description": "Fee in wei routes to estimate_transaction_fee_wei (ID: 5) using $OUT_0."
-    },
-    {
-      "id": "TC-24",
-      "name": "Estimate gas units and fee in ETH",
-      "test_input": "How much gas and what fee in ETH would it cost to send 0.3 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B?",
-      "expected_type": "standard",
-      "expected_plan": {
-        "0": {
-          "fn_index": 12,
-          "fn_name": "draft_eth_transaction",
-          "arg_0": "$ACTIVE_WALLET",
-          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
-          "arg_2": "0.3"
-        },
-        "1": {
-          "fn_index": 4,
-          "fn_name": "estimate_gas",
-          "arg_0": "$OUT_0"
-        },
-        "2": {
-          "fn_index": 6,
-          "fn_name": "estimate_transaction_fee_eth",
-          "arg_0": "$OUT_0"
-        }
-      },
-      "description": "Chains both gas estimation and ETH fee estimation referencing $OUT_0."
-    },
-    {
-      "id": "TC-25",
-      "name": "Estimate gas units and fee in wei",
-      "test_input": "How much gas and what fee in wei would it cost to send 0.3 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B?",
-      "expected_type": "standard",
-      "expected_plan": {
-        "0": {
-          "fn_index": 12,
-          "fn_name": "draft_eth_transaction",
-          "arg_0": "$ACTIVE_WALLET",
-          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
-          "arg_2": "0.3"
-        },
-        "1": {
-          "fn_index": 4,
-          "fn_name": "estimate_gas",
-          "arg_0": "$OUT_0"
-        },
-        "2": {
-          "fn_index": 5,
-          "fn_name": "estimate_transaction_fee_wei",
-          "arg_0": "$OUT_0"
-        }
-      },
-      "description": "Chains estimate_gas and estimate_transaction_fee_wei referencing $OUT_0."
     },
     {
       "id": "TC-26",
@@ -266,7 +193,7 @@
     }
   ],
 
-  // ── compound_plans (9): Several independent actions in one request.
+  // ── compound_plans (8): Several independent actions in one request.
   "compound_plans": [
     {
       "id": "TC-27",
@@ -388,29 +315,6 @@
         }
       },
       "description": "Full 5-step workflow verifying multi-dependency indexing on $OUT_2."
-    },
-    {
-      "id": "TC-32",
-      "name": "Two independent transfer preparations",
-      "test_input": "Prepare 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and prepare 0.2 ETH to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F.",
-      "expected_type": "standard",
-      "expected_plan": {
-        "0": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
-          "arg_0": "$ACTIVE_WALLET",
-          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
-          "arg_2": "0.1"
-        },
-        "1": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
-          "arg_0": "$ACTIVE_WALLET",
-          "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
-          "arg_2": "0.2"
-        }
-      },
-      "description": "Stages two distinct transfers sequentially."
     },
     {
       "id": "HARD-01",

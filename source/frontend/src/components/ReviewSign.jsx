@@ -15,6 +15,10 @@ const POLL_MS = 500; // how often the signing steps are asked for (GET /progress
 //   YOU AUTHORISED  — what the user confirmed
 //   WILL BE SIGNED  — what is actually in the transaction
 //
+// A swap (review.kind "swap") or its approval ("approve") shows the same columns, plus what is
+// received; the "sending to" row is then the exchange from the reviewed token list, and the
+// backend has already decoded the transaction's data and compared it with the quote.
+//
 // Signing steps when the user presses "sign":
 //   1. backend re-checks and returns the exact tx      (authorise)
 //   2. MetaMask shows its popup, signs and broadcasts   (sendWithMetaMask)
@@ -28,6 +32,7 @@ export default function ReviewSign({ proposalId, sessionId, sessionTitle, onClos
   const [payRun, setPayRun] = useState(null); // live signing steps, once the approval layer said yes
 
   const busy = step !== "idle";
+  const isSwap = review && (review.kind === "swap" || review.kind === "approve");
 
   // While signing: follow this payment's steps (wallet, on-chain check, mining). After a failure,
   // one last read, so the failed step stays on screen next to the error. While signing, only a
@@ -142,18 +147,21 @@ export default function ReviewSign({ proposalId, sessionId, sessionTitle, onClos
               <div className="grid grid-cols-1 border-b border-line sm:grid-cols-3">
                 <Column color="text-blue" title="MODEL PROPOSED">
                   <div>{review.proposed.amount} {review.proposed.asset}</div>
-                  <div>→ {shortAddress(review.proposed.to)}</div>
+                  <div>{isSwap ? review.proposed.to : "→ " + shortAddress(review.proposed.to)}</div>
                 </Column>
                 <Column color="text-amber" title="YOU AUTHORISED">
                   <div>
+                    {isSwap && review.kind === "swap" ? "sell " : ""}
                     {review.authorised.amount} {review.authorised.asset}, {review.authorised.times}
                   </div>
+                  {isSwap && <div>{review.authorised.receive}</div>}
                   <div>→ {shortAddress(review.authorised.to)}</div>
                 </Column>
                 <Column color="text-green" title="WILL BE SIGNED">
                   <div>
                     {review.will_sign.amount} {review.will_sign.asset} · fee ≤ {review.will_sign.max_fee}
                   </div>
+                  {isSwap && <div>{review.will_sign.receive}</div>}
                   <div>→ {shortAddress(review.will_sign.to_address)}</div>
                 </Column>
               </div>
@@ -161,10 +169,35 @@ export default function ReviewSign({ proposalId, sessionId, sessionTitle, onClos
               {/* Full address on its own row, so it never squeezes the columns.
                   The user compares this with the address in MetaMask's popup. */}
               <div className="border-b border-line px-5 py-3">
-                <div className="text-xs tracking-widest text-muted">SENDING TO</div>
+                <div className="text-xs tracking-widest text-muted">
+                  {isSwap ? (review.kind === "approve" ? "TOKEN CONTRACT" : "EXCHANGE CONTRACT") : "SENDING TO"}
+                </div>
                 <div className="mt-1 break-all text-text select-all">{review.will_sign.to_address}</div>
                 {/* Always say whether this address is someone you saved (checked now, by the backend). */}
-                {review.recipient && review.recipient.in_address_book ? (
+                {isSwap ? (
+                  <div className="mt-1 flex items-start gap-2 text-xs text-green">
+                    <CheckIcon className="mt-0.5" />
+                    <span>
+                      {review.kind === "approve"
+                        ? review.swap.token_in + " from your token list (" + review.swap.network + "); the " +
+                          review.swap.exchange_name + " may take exactly " + review.swap.amount_in + " " +
+                          review.swap.token_in + ", nothing more"
+                        : "the " + review.swap.exchange_name + " from your token list (" + review.swap.network +
+                          "); what you buy comes back to your account · about " + review.swap.quote_out + " " +
+                          review.swap.token_out + " now, at least " + review.swap.min_out + " (" +
+                          review.swap.slippage_pct + "% slippage)"}
+                    </span>
+                  </div>
+                ) : null}
+                {/* A token transfer is a call to the token contract: MetaMask shows that contract as "to". */}
+                {review.token && (
+                  <div className="mt-1 text-xs text-muted">
+                    sent as {review.token.symbol} through its contract from your token list ({review.token.network}) ·{" "}
+                    <span className="break-all">{review.token.contract}</span> — MetaMask shows this contract, with
+                    the recipient above inside the transfer
+                  </div>
+                )}
+                {isSwap ? null : review.recipient && review.recipient.in_address_book ? (
                   <div className="mt-1 flex items-center gap-2 text-xs text-green">
                     <CheckIcon />
                     {review.recipient.kind === "account"
@@ -355,9 +388,9 @@ function Disclosures({ rows, neverShared }) {
 // above, closed by default (the comparison columns already show what matters).
 function RawTx({ tx }) {
   return (
-    <div className="border-b border-line px-5 py-4">
+    <div className="min-w-0 border-b border-line px-5 py-4">
       <Section id="review-raw-tx" title="RAW TRANSACTION" summary="what MetaMask will sign, as JSON">
-        <pre className="overflow-x-auto text-xs text-muted">{JSON.stringify(tx, null, 2)}</pre>
+        <pre className="whitespace-pre-wrap break-all text-xs text-muted">{JSON.stringify(tx, null, 2)}</pre>
       </Section>
     </div>
   );

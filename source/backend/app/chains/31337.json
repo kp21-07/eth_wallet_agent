@@ -1,0 +1,15 @@
+{
+  "_comment": "Swap setup for the local anvil chain. Reviewed by hand: every swap is sent to `exchange`, so a change here decides where money goes. The addresses are where app/exchange_setup.py deploys the test contracts (CREATE addresses of `deployer` at nonces 0, 1, 2); tests/offline/test_tokens.py checks they still match.",
+  "chain_id": 31337,
+  "network": "anvil",
+  "exchange": "0x6a2A1944229D41B91beEa3B73e2C7da8bb6C75eB",
+  "exchange_name": "SAWAL test exchange",
+  "weth": "0x6a2A1944229D41B91beEa3B73e2C7da8bb6C75eB",
+  "swap_gas_limit": 250000,
+  "deadline_seconds": 1200,
+  "deployer": "0x5a3A100000000000000000000000000000dE9107",
+  "tokens": {
+    "USDC": {"address": "0x9a5FA4baEC993867654E47949413aFd7CC89f053", "decimals": 6, "name": "Test USD Coin"},
+    "DAI": {"address": "0xb122dAf37Bf2Fef8520d3fbbcd2932AcF68Ab310", "decimals": 18, "name": "Test Dai"}
+  }
+}

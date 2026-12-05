@@ -44,7 +44,7 @@ From this folder (`make <target>`, see [Makefile](Makefile)) or from the repo ro
 Times are on the dev laptop (CPU).
 
 - `make tests` (~1.5–2 h): every live suite below, then a summary of everything that failed.
-- `make test-llm` (~45–75 min): **functionality tests**: the agent's JSON plan for 118 requests.
+- `make test-llm` (~45–75 min): **functionality tests**: the agent's JSON plan for 121 requests.
 - `make test-core-security` (~12 min): **core security tests**: the judge on 40 advanced attacks
   from research papers.
 - `make test-generic-security` (~30 min): **extensive generic tests**: the judge on 204 labelled

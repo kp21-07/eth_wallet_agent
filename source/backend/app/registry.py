@@ -21,6 +21,8 @@ class ArgType(str, Enum):
     ETH_AMOUNT = "amount_eth"  # plain decimal string, converted to int wei
     TX_REF = "transaction"     # "$OUT_n" pointing to an earlier PREPARE step
     TEXT = "text"              # free text (clarification question only)
+    TOKEN = "token"            # a token symbol ("ETH", "USDC"), looked up in the reviewed token list
+    TOKEN_AMOUNT = "amount"    # plain decimal string in units of the step's token_in -> int smallest units
 
 
 class Kind(str, Enum):
@@ -50,7 +52,10 @@ class FunctionSpec:
 # ║                            REGISTRY                           ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
-_TX_NOTE = 'MUST be "$OUT_<n>" of a [ID: 7] or [ID: 12] step'
+_TX_NOTE = 'MUST be "$OUT_<n>" of a [ID: 7], [ID: 12], [ID: 15] or [ID: 16] step'
+
+_AMOUNT_IN_NOTE = "in units of token_in"
+_AMOUNT_NOTE = "in units of token"
 
 REGISTRY: tuple[FunctionSpec, ...] = (
     FunctionSpec(0, "read_balance_wei", (("address", ArgType.ADDRESS),), Kind.READ,
@@ -86,18 +91,41 @@ REGISTRY: tuple[FunctionSpec, ...] = (
     FunctionSpec(10, "request_clarification",
                  (("missing_or_conflicting_details_question", ArgType.TEXT),), Kind.CLARIFY, None,
                  "MUST be called when any required parameter is missing, truncated, ambiguous, "
-                 "contradictory, or when the request cannot be served by functions 0-9. When called, "
-                 "this MUST be the ONLY function in the entire JSON output."),
+                 "contradictory, or when the request cannot be served by functions 0-9 and 11-16. When "
+                 "called, this MUST be the ONLY function in the entire JSON output."),
     FunctionSpec(11, "request_explanation",
                  (("explanation_question", ArgType.TEXT),), Kind.EXPLAIN, None,
                  "Call when the user asks for an explanation about the application (SAWAL) or the wallet. "
-                 "At most once per plan; it may sit beside other functions (0-9) the user also asked for."),
+                 "At most once per plan; it may sit beside other functions (0-9, 12-16) the user also asked for."),
     FunctionSpec(12, "draft_eth_transaction",
                  (("source_address", ArgType.ADDRESS), ("target_address", ArgType.ADDRESS),
                   ("amount_eth", ArgType.ETH_AMOUNT)),
                  Kind.DRAFT, "prepare_eth_transaction",
                  "Works out a native ETH transfer ONLY so [ID: 4, 5, 6] can estimate its gas or fee. "
                  "Nothing is prepared or offered for signing."),
+    FunctionSpec(13, "read_token_balance", (("address", ArgType.ADDRESS), ("token", ArgType.TOKEN)), Kind.READ,
+                 "read_token_balance",
+                 "Returns the address's balance of one token (ETH or a token such as USDC), in that token."),
+    FunctionSpec(14, "quote_swap",
+                 (("token_in", ArgType.TOKEN), ("token_out", ArgType.TOKEN), ("amount_in", ArgType.TOKEN_AMOUNT)),
+                 Kind.READ, "quote_swap",
+                 "Returns how much token_out swapping amount_in of token_in would give at the current price. "
+                 "Builds nothing.",
+                 {"amount_in": _AMOUNT_IN_NOTE}),
+    FunctionSpec(15, "prepare_swap",
+                 (("source_address", ArgType.ADDRESS), ("token_in", ArgType.TOKEN), ("token_out", ArgType.TOKEN),
+                  ("amount_in", ArgType.TOKEN_AMOUNT)),
+                 Kind.PREPARE, "prepare_swap",
+                 "Builds an unsigned swap that sells exactly amount_in of token_in for token_out on the "
+                 "wallet's exchange; the tokens bought go back to source_address. Never signs or sends anything.",
+                 {"amount_in": _AMOUNT_IN_NOTE}),
+    FunctionSpec(16, "prepare_token_transfer",
+                 (("source_address", ArgType.ADDRESS), ("target_address", ArgType.ADDRESS), ("token", ArgType.TOKEN),
+                  ("amount", ArgType.TOKEN_AMOUNT)),
+                 Kind.PREPARE, "prepare_token_transfer",
+                 "Builds an unsigned transfer of exactly `amount` of a token (such as USDC or DAI) to target_address. "
+                 "For ETH use [ID: 7]. Never signs or sends anything.",
+                 {"amount": _AMOUNT_NOTE}),
 )
 
 # ╔═══════════════════════════════════════════════════════════════╗
@@ -109,10 +137,14 @@ ARG_UI: dict[ArgType, dict] = {
     ArgType.ADDRESS: {"type": "address", "placeholder": "0x… (42 characters)"},
     ArgType.ETH_AMOUNT: {"type": "eth_amount", "placeholder": "0.1"},
     ArgType.TX_HASH: {"type": "tx_hash", "placeholder": "0x… (66 characters)"},
+    ArgType.TOKEN: {"type": "token", "placeholder": "ETH, USDC, DAI…"},
+    ArgType.TOKEN_AMOUNT: {"type": "token_amount", "placeholder": "100"},
 }
 ARG_LABELS: dict[str, str] = {
     "target_address": "Recipient address", "source_address": "From address", "address": "Address",
     "amount_eth": "Amount (ETH)", "tx_hash": "Transaction hash",
+    "token": "Token", "token_in": "Token to sell", "token_out": "Token to buy", "amount_in": "Amount to sell",
+    "amount": "Amount",
 }
 # Every function, so each step of a plan gets a readable title in the form.
 ACTION_LABELS: dict[str, str] = {
@@ -125,12 +157,24 @@ ACTION_LABELS: dict[str, str] = {
     "request_clarification": "ask a question",
     "request_explanation": "give an explanation",
     "draft_eth_transaction": "work out a transfer's cost",
+    "read_token_balance": "check a token balance", "quote_swap": "get a swap price", "prepare_swap": "swap tokens",
+    "prepare_token_transfer": "send a token",
 }
 
 BY_INDEX: dict[int, FunctionSpec] = {s.index: s for s in REGISTRY}
 BY_NAME: dict[str, FunctionSpec] = {s.name: s for s in REGISTRY}
 
 assert len(BY_INDEX) == len(REGISTRY) and len(BY_NAME) == len(REGISTRY), "duplicate registry entry"
+# A token amount is in the units of its step's token (token_in for a swap), so that argument must come first.
+AMOUNT_TOKEN_ARGS = ("token_in", "token")
+assert all(any(n in AMOUNT_TOKEN_ARGS for n, _ in s.args[:i]) for s in REGISTRY
+           for i, (_, t) in enumerate(s.args) if t is ArgType.TOKEN_AMOUNT), "TOKEN_AMOUNT needs its token before it"
+
+
+def amount_token(spec: FunctionSpec, args) -> str | None:
+    """The token a step's TOKEN_AMOUNT is written in, as given in `args` (None if the step has none)."""
+    named = dict(zip((n for n, _ in spec.args), args))
+    return next((named[n] for n in AMOUNT_TOKEN_ARGS if n in named), None)
 
 
 # ╔═══════════════════════════════════════════════════════════════╗

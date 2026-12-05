@@ -75,6 +75,20 @@
 //         { "name": "recipient in address book", "ok": true },
 //         { "name": "under per-tx limit (0.10 ETH)", "ok": true } ] }
 //
+//     A swap has "kind": "swap" (an ETH payment has "kind": "transfer" or no kind) and adds:
+//       "amount": "100", "asset": "USDC",            // what it sells
+//       "receive_min": "98.6", "receive_asset": "DAI", "quote": "99.59", "slippage_pct": "1",
+//       "eth_value": "0.033",                        // ETH worth counted toward the limits (token sold)
+//       "to": "SAWAL test exchange · 0x6a2A…75eB",   // the exchange from the reviewed token list
+//       "waiting_for": "b7c1" | null,                // its approval's id until that is confirmed
+//       "step": "step 2 of 2" | null,
+//       "received": "99.59 DAI"                      // once confirmed
+//     Selling a token for the first time comes with an approval card before it:
+//       "kind": "approve", "amount": "100", "asset": "USDC", "step": "step 1 of 2"
+//     The review data (GET /api/proposals/{id}/review) then has "kind", "swap": {token_in, token_out,
+//     amount_in, quote_out, min_out, slippage_pct, exchange, exchange_name, network, decoded, waiting_for}
+//     and "receive" in "authorised" / "will_sign".
+//
 //  4. Untrusted external content (web page, document, tool output)
 //     { "type": "untrusted",
 //       "source": "web page",

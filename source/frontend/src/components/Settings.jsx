@@ -3,7 +3,7 @@ import { getPolicy, savePolicy, buildPolicyMessage, getAccounts, saveSetup } fro
 import { signMessage } from "../wallet.js";
 import { XIcon, AlertIcon } from "./Icons.jsx";
 import Accounts from "./Accounts.jsx";
-import { EthField, Status, Toggle, Section } from "./Fields.jsx";
+import { Box, boxed, EthField, Status, Toggle, Section } from "./Fields.jsx";
 import AddressBook from "./AddressBook.jsx";
 import ModelSettings from "./ModelSettings.jsx";
 
@@ -99,11 +99,14 @@ function SharedSettings({ policy, signer, onSaved, forceOpen }) {
 
   const changed = JSON.stringify(shared) !== JSON.stringify(policy.shared);
   const totalOn = shared.global_daily_max_eth !== null;
+  const slippage = shared.max_slippage_pct ?? "1";
   const problem = [shared.typed_confirm_above_eth, ...(totalOn ? [shared.global_daily_max_eth] : [])].some(
     (v) => String(v).trim() === "" || isNaN(Number(v)) || Number(v) < 0,
   )
     ? "amounts must be numbers of 0 or more"
-    : null;
+    : !/^\d{1,2}(\.\d{1,2})?$/.test(String(slippage)) || Number(slippage) <= 0 || Number(slippage) > 10
+      ? "swap slippage must be a percentage above 0 and at most 10, like 1 or 0.5"
+      : null;
 
   async function save() {
     setSaving(true);
@@ -127,6 +130,7 @@ function SharedSettings({ policy, signer, onSaved, forceOpen }) {
       title="LIMITS FOR ALL ACCOUNTS"
       open={forceOpen}
       summary={"confirm above " + policy.shared.typed_confirm_above_eth + " ETH" +
+        (policy.shared.max_slippage_pct ? " · swaps ≤ " + policy.shared.max_slippage_pct + "% slippage" : "") +
         (policy.shared.global_daily_max_eth !== null ? " · " + policy.shared.global_daily_max_eth + " ETH / day total" : "")}
     >
 
@@ -148,16 +152,28 @@ function SharedSettings({ policy, signer, onSaved, forceOpen }) {
           value={shared.typed_confirm_above_eth}
           onChange={(v) => change("typed_confirm_above_eth", v)}
         />
+        {/* Swaps: the minimum received is the price when the swap is built minus this much. */}
+        <label className="flex items-center justify-between gap-4">
+          <span>swaps: accept a price at most this much worse</span>
+          <Box unit="%">
+            <input
+              value={slippage}
+              onChange={(event) => change("max_slippage_pct", event.target.value)}
+              inputMode="decimal"
+              className={boxed}
+            />
+          </Box>
+        </label>
         <Toggle
           label="only pay addresses in my address book"
           hint="refuse any other recipient, even one you type"
           checked={shared.only_address_book}
           onChange={(v) => change("only_address_book", v)}
         />
-        {/* Hidden for now: "block unlimited token approvals" is still part of the signed policy
-            (old saved policies must stay valid, and saving here keeps its value), but there is no
-            token approve() action to block yet — this wallet can only send ETH. Bring it back
-            once a token_approve action exists (see TODO.md).
+        {/* Hidden: "block unlimited token approvals" is still part of the signed policy (old saved
+            policies must stay valid, and saving here keeps its value), but there is nothing for it
+            to switch: the only approvals this wallet builds are for the exact amount of one swap,
+            never unlimited, and a user can't ask for an approval in the chat.
         <Toggle
           label="block unlimited token approvals"
           hint="refuse approve() for unlimited amounts"
