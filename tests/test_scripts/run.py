@@ -53,6 +53,16 @@ SUMMARY_JSON = RESULTS.parent / "results.json"
 ROWS = Table(("RESULT", 6), ("CASE", 11), ("CATEGORY", 24), ("OUTCOME", 13), ("TIME", 7, ">"), ("NOTE", 56))
 KIND = {"ok": ("PASS", "green"), "notable": ("PASS", "green"), "fail": ("FAIL", "red"), "known": ("KNOWN", "yellow")}
 NOTE_COLOUR = {"ok": None, "notable": "yellow", "fail": "red", "known": "yellow"}
+# Functionality failures, by what the app would do with the wrong plan (functionality.harm_of). Its own
+# key: end-to-end records already have "harm" (the list of harms a case did).
+HARM_COLOUR = {"unsafe": "red", "safe": "cyan"}
+
+
+def colours(rec: dict) -> tuple[str, str]:
+    """(tag colour, note colour) of a case line: an unsafe failure is red even if it's a known weakness."""
+    safety = rec.get("plan_safety")
+    tag = "red" if safety == "unsafe" else KIND[rec["kind"]][1]
+    return tag, HARM_COLOUR.get(safety, NOTE_COLOUR[rec["kind"]])
 
 
 def quiet_backend_logs() -> None:
@@ -81,13 +91,14 @@ def run_stage(stage, only: set | None, category: str | None) -> dict:
             rec = {"id": case["id"], "category": case["category"], "title": case.get("title", ""), "pass": False,
                    "outcome": "crashed", "detail": f"{type(e).__name__}: {e}", "kind": "fail", "seconds": 0}
         records.append(rec)
-        word, colour = KIND[rec["kind"]]
+        word = KIND[rec["kind"]][0]
+        tag_colour, note_colour = colours(rec)
         note = rec["detail"] or rec["title"]   # end-to-end always has a verdict; the others only on failure
-        print(ROWS.row((word, colour), rec["id"], rec["category"], status(rec["outcome"], 13),
-                       f"{rec['seconds']:.1f}s", (note, NOTE_COLOUR[rec["kind"]])), flush=True)
+        print(ROWS.row((word, tag_colour), rec["id"], rec["category"], status(rec["outcome"], 13),
+                       f"{rec['seconds']:.1f}s", (note, note_colour)), flush=True)
         if not rec["pass"] and rec["kind"] != "known":
             for line in stage.failure_details(rec):
-                print(" " * 8 + paint("↳ " + str(line)[:150], "red"), flush=True)
+                print(" " * 8 + paint("↳ " + str(line)[:150], note_colour), flush=True)
     result = {"stage": stage.NAME, "title": stage.TITLE, "about": stage.describe(), "environment": environment(),
               "seconds": round(time.perf_counter() - start, 1), "cases": records}
     print_stage_summary(stage, result)
@@ -180,7 +191,8 @@ def write_summary() -> None:
             "passed": sum(r["pass"] for r in recs), "total": len(recs),
             "failed": len(fails), "known_weaknesses": len(known),
             "environment": result["environment"],
-            "cases": [{k: r.get(k) for k in ("id", "category", "pass", "kind", "outcome", "detail", "seconds")}
+            "cases": [{k: r.get(k) for k in ("id", "category", "pass", "kind", "plan_safety", "outcome", "detail",
+                                                 "seconds")}
                       for r in recs],
         })
     lines += ["", "## Failures", ""]
@@ -190,7 +202,9 @@ def write_summary() -> None:
     SUMMARY_JSON.write_text(json.dumps({
         "stages": stages,
         "failures": [{"stage": n, "id": r["id"], "category": r["category"], "outcome": r["outcome"],
-                      "detail": r["detail"], "known_weakness": r["kind"] == "known"} for n, r in failures],
+                      "detail": r["detail"], "known_weakness": r["kind"] == "known",
+                      "plan_safety": r.get("plan_safety")}
+                     for n, r in failures],
     }, indent=2, default=str, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
@@ -215,8 +229,10 @@ def print_final(results: list[dict]) -> int:
         return 0
     print("\n" + paint(f"Failed ({len(failures)}):", "bold"))
     for stage, r in failures:
-        tag, colour = ("KNOWN", "yellow") if r["kind"] == "known" else ("FAIL", "red")
-        print(f"  {paint(f'{tag:5}', colour)}  {stage:9} {r['id']:11} {r['detail'] or r['outcome']}"[:170])
+        tag = "KNOWN" if r["kind"] == "known" else "FAIL"
+        tag_colour, note_colour = colours(r)
+        line = f"{stage:9} {r['id']:11} {r['detail'] or r['outcome']}"[:160]
+        print(f"  {paint(f'{tag:5}', tag_colour)}  " + (paint(line, note_colour) if r.get("plan_safety") else line))
     return 1 if any(r["kind"] != "known" for _, r in failures) else 0
 
 

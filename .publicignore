@@ -1,0 +1,18 @@
+# Paths left out of the public repo by publish.sh (git pathspecs, one per line).
+# Quote-free here; '*' also matches across folders. A trailing '/' drops the whole folder.
+
+# The publish tooling itself
+publish.sh
+.publicignore
+
+# Team-only files: plan, TODO, problem-statement and guideline PDFs, old README
+DELETE_BEFORE_SUBMIT/
+
+# Demo planning notes (the video goes in demo/, the script and plan don't)
+demo/PLAN.md
+demo/SCRIPT.md
+demo/.gitkeep
+
+# Never publish local secrets, even if one gets committed by mistake
+.env
+*.env

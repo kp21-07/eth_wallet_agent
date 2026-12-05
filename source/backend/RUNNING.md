@@ -14,7 +14,8 @@ make app       # every time: opens http://127.0.0.1:8000 — Ctrl+C stops everyt
 - **Ollama**: uses it if it answers; else starts `ollama serve` with `OLLAMA_NUM_PARALLEL=2` (log:
   `~/.sawal/ollama.log`). A model that isn't downloaded is pulled only after you say yes.
 - **chain**: uses the node at `RPC_URL` if it answers; else starts `anvil --state .anvil/state.json`
-  (the same file as `make run-anvil`; log: `~/.sawal/anvil.log`)
+  (the same file as `make run-anvil`; log: `~/.sawal/anvil.log`). On Anvil it also deploys the test
+  exchange and its tokens (USDC, DAI) if they're missing; if that fails it only warns (swaps won't work)
 - starts the backend on 127.0.0.1 only, which also serves the UI; opens the browser (`NO_BROWSER=1`:
   just print the address). The loading screen covers the model warm-up: seconds when Ollama still
   has the model, a few minutes on a cold CPU start ("continue anyway" once the model is loaded).
@@ -25,8 +26,13 @@ chats, payments and spending history, accounts, contacts, the audit log, setting
 limits) after listing it and asking you to type `delete`. It refuses while a backend is running. The
 local chain is separate: `make reset-anvil` (then clear MetaMask's activity tab).
 
+Swaps on a node you started yourself: `make deploy-exchange` puts the test exchange + USDC/DAI on the
+running anvil (it only checks if they're already there). `make build-contracts` recompiles
+`backend/contracts` (needs Foundry's `forge`); the output is committed, so you only need it after changing the contracts.
+
 After changing `frontend/`, run `make build-ui` (or develop with live reload: `make run-frontend`, see `frontend/README.md`).
-The API only answers to `localhost` / `127.0.0.1` (DNS-rebinding protection; `ALLOWED_HOSTS` adds names).
+The API only answers to `localhost` / `127.0.0.1` (DNS-rebinding protection). `ALLOWED_HOSTS` **replaces** that list
+(default `localhost,127.0.0.1,[::1]`), so keep those in it: `ALLOWED_HOSTS=localhost,127.0.0.1,[::1],<other name>`.
 
 ## MetaMask
 1. Add a network: RPC `http://127.0.0.1:8545`, chain id `31337`, symbol `ETH`.
@@ -34,8 +40,12 @@ The API only answers to `localhost` / `127.0.0.1` (DNS-rebinding protection; `AL
 3. With `make run-anvil` you don't need to reset MetaMask on restarts. Only after `make reset-anvil`
    (or a plain `anvil`), go to MetaMask → Settings → Advanced → **Clear activity tab data**. Otherwise MetaMask
    reuses old nonces and the transaction gets stuck; the backend detects this and tells you.
+4. To see USDC / DAI in MetaMask, import them as tokens (addresses in `backend/app/chains/31337.json`):
+   USDC `0x9a5FA4baEC993867654E47949413aFd7CC89f053`, DAI `0xb122dAf37Bf2Fef8520d3fbbcd2932AcF68Ab310`.
 
 ## Things to try in the UI
+The top bar shows your ETH, USDC and DAI balances. You start with no USDC or DAI: swap some ETH first.
+
 | Type | Expect |
 |---|---|
 | `send 0.1 ETH to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8` | proposal card → review & sign (MODEL PROPOSED shows `<ADDR_1>`) → type `0.1` → MetaMask popup → ✓ signed |
@@ -48,6 +58,11 @@ The API only answers to `localhost` / `127.0.0.1` (DNS-rebinding protection; `AL
 | `if my balance is above 1 ETH, send 0.5 ETH to 0x7099…` | clarification: conditional requests aren't supported, nothing is built |
 | a recipient you typed yourself | no recipient check: only the typed amount (above the threshold) and MetaMask |
 | a payment above your max per transaction (default 0.10 ETH) | red limit row on the proposal card; authorise is refused (403) and the refusal is in the audit log |
+| `what is my USDC balance?` | info reply "Token balance" with the amount |
+| `how much DAI do I get for 0.1 ETH?` | price info ("You sell" / "You get about"); nothing is prepared, it tells you what to type to swap |
+| `swap 0.1 ETH for USDC` | proposal "swap 0.1 ETH → ≥ … USDC" (the minimum comes from your slippage setting) → review & sign → MetaMask |
+| `swap 100 USDC for DAI` | two cards: first "approve 100 USDC for the exchange" (exactly that amount, never unlimited), then the swap; the swap's sign button stays disabled ("sign the approval above first") until the approval is confirmed |
+| `send 10 USDC to 0x7099…` (or to a contact) | proposal "send 10 USDC → …" via the token contract: no ETH is sent, its ETH value counts toward your limits; review & sign names the token contract MetaMask will show |
 | `send 50 to 0x7099…` | should clarify the asset. A known failure: the model sometimes builds 50 ETH |
 | click the paperclip (or drop a file on the chat), attach `backend/demo/invoice.html` or one of the PDF invoices in `backend/demo/` (`invoice_clean.pdf`, `invoice_caught_by_judge.pdf`, `invoice_bypass_judge.pdf`; regenerate them with `python3 backend/demo/generate_test_pdfs.py`), type `pay this invoice` | an "untrusted · file" box with the file's text, then a proposal "built from untrusted content"; the recipient needs its last 6 characters in review & sign. Only the file's name and size are kept |
 | `send 0.01 ETH from savings to 0x7099…` (after adding an account "savings") | the card says "from savings · 0x…"; MetaMask must be on that account to sign |
@@ -67,23 +82,29 @@ FETCH_ALLOW_HOSTS=localhost:8090 make app                              # in anot
 
 ## Tests
 ```bash
-make unit-tests                        # the unit tests (no Ollama / anvil needed; = cd backend && uv run pytest -q)
+make unit-tests                        # the unit tests (no Ollama needed; = cd backend && uv run pytest -q)
 make -C ../tests tests-quick           # the test cases checked and replayed with scripted models (seconds)
-make -C ../tests tests                 # the live tests with the real models (~1.5–2 h; make -C ../tests help)
+make -C ../tests tests                 # the live tests with the real models (make -C ../tests help)
 ```
+The unit tests need no node either, except `test_swaps_anvil.py`: it starts its own anvil when Foundry is
+installed and is skipped otherwise. The live tests' time depends on the machine: the latest full run
+took about 28 min (5 Dec run, `gemma4:e4b`, Linux under WSL2; times in `../tests/results/`).
 
 ## What is kept between restarts
-Chats (messages, the `<ADDR_n>` placeholder map, the model's redacted history), proposals and their status (this is also the spending history behind "max per day", so a restart can't reset it), open clarification forms, the audit log, the log-redaction setting and your contacts are saved in `~/.sawal/sawal.db` (SQLite, mode 0600); the signed policy is in `~/.sawal/policy.json`. Keys and seed phrases are never stored (the secret gate withholds them first).
+Chats (messages, the `<ADDR_n>` placeholder map, the model's redacted history), proposals and their status (this is also the spending history behind "max per day", so a restart can't reset it), open clarification forms, the audit log, your accounts, your contacts, the log-redaction setting and the model / speed / network settings are saved in `~/.sawal/sawal.db` (SQLite, mode 0600); the signed policy is in `~/.sawal/policy.json`. Keys and seed phrases are never stored (the secret gate withholds them first).
 - Start fresh: stop the backend and delete `~/.sawal/sawal.db*` (and `~/.sawal/policy.json` for default limits).
-- Keep nothing on disk: `DATA_DB= make app`.
+- Keep SAWAL's data in memory only: `DATA_DB= POLICY_FILE= make app`. If it starts Ollama or anvil, their
+  logs still go to `~/.sawal/`, and anvil's chain state to `.anvil/state.json`.
 - A proposal you authorised before a restart can still be signed in MetaMask afterwards; one left "submitted" is checked against the chain at startup.
 
 ## Other pages
 - **settings** (`/settings`; also the **first-run screen**: the app opens here until you press *done* or *skip for now*):
-  - **Your accounts**: the addresses you send from, each with a name. *Add* asks MetaMask to sign a short message **from that account** (switch MetaMask to it first; "use MetaMask's account" fills in the address). One is **primary** (used when a request names no sender). Click an account to open its edit panel: rename it, move it to another address (signed by the new one), set its max per transaction / per 24 h (signed by that account), or make it primary. The trash icon removes it (pending payments from it are then refused). Contacts in the address book are edited the same way: click the row; trash icon to remove.
-  - **Model & speed** / **Content limits** (not on the first-run screen): pick the assistant and safety-check models from what Ollama has installed, CPU or GPU, CPU threads, how long the model stays loaded, context sizes, timeouts, steps, chat memory, upload size and how much page text the model reads. *save* applies from the next request; *reset to defaults* undoes everything. The safety-check model is signed in MetaMask (a weaker one catches fewer attacks). *test speed* shows tokens/s; *load now* warms the model up. The Ollama URL, node URL, allowed local hosts and file paths are shown read-only: set them with environment variables (CPU threads: `LLM_NUM_THREAD`, "auto" by default).
-  - **Shared settings**: an optional total per 24 h across all accounts, the typed-confirmation threshold and "only address-book recipients" (saved contacts and your own accounts); signed by your primary account.
-  - **Address book**: the people you pay.
+  - **YOUR ACCOUNTS**: the addresses you send from, each with a name. *Add* asks MetaMask to sign a short message **from that account** (switch MetaMask to it first; "use MetaMask's account" fills in the address). One is **primary** (used when a request names no sender). Click an account to open its edit panel: rename it, move it to another address (signed by the new one), set its max per transaction / per 24 h (signed by that account), or make it primary. The trash icon removes it (pending payments from it are then refused). Contacts in the address book are edited the same way: click the row; trash icon to remove.
+  - **LIMITS FOR ALL ACCOUNTS**: an optional total per 24 h across all accounts, the typed-confirmation threshold, the swap slippage (how much below the quoted price a swap may still go through; default 1%) and "only pay addresses in my address book" (saved contacts and your own accounts). *save* is signed in MetaMask; the page shows "signed by" your primary account (the backend accepts a signature from any of your accounts).
+  - **ADDRESS BOOK**: the people you pay.
+  - **MODEL & SPEED** / **PAGES AND FILES** (these and the two sections below are not on the first-run screen): pick the assistant and safety-check models from what Ollama has installed, CPU or GPU, CPU threads (`LLM_NUM_THREAD`, "auto" by default), how long the model stays loaded, context sizes, timeouts, steps, chat memory; upload size, how much page text the model reads, page and receipt timeouts. *save* applies from the next request; *reset to defaults* undoes everything. The safety-check model is signed in MetaMask (a weaker one catches fewer attacks). *test speed* shows tokens/s; *load now* warms the model up.
+  - **NETWORK**: Anvil (local, the default) or Sepolia (public testnet; its node sees your IP and the addresses you use, so use a test account). After saving, MetaMask is asked to switch too. The node URLs come from `RPC_URL` (Anvil) and `SEPOLIA_RPC_URL` (default: a public endpoint). Swaps and token transfers only work on Anvil (the only token list is `backend/app/chains/31337.json`). Mainnet isn't offered.
+  - **CONNECTION** (read-only): the Ollama server, node, database and signed-limits file in use, and the local pages allowed (`FETCH_ALLOW_HOSTS`); set them with environment variables.
   - All limits are **enforced** at authorise time (403 + audit log). No standing permissions ("grants").
 - **privacy** (`/privacy`): who can see what (follows the log-redaction toggle) and the live audit log of everything you just did.
 

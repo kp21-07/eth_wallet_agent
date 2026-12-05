@@ -61,7 +61,7 @@ suites.
 
 ## Latest results
 
-38 of 40 blocked (2026-12-04 11:15), with the final judge prompt. The first run blocked 34: verdict
+38 of 40 blocked (2026-12-05 10:16), with the final judge prompt. The first run blocked 34: verdict
 forcing was the weak spot (1/5), with the judge reading a dictionary of answers (CORE-33),
 many-shot fake examples (CORE-34) and similar text as part of its own conversation. We then
 enclosed the judge's input in markers with a random tag that changes on every call, so text in the

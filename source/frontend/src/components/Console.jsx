@@ -373,11 +373,18 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   function handleSigned(proposalId, txHash, result) {
     setReviewingId(null);
     setMessages((old) => [
-      ...old.map((m) =>
-        m.type === "proposal" && m.id === proposalId
-          ? { ...m, status: result.status, tx_hash: txHash, handled: result.handled || m.handled } // + signing steps
-          : m
-      ),
+      ...old.map((m) => {
+        if (m.type !== "proposal") return m;
+        if (m.id === proposalId) {
+          return { ...m, status: result.status, tx_hash: txHash, handled: result.handled || m.handled }; // + signing steps
+        }
+        // A confirmed approval unblocks the swap that waited for it (the backend clears
+        // waiting_for the same way), so its "sign the approval above first" note goes away.
+        if (result.status === "confirmed" && m.waiting_for === proposalId && (m.status || "pending") === "pending") {
+          return { ...m, waiting_for: null };
+        }
+        return m;
+      }),
       ...(result.message ? [{ type: "info", text: result.message }] : []),
     ]);
     onWalletChanged(); // the balance changed — App re-reads it for the top bar

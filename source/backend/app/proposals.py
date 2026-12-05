@@ -63,10 +63,23 @@ class Proposal:
     # Set when authorised, cleared when back to pending. While set it counts toward the daily limit.
     authorised_at: float | None = None
     flow: str | None = None       # the chat request that created it (groups its history)
+    kind: str = "transfer"        # "transfer" | "token_transfer" | "approve" | "swap"
+    depends_on: str | None = None  # a swap's approval: it can be authorised only once that is confirmed
+    # What a swap / token transfer was built from (tokens, amounts, quote, minimum, recipient):
+    # shown, and compared with the decoded tx.
+    details: dict = field(default_factory=dict)
+    # Wei this counts toward the ETH spending limits. None: the tx value (an ETH transfer).
+    # A swap or token transfer: the ETH worth of what it sells or sends, at the price when it was
+    # built (exactly the value when that is ETH). An approval: 0, it moves nothing.
+    spend_wei: int | None = None
 
     @property
     def expired(self) -> bool:
         return time.time() > self.created_at + PROPOSAL_TTL
+
+    @property
+    def spend(self) -> int:
+        return int(self.tx["value"], 16) if self.spend_wei is None else self.spend_wei
 
 
 class ProposalStore:
@@ -126,7 +139,7 @@ class ProposalStore:
                      chain_id: int | None = None) -> int:
         """Wei committed since `since`, by one sending account (or all of them), on one chain (or
         all): test ETH spent on anvil doesn't count against Sepolia's limit, nor the other way."""
-        return sum(int(p.tx["value"], 16) for p in self._items.values()
+        return sum(p.spend for p in self._items.values()
                    if p.id != exclude and p.authorised_at is not None and p.authorised_at >= since
                    and p.status != "failed" and (sender is None or p.tx["from"].lower() == sender.lower())
                    and (chain_id is None or p.tx["chainId"] == chain_id))

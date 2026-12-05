@@ -9,16 +9,23 @@ Two kinds of signed message:
   * account limits ("sawal account limits"): max per transaction and max per 24 h for ONE of your
     accounts, signed by that account. An account that never signed any uses DEFAULT_ACCOUNT.
   * shared settings ("sawal policy update"): an optional total per 24 h across all accounts, the
-    typed-confirmation threshold and the two switches; signed by any of your accounts.
+    typed-confirmation threshold, the two switches and the swap slippage; signed by any of your
+    accounts.
 The one-wallet format ("sawal policy update" with per_tx / daily in it) is also accepted: its
 amounts become the limits of the account that signed it.
 
 only_address_book: a payment is allowed only if its recipient is a saved contact or one of your
 own accounts, looked up again at every check, so removing a contact blocks a pending payment.
 
+max_slippage_pct: how far below the quoted price a swap may still go through (the minimum
+received is set from it when the swap is built). Shared settings in the older format don't
+have it: they keep the default. Swaps and token transfers count toward the ETH limits (and the
+typed-confirmation threshold) at the ETH worth of what they sell or send.
+
 Limitations:
-  * block_unlimited_approvals is stored only (so signed policies stay valid): there is no ERC-20
-    approve() action, and the settings page doesn't show it
+  * block_unlimited_approvals is stored only (so signed policies stay valid): the only approvals
+    this wallet builds are for the exact amount of one swap, never unlimited, so there is nothing
+    for it to switch, and the settings page doesn't show it
   * no standing permissions ("grants"): every payment is authorised on its own
 """
 
@@ -48,14 +55,17 @@ ETH_RE = re.compile(r"(0|[1-9][0-9]{0,6})(\.[0-9]{1,18})?")
 
 ACCOUNT_FIELDS = ("per_tx_max_eth", "daily_max_eth")
 BOOL_FIELDS = ("only_address_book", "block_unlimited_approvals")
-SHARED_FIELDS = ("global_daily_max_eth", "typed_confirm_above_eth", *BOOL_FIELDS)
+SHARED_FIELDS_V1 = ("global_daily_max_eth", "typed_confirm_above_eth", *BOOL_FIELDS)  # older, no slippage
+SHARED_FIELDS = (*SHARED_FIELDS_V1, "max_slippage_pct")
+SLIPPAGE_RE = re.compile(r"(0|[1-9][0-9]?)(\.[0-9]{1,2})?")
+DEFAULT_SLIPPAGE_PCT = "1"
 ETH_FIELDS = ("per_tx_max_eth", "daily_max_eth", "typed_confirm_above_eth")  # the one-wallet format's amounts
 LEGACY_FIELDS = (*ETH_FIELDS, *BOOL_FIELDS)
 
 DEFAULT_ACCOUNT = {"per_tx_max_eth": "0.10", "daily_max_eth": "0.25"}
 DEFAULT_SHARED = {"global_daily_max_eth": None,  # None = no total across accounts
                   "typed_confirm_above_eth": "0.01", "only_address_book": False,
-                  "block_unlimited_approvals": True}
+                  "block_unlimited_approvals": True, "max_slippage_pct": DEFAULT_SLIPPAGE_PCT}
 # One account's full view in the one-wallet shape (the primary's, see PolicyStore.limits).
 DEFAULT_LIMITS = {**DEFAULT_ACCOUNT, "typed_confirm_above_eth": "0.01",
                   "only_address_book": False, "block_unlimited_approvals": True}
@@ -99,6 +109,12 @@ def _check_account_limits(limits: dict) -> dict:
     if Decimal(limits["daily_max_eth"]) < Decimal(limits["per_tx_max_eth"]):
         raise PolicyError("daily limit cannot be lower than the per-transaction limit")
     return limits
+
+
+def _check_slippage(limits: dict) -> None:
+    value = limits["max_slippage_pct"]
+    if not isinstance(value, str) or not SLIPPAGE_RE.fullmatch(value) or not 0 < Decimal(value) <= 10:
+        raise PolicyError("max_slippage_pct must be a percentage between 0.01 and 10, like \"1\"")
 
 
 def _check_bools(limits: dict) -> None:
@@ -193,12 +209,14 @@ class PolicyStore:
                     _eth(limits, k)
                 _check_bools(limits)
                 _check_account_limits({k: limits[k] for k in ACCOUNT_FIELDS})
-            elif set(limits) == set(SHARED_FIELDS):
+            elif set(limits) in (set(SHARED_FIELDS), set(SHARED_FIELDS_V1)):
                 kind = "shared"
                 _eth(limits, "typed_confirm_above_eth")
                 if limits["global_daily_max_eth"] is not None:
                     _eth(limits, "global_daily_max_eth")
                 _check_bools(limits)
+                if "max_slippage_pct" in limits:
+                    _check_slippage(limits)
             else:
                 raise PolicyError("limits must contain exactly: " + ", ".join(SHARED_FIELDS))
             signer = self._signer(message, signature)
@@ -226,8 +244,8 @@ class PolicyStore:
             return
         self.version = v["version"]
         if v["kind"] == "legacy":
-            self.shared = {"global_daily_max_eth": None, **{k: v["limits"][k] for k in
-                                                           ("typed_confirm_above_eth", *BOOL_FIELDS)}}
+            self.shared = {"global_daily_max_eth": None, "max_slippage_pct": DEFAULT_SLIPPAGE_PCT,
+                           **{k: v["limits"][k] for k in ("typed_confirm_above_eth", *BOOL_FIELDS)}}
             key = v["signer"].lower()
             if key not in self._docs["accounts"]:  # a newer per-account message wins
                 acct_version = self._accounts.get(key, _Account({})).version
@@ -236,7 +254,7 @@ class PolicyStore:
             self._docs["legacy"] = {"message": message, "signature": signature}
             self._docs["shared"] = None
         else:
-            self.shared = dict(v["limits"])
+            self.shared = {"max_slippage_pct": DEFAULT_SLIPPAGE_PCT, **v["limits"]}
             self._docs["shared"] = {"message": message, "signature": signature}
 
     def update(self, message: str, signature: str) -> int:
@@ -352,6 +370,11 @@ class PolicyStore:
                                    "add it in settings or turn this setting off",
                            "ok": name is not None})
         return checks
+
+    def slippage_bps(self) -> int:
+        """The signed slippage as basis points (1% -> 100), for building swaps."""
+        with self._lock:
+            return int(Decimal(self.shared.get("max_slippage_pct") or DEFAULT_SLIPPAGE_PCT) * 100)
 
     def requires_typed_confirm(self, value_wei: int) -> bool:
         # At or below the threshold, MetaMask's own confirmation is the only prompt.

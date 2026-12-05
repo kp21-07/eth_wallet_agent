@@ -19,8 +19,10 @@ from typing import Any, Callable
 
 from web3 import Web3
 
+from . import tokens
 from .config import Config
-from .registry import ACTION_LABELS, ARG_LABELS, ARG_UI, BY_INDEX, ArgType, FunctionSpec, Kind
+from .registry import ACTION_LABELS, ARG_LABELS, ARG_UI, BY_INDEX, ArgType, FunctionSpec, Kind, amount_token
+from .tokens import ChainTokens, TokenError
 
 
 class ValidationError(ValueError):
@@ -69,6 +71,15 @@ def _configured_wallet() -> str:
 # "$ACTIVE_WALLET" = your primary account. server.py points this at the account book;
 # by default (tests, CLI) it is the configured ACTIVE_WALLET.
 active_wallet: Callable[[], str] = _configured_wallet
+
+
+def _default_token_table() -> ChainTokens | None:
+    return tokens.load(31337)
+
+
+# The reviewed token list of the node's chain (tokens.py). server.py points this at
+# EthInterface.chain_tokens_or_none; by default (tests, CLI) it is the anvil list.
+token_table: Callable[[], ChainTokens | None] = _default_token_table
 
 
 def contact_ref(value: Any) -> str | None:
@@ -274,6 +285,11 @@ def missing_fields(txs: list[ProposedTx], restore: Callable[[str], str],
                 info = contacts.get(fkey) or {"name": contact_ref(raw), "status": "new"}
                 found = info["status"] == "found"
                 field.update(value=info["address"] if found else None, missing=not found, contact=dict(info))
+            if arg_type is ArgType.TOKEN_AMOUNT:
+                token = amount_token(tx.spec, tx.fn_args) or MISSING
+                field["unit"] = None if needs_user_value(token) else str(token).strip().upper()[:12]
+            elif arg_type is ArgType.ETH_AMOUNT:
+                field["unit"] = "ETH"
             if notes and fkey in notes:
                 field["note"] = notes[fkey]
             if fkey in checks and not field["missing"]:
@@ -327,7 +343,7 @@ def missing_question(fields: list[dict]) -> str:
         elif f["missing"]:
             counts[f["label"]] = counts.get(f["label"], 0) + 1
         elif f.get("check"):
-            checked.append(f["value"])
+            checked.append(f"{f['value']} {f.get('unit') or ''}".strip())
     parts = [_counted(label, n) for label, n in counts.items()]
     parts += [f"{name}'s address" for name in dict.fromkeys(new_contacts)]
     asking = [f for f in fields if f["missing"] or f.get("contact") or f.get("check")]
@@ -343,7 +359,7 @@ def missing_question(fields: list[dict]) -> str:
         sentences.append(f"Please confirm the saved address for {names}." if parts
                          else f"To {' and '.join(actions)}, please confirm the saved address for {names}.")
     if checked:
-        amounts = _join([f"{v} ETH" for v in checked])
+        amounts = _join(checked)
         sentences.append(f"Please check the amount{'s' if len(checked) > 1 else ''} ({amounts}): "
                          f"{'it is' if len(checked) == 1 else 'they are'} not written in your message, "
                          "so the assistant worked it out. Change it if it's wrong.")
@@ -399,6 +415,11 @@ def fill_missing(txs: list[ProposedTx], values: dict[str, str], redact: Callable
                     case ArgType.ETH_AMOUNT:
                         parse_eth_amount(value)
                         args[i] = value
+                    case ArgType.TOKEN:
+                        args[i] = parse_token(value)
+                    case ArgType.TOKEN_AMOUNT:
+                        parse_token_amount(value)
+                        args[i] = value
             except ValidationError as e:
                 raise ValidationError(f"{label}: {e}") from None
         out.append(replace(tx, fn_args=args))
@@ -447,6 +468,43 @@ def parse_eth_amount(v: Any) -> int:
     return wei
 
 
+def parse_token(v: Any) -> str:
+    """A token symbol -> its canonical form ("usdc" -> "USDC"), if the token list of this
+    network has it. Never an address: tokens are only ever looked up by symbol."""
+    try:
+        symbol = tokens.normalise_symbol(v)
+        table = token_table()
+        if table is None:
+            if symbol == tokens.NATIVE:
+                return symbol
+            raise ValidationError("tokens and swaps aren't set up on this network")
+        return table.token(symbol).symbol
+    except TokenError as e:
+        raise ValidationError(str(e)) from None
+
+
+def parse_token_amount(v: Any, decimals: int | None = None, symbol: str = "") -> Any:
+    """A token amount as a decimal string. With the token's decimals: -> int smallest units."""
+    try:
+        if decimals is None:
+            return tokens.check_amount(v)
+        return tokens.to_units(tokens.check_amount(v), decimals, symbol)
+    except TokenError as e:
+        raise ValidationError(str(e)) from None
+
+
+def _token_decimals(symbol: str) -> int:
+    table = token_table()
+    if table is None:
+        if symbol == tokens.NATIVE:
+            return 18
+        raise ValidationError("tokens and swaps aren't set up on this network")
+    try:
+        return table.token(symbol).decimals
+    except TokenError as e:
+        raise ValidationError(str(e)) from None
+
+
 Substitute = Callable[[str, ArgType], str]
 
 
@@ -485,6 +543,15 @@ def canonicalise_txs(txs: list[ProposedTx], substitute: Substitute | None = None
                     canonical.append(parse_eth_amount(substitute(raw, arg_type)))
                 case ArgType.TEXT:
                     canonical.append(substitute(raw, arg_type))
+                case ArgType.TOKEN:
+                    canonical.append(parse_token(substitute(raw, arg_type)))
+                case ArgType.TOKEN_AMOUNT:
+                    # In units of this step's token (checked to come first, see registry.py).
+                    token = amount_token(tx.spec, canonical)
+                    canonical.append(parse_token_amount(substitute(raw, arg_type), _token_decimals(token), token))
+        named = dict(zip((n for n, _ in tx.spec.args), canonical))
+        if "token_in" in named and named["token_in"] == named.get("token_out"):
+            raise ValidationError("a swap needs two different tokens")
         out.append(replace(tx, args=canonical))
     return out
 
@@ -494,7 +561,7 @@ def canonicalise_txs(txs: list[ProposedTx], substitute: Substitute | None = None
 # ╚═══════════════════════════════════════════════════════════════╝
 
 def process_txs(txs: list[ProposedTx], handlers: dict[int, Callable]) -> list[Any]:
-    """Run READ and PREPARE steps in order. Nothing here signs or sends."""
+    """Run READ, PREPARE and DRAFT steps in order. Nothing here signs or sends."""
     outputs: list[Any] = []
     for tx in txs:
         if tx.kind in (Kind.CLARIFY, Kind.EXPLAIN):

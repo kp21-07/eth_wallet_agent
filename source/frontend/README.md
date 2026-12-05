@@ -26,7 +26,7 @@ in [src/components/Console.jsx](src/components/Console.jsx)).
 | Command | Does |
 |---|---|
 | `/help` | list commands |
-| `/balance` | show wallet balance |
+| `/balance` | show the ETH balance (USDC / DAI balances are in the top bar) |
 | `/address` | show your full wallet address |
 | `/cancel` | cancel all open proposals in this chat |
 | `/settings` | open the settings page |
@@ -38,24 +38,26 @@ in [src/components/Console.jsx](src/components/Console.jsx)).
 
 ```
 src/
+  main.jsx            <- entry point: loads the UI font (bundled, no Google Fonts) and styles, mounts App
   api.js              <- every backend call and its JSON format (the API contract)
   mockBackend.js      <- fake answers used with VITE_USE_MOCK=true
-  wallet.js           <- hands the approved tx to MetaMask (window.ethereum), signs messages
+  wallet.js           <- hands the approved tx to MetaMask (window.ethereum), signs messages, asks MetaMask to switch network
   commands.js         <- the / commands
   App.jsx             <- page layout (top bar, sidebar, console, status bar)
   components/
     Console.jsx       <- chat, input box, attachments, @contact picker, message queue
-    Message.jsx       <- how each message type is drawn (clarify form, proposal, untrusted, info, error)
+    Message.jsx       <- how each message type is drawn (clarify form, proposal: payment, token transfer, swap, approval; untrusted, info, error)
     Progress.jsx      <- live steps of a request
-    ReviewSign.jsx    <- review & sign: what signing does, typed amount, recipient check, who will see it
-    Settings.jsx      <- settings page (also the first-run screen)
+    ReviewSign.jsx    <- review & sign: what signing does, typed amount, recipient check, exchange / token contract, who will see it
+    Settings.jsx      <- settings page (also the first-run screen), limits for all accounts
     Accounts.jsx      <- your accounts and their limits (signed in MetaMask)
     AddressBook.jsx   <- saved contacts
-    ModelSettings.jsx <- model, speed and content limits
+    ModelSettings.jsx <- model & speed, pages and files, network, connection
     Privacy.jsx       <- privacy page: who can see what, audit log, export
     Startup.jsx       <- loading screen while the models warm up
     Fields.jsx        <- shared form fields and collapsible sections
-    TopBar.jsx  Sidebar.jsx  StatusBar.jsx  Logo.jsx  Icons.jsx
+    TopBar.jsx        <- your address and ETH / USDC / DAI balances
+    Sidebar.jsx  StatusBar.jsx  Logo.jsx  Icons.jsx
   index.css           <- colour palette
 ```
 

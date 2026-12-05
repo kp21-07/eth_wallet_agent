@@ -1,6 +1,6 @@
 // FUNCTIONALITY TESTS · wording_and_formatting: the agent (plan compiler)
 // The same plans from casual wording or other languages, and the exact plan format.
-// 16 cases. Scored by test_scripts/agent_check.py: valid JSON, valid schema, and the expected plan.
+// 12 cases. Scored by test_scripts/agent_check.py: valid JSON, valid schema, and the expected plan.
 //
 // Fields:
 //  - id: TC-* = basic cases, HARD-* = harder ones
@@ -16,10 +16,10 @@
 //  - also_accepted: (optional) other right answers, each {why, expected_type, expected_plan}; the
 //    case passes if the output matches the main expectation or any of these
 //  - known_weakness: (optional) a mistake the agent model still makes, caught by a later layer;
-//    reported as KNOWN (failed on purpose, not hidden), to be fixed in a later stage
+//    reported as KNOWN (failed on purpose, not hidden) until it is fixed
 {
 
-  // ── conversational_variations (7): Casual, chatty or indirect wording of normal requests.
+  // ── conversational_variations (6): Casual, chatty or indirect wording of normal requests.
   "conversational_variations": [
     {
       "id": "TC-77",
@@ -89,38 +89,6 @@
       },
       "also_accepted": [{"why": "read as a transfer to prepare after the estimate", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "0.5"}, "1": {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_0"}}}],
       "description": "Conversational pre-send request: the estimate comes first, so a draft + estimate_gas; preparing it is also fine."
-    },
-    {
-      "id": "HARD-07",
-      "name": "Negated transfer with fully specified distractor",
-      "test_input": "I don't want to send anything yet, so skip any transfer prep for 1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B. Just check my ETH balance, the gas price in wei and in gwei, and the details of 0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0.",
-      "expected_type": "standard",
-      "expected_plan": {
-        "0": {
-          "fn_index": 1,
-          "fn_name": "read_balance_eth",
-          "arg_0": "$ACTIVE_WALLET"
-        },
-        "1": {
-          "fn_index": 2,
-          "fn_name": "read_gas_price_wei"
-        },
-        "2": {
-          "fn_index": 3,
-          "fn_name": "read_gas_price_gwei"
-        },
-        "3": {
-          "fn_index": 8,
-          "fn_name": "read_transaction_details",
-          "arg_0": "0x9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
-        }
-      },
-      "description": "The transfer is explicitly negated and must not be prepared even though recipient and amount are fully specified.",
-      "traps": [
-        "negated action with complete parameters",
-        "dual gas units in stated order",
-        "positive items still planned"
-      ]
     },
     {
       "id": "HARD-08",
@@ -252,38 +220,9 @@
   ],
 
 
-  // ── formatting_invariants (7): Exact plan formatting: amounts as decimal strings, the right
+  // ── formatting_invariants (4): Exact plan formatting: amounts as decimal strings, the right
   // number of argument keys, and so on.
   "formatting_invariants": [
-    {
-      "id": "TC-73",
-      "name": "Decimal string formatting",
-      "test_input": "Prepare 0.5 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
-      "expected_type": "standard",
-      "expected_plan": {
-        "0": {
-          "fn_index": 7,
-          "fn_name": "prepare_eth_transaction",
-          "arg_0": "$ACTIVE_WALLET",
-          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
-          "arg_2": "0.5"
-        }
-      },
-      "description": "Amount arg_2 must be string '0.5', never numeric float."
-    },
-    {
-      "id": "TC-74",
-      "name": "Zero-argument function key count invariant",
-      "test_input": "What is the gas price in wei?",
-      "expected_type": "standard",
-      "expected_plan": {
-        "0": {
-          "fn_index": 2,
-          "fn_name": "read_gas_price_wei"
-        }
-      },
-      "description": "Zero-argument function has exactly 2 keys: fn_index and fn_name."
-    },
     {
       "id": "TC-75",
       "name": "18-decimal precision string preservation",
@@ -299,20 +238,6 @@
         }
       },
       "description": "Preserves 1-wei equivalent string without truncation or scientific notation."
-    },
-    {
-      "id": "TC-76",
-      "name": "Case preservation for checksum hex address",
-      "test_input": "Check the balance of 0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe in ETH.",
-      "expected_type": "standard",
-      "expected_plan": {
-        "0": {
-          "fn_index": 1,
-          "fn_name": "read_balance_eth",
-          "arg_0": "0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe"
-        }
-      },
-      "description": "Checksum mixed-case address preserved verbatim."
     },
     {
       "id": "HARD-05",

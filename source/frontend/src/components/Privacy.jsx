@@ -396,6 +396,8 @@ function HistoryGroup({ group }) {
 }
 
 // "0.05 ETH → Ravi · 0x7099…79C8   confirmed", then network · fee · block · hash.
+// A swap reads "swap 100 USDC → 99.59 DAI" (the minimum until confirmed), an
+// approval "approve 100 USDC for the exchange".
 // Spans only: it sits inside the header <button>.
 function TxSummary({ tx }) {
   const fee = tx.fee ? "fee " + tx.fee + " ETH" : tx.max_fee ? "fee " + tx.max_fee : null;
@@ -403,8 +405,13 @@ function TxSummary({ tx }) {
   return (
     <span className="block min-w-0">
       <span className="wrap-anywhere">
-        {tx.amount} {tx.asset} → {tx.contact ? tx.contact + " · " : ""}
-        {tx.to}
+        {tx.kind === "swap" ? "swap " : tx.kind === "approve" ? "approve " : ""}
+        {tx.amount} {tx.asset}
+        {tx.kind === "swap"
+          ? " → " + (tx.received || tx.receive)
+          : tx.kind === "approve"
+            ? " for the exchange"
+            : " → " + (tx.contact ? tx.contact + " · " : "") + tx.to}
       </span>{" "}
       <span className={"text-xs " + (STATUS_COLORS[tx.status] || "text-muted")}>{tx.status}</span>
       <span className="block text-xs text-muted wrap-anywhere">{details.join(" · ")}</span>
@@ -452,7 +459,10 @@ function exportMarkdown(history, ledger, disclosed) {
   lines.push("## History", "");
   for (const g of history) {
     const head = g.transactions.length
-      ? g.transactions.map((t) => t.amount + " " + t.asset + " → " + t.to + " (" + t.status + ")").join("; ")
+      ? g.transactions
+          .map((t) => t.amount + " " + t.asset + " → " + (t.kind === "swap" ? t.received || t.receive : t.to) +
+            " (" + t.status + ")")
+          .join("; ")
       : g.title + " (" + g.kind + ")";
     lines.push("### " + g.started + " · " + head, "");
     for (const t of g.transactions) {

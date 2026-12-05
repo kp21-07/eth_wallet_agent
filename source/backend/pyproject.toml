@@ -26,3 +26,5 @@ dev = [
 pythonpath = ["."]
 testpaths = ["tests/offline"]
 xfail_strict = true
+# Starlette's notice about its test client: harmless, and pytest prints it with the full .venv path.
+filterwarnings = ["ignore:Using `httpx` with `starlette"]

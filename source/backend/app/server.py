@@ -39,11 +39,13 @@ from .approval import ValidationError, parse_eth_amount, wei_to_eth
 from .config import Config, move_old_data_dir
 from .contacts import ContactBook, ContactError
 from .db import Database
-from .interface import EthInterface
+from .interface import EthInterface, Prepared
+from . import tokens as tokens_list
+from .tokens import TokenError, from_units
 from .judge import INJECTION_SIGNALS, LocalJudgeLLM, _span_regex
 from .pipeline import complete_clarification, run_pipeline
 from .policy import PolicyError, PolicyStore
-from .privacy import PLACEHOLDER_RE, ExternalContent, RedactionError, Redactor, find_secrets, get_logger
+from .privacy import PLACEHOLDER_RE, ExternalContent, RedactingFilter, RedactionError, Redactor, find_secrets, get_logger
 from .proposals import ClarificationStore, ProposalError, ProposalStore, action_hash
 from .registry import BY_INDEX, BY_NAME, ArgType, bind_handlers
 from .networks import CHAINS, node_url, safe_url
@@ -57,6 +59,8 @@ from .runtime_config import DEFAULTS, ConfigError, RuntimeConfig, judge_message
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper(),
                     format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # the ollama client logs every call
+for _handler in logging.getLogger().handlers:  # libraries' log lines too (web3…): no addresses or home folder
+    _handler.addFilter(RedactingFilter())
 log = get_logger("app.server")
 
 # Every node call made for a request goes through these handlers. Each call is recorded
@@ -128,11 +132,14 @@ def _is_mine(address: str) -> bool:
 
 
 approval.active_wallet = default_sender
+# Token symbols are checked against the reviewed token list of the node's chain (tokens.py).
+approval.token_table = eth.chain_tokens_or_none
 # A tampered or foreign-signed policy file is refused: defaults apply and the refusal is audited.
 # Limits may be signed by any account that is (or was) yours, or by the configured wallet.
 policy = PolicyStore(owner=Config.active_wallet, path=Config.policy_file or None,
                      is_owner=lambda a: accounts.ever_proven(a) or a.lower() == Config.active_wallet.lower(),
                      default_account=default_sender)
+eth.slippage_bps = policy.slippage_bps  # new swaps get their minimum received from the signed policy
 if policy.load_error:
     log.warning("%s", policy.load_error)
     audit_log.add("BLOCKED", "policy", policy.load_error)
@@ -152,12 +159,28 @@ def _known_name(address: str) -> str | None:
     return contacts.name_for_address(address) or (f"your account {own['name']}" if own else None)
 
 
-def _policy_checks(tx: dict, spent) -> list[dict]:
+def _policy_checks(tx: dict, spent, kind: str = "transfer", spend_wei: int | None = None,
+                   recipient: str | None = None) -> list[dict]:
     """Limit rows for this tx: the sending account's own limits, the optional total across
-    accounts, and the address-book rule (read as it is now). spent(sender=None) -> wei."""
+    accounts, and the address-book rule (read as it is now). spent(sender=None) -> wei.
+    A swap counts the ETH worth of what it sells (`spend_wei`); an approval moves nothing (0).
+    Both pay the sender itself (the swap's output goes back to it), so the address-book rule
+    checks the sender, not the exchange or token contract the tx is addressed to. A token
+    transfer counts its ETH worth and passes the recipient decoded from its data."""
     own = accounts.by_address(tx["from"])
-    return policy.check(int(tx["value"], 16), spent(tx["from"]), recipient=tx["to"], contact_for=_known_name,
+    value = int(tx["value"], 16) if spend_wei is None else spend_wei
+    recipient = recipient or (tx["to"] if kind == "transfer" else tx["from"])  # a token transfer passes its own
+    return policy.check(value, spent(tx["from"]), recipient=recipient, contact_for=_known_name,
                         sender=tx["from"], spent_all_wei=spent(None), sender_name=own["name"] if own else None)
+
+
+def _proposal_checks(p, spent) -> list[dict]:
+    return _policy_checks(p.tx, spent, p.kind, p.spend_wei, _payee(p))
+
+
+def _payee(p) -> str:
+    """Who a proposal pays: a token transfer's recipient is inside its data (the tx goes to the token)."""
+    return p.details["recipient"] if p.kind == "token_transfer" else p.tx["to"]
 
 
 def _spent_today(chain_id: int, exclude: str | None = None):
@@ -516,7 +539,8 @@ def _untrusted_message(item: dict, judge_verdict: dict | None, blocked: bool) ->
 READ_TITLES = {"read_balance_wei": "Balance", "read_balance_eth": "Balance", "read_gas_price_wei": "Gas price",
                "read_gas_price_gwei": "Gas price", "estimate_gas": "Gas estimate",
                "estimate_transaction_fee_wei": "Fee estimate", "estimate_transaction_fee_eth": "Fee estimate",
-               "read_transaction_details": "Transaction details", "read_transaction_status": "Transaction status"}
+               "read_transaction_details": "Transaction details", "read_transaction_status": "Transaction status",
+               "read_token_balance": "Token balance", "quote_swap": "Swap price"}
 
 
 def _gwei(wei: int) -> str:
@@ -550,6 +574,15 @@ def _detail_rows(d: dict) -> list[list[str]]:
 def _read_reply(output: dict) -> dict:
     fn, result = output["function"], output["result"]
     title = READ_TITLES.get(fn, fn)
+    if fn == "read_token_balance" and isinstance(result, dict):
+        value = f"{result['balance']} {result['token']}"
+        return {"type": "info", "text": f"{fn}: {value}", "title": title, "rows": [[title, value]]}
+    if fn == "quote_swap" and isinstance(result, dict):
+        sell, get = f"{result['amount_in']} {result['token_in']}", f"{result['amount_out']} {result['token_out']}"
+        to_do = f"nothing was prepared: to swap, say \"swap {sell} for {result['token_out']}\""
+        return {"type": "info", "text": f"{sell} ≈ {get} (fee included; changes as people trade). {to_do}.",
+                "title": title, "rows": [["You sell", sell], ["You get about", f"{get} (fee included; changes as "
+                                                                               "people trade)"], ["Note", to_do]]}
     if isinstance(result, dict):
         rows = _detail_rows(result) if fn == "read_transaction_details" else [[k, str(v)] for k, v in result.items()]
         return {"type": "info", "text": f"{fn}: {json.dumps(result)}", "title": title, "rows": rows}
@@ -558,7 +591,13 @@ def _read_reply(output: dict) -> dict:
     return {"type": "info", "text": f"{fn}: {value}", "title": title, "rows": [[title, value]]}
 
 
-def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | None) -> dict:
+
+def _make_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | None,
+                   depends_on: str | None = None) -> dict:
+    if item.get("kind") in ("swap", "approve"):
+        return _make_swap_proposal(sid, item, tainted, tainted_source, depends_on)
+    if item.get("kind") == "token_transfer":
+        return _make_token_proposal(sid, item, tainted, tainted_source)
     tx = item["tx"]
     value = int(tx["value"], 16)
     max_fee = int(tx["gas"], 16) * int(tx["maxFeePerGas"], 16)
@@ -651,9 +690,176 @@ def _replies_for(sid: str, result: dict) -> list[dict]:
             replies.append({"type": "info", "text": result["explanation"]})
         replies += [_read_reply(o) for o in result.get("outputs", [])]
         tainted_source = ", ".join(i["source"] for i in result.get("external", [])) or None
+        approvals: dict[int, str] = {}  # step -> its approval's proposal id (the swap waits for it)
         for item in result.get("proposals", []):
-            replies.append(_make_proposal(sid, item, result.get("tainted", False), tainted_source))
+            message = _make_proposal(sid, item, result.get("tainted", False), tainted_source,
+                                     depends_on=approvals.get(item["step"]) if item.get("kind") == "swap" else None)
+            if item.get("kind") == "approve":
+                approvals[item["step"]] = message["id"]
+            replies.append(message)
     return replies
+
+
+def _round(amount: str, places: int = 6) -> str:
+    """"2988.020943123" -> "2988.020943" (display only, rounded down)."""
+    q = Decimal(amount).quantize(Decimal(1).scaleb(-places), rounding="ROUND_DOWN")
+    return format(q.normalize(), "f")
+
+
+def _swap_checks(tx: dict, decoded: dict | None, details: dict, kind: str) -> list[dict]:
+    """Rows for a swap or approval card: what the decoded transaction really does, compared with
+    the token list and with what the swap was built from."""
+    table = eth.chain_tokens_or_none()
+    exchange = (table.exchange if table else "").lower()
+    ok = decoded is not None and decoded.get("kind") == kind
+    known = {"swap": "swap", "approve": "approval", "token_transfer": "token transfer"}[kind]
+    rows = [{"name": "the data decodes to a known " + known, "ok": ok}]
+    if kind == "token_transfer":
+        listed = table.token(details["token_in"]).address.lower() if table and details.get("token_in") in table.tokens else ""
+        rows += [
+            {"name": f"sent through the {details.get('token_in')} contract from your token list "
+                     f"({details.get('network', '?')})", "ok": tx["to"].lower() == listed},
+            {"name": f"sends exactly {details.get('amount_in')} {details.get('token_in')}",
+             "ok": ok and decoded["token"] == details.get("token_in")
+             and str(decoded["amount_units"]) == details.get("amount_in_units")},
+            {"name": f"to {_short(details.get('recipient', '0x'))}, the recipient it was built for",
+             "ok": ok and decoded["recipient"].lower() == str(details.get("recipient", "")).lower()},
+        ]
+    elif kind == "swap":
+        rows += [
+            {"name": f"sent to the {details.get('exchange_name', 'exchange')} from your token list "
+                     f"({details.get('network', '?')})", "ok": tx["to"].lower() == exchange},
+            {"name": f"tokens from your token list: {details.get('token_in')} → {details.get('token_out')}",
+             "ok": ok and [decoded["token_in"], decoded["token_out"]] == [details.get("token_in"), details.get("token_out")]},
+            {"name": f"sells exactly {details.get('amount_in')} {details.get('token_in')}",
+             "ok": ok and str(decoded["amount_in_units"]) == details.get("amount_in_units")},
+            {"name": "the tokens bought go back to the sending account",
+             "ok": ok and decoded["recipient"].lower() == tx["from"].lower()},
+            {"name": f"minimum received {details.get('min_out')} {details.get('token_out')} "
+                     f"(price now minus your {details.get('slippage_pct')}% slippage)",
+             "ok": ok and str(decoded["min_out_units"]) == details.get("min_out_units")},
+        ]
+    else:
+        rows += [
+            {"name": f"lets only the {details.get('exchange_name', 'exchange')} from your token list take the tokens",
+             "ok": ok and decoded["spender"].lower() == exchange},
+            {"name": f"exactly {details.get('amount_in')} {details.get('token_in')}, not unlimited",
+             "ok": ok and not decoded["unlimited"] and str(decoded["amount_units"]) == details.get("amount_in_units")},
+        ]
+    return rows
+
+
+def _make_token_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | None) -> dict:
+    """A token transfer: checked like an ETH transfer, against the recipient decoded from its data."""
+    tx, details = item["tx"], item["details"]
+    to = details["recipient"]
+    max_fee = int(tx["gas"], 16) * int(tx["maxFeePerGas"], 16)
+    source = item["recipient_source"] or "user"
+    from_external = source.startswith("external:")
+    contact = item.get("contact_name") or (source[len("contact:"):] if source.startswith("contact:") else None)
+    own_to = accounts.by_address(to)
+    sender = accounts.by_address(tx["from"])
+    spend = int(details.get("eth_value_wei", "0"))
+    checks = [
+        {"name": "valid JSON matching the function schema", "ok": True},
+        {"name": "function allowed: prepare_token_transfer", "ok": True},
+        {"name": "safety check (judge) passed", "ok": True},
+        *_swap_checks(tx, eth.decode_swap(tx), details, "token_transfer"),
+        {"name": f"recipient from {source[len('external:'):]} — you'll confirm it before signing" if from_external
+         else f"recipient from your contacts ({contact}), address confirmed by you" if contact
+         else f"recipient is your own account ({own_to['name']})" if own_to
+         else "recipient typed by you", "ok": True},
+        {"name": f"sent from your account {sender['name']}" if sender
+         else "sent from the wallet MetaMask is set up with (confirmed by you)", "ok": True},
+        {"name": f"chain matches node ({NETWORKS.get(tx['chainId'], tx['chainId'])})", "ok": _chain_id() == tx["chainId"]},
+        *_policy_checks(tx, _spent_today(tx["chainId"]), "token_transfer", spend, to),
+    ]
+    warning = ("recipient address came from " + source[len("external:"):] +
+               " — confirm it with the recipient through another channel") if from_external else None
+    message = {
+        "type": "proposal", "kind": "token_transfer",
+        "amount": details["amount_in"], "asset": details["token_in"],
+        "to": f"{contact} · {_short(to)}" if contact else f"{own_to['name']} (yours) · {_short(to)}" if own_to else _short(to),
+        "to_address": to,
+        "via": f"the {details['token_in']} contract · {_short(tx['to'])}",
+        "from": f"{sender['name']} · {_short(tx['from'])}" if sender else _short(tx["from"]),
+        "from_address": tx["from"], "contact": contact,
+        "fee": f"≤ {_fmt_eth(max_fee)} ETH", "note": None,
+        "eth_value": wei_to_eth(spend),
+        "warning": warning, "tainted": tainted, "tainted_source": tainted_source, "checks": checks,
+    }
+    p = store.add(session_id=sid, tx=tx, model_args=item["model_args"], recipient_source=source,
+                  tainted=tainted, warning=warning, checks=checks, message=message, flow=current_flow.get(),
+                  kind="token_transfer", details=details, spend_wei=spend)
+    message["id"] = p.id
+    args = item["model_args"]
+    audit_log.add("PROPOSED", p.id, f"send {args.get('amount')} {args.get('token')} → {args.get('target_address')}",
+                  "model")
+    audit_log.add("VALIDATED", p.id, f"{sum(c['ok'] for c in checks)}/{len(checks)} checks · recipient from "
+                  f"{source} · policy v{policy.version}")
+    return message
+
+
+def _make_swap_proposal(sid: str, item: dict, tainted: bool, tainted_source: str | None,
+                        depends_on: str | None) -> dict:
+    """A swap, or the approval it needs first. Both are checked from the decoded transaction."""
+    tx, details, kind = item["tx"], item["details"], item["kind"]
+    max_fee = int(tx["gas"], 16) * int(tx["maxFeePerGas"], 16)
+    sender = accounts.by_address(tx["from"])
+    short_from = _short(tx["from"])
+    decoded = eth.decode_swap(tx)
+    spend = int(details.get("eth_value_wei", "0")) if kind == "swap" else 0
+
+    checks = [
+        {"name": "valid JSON matching the function schema", "ok": True},
+        {"name": "function allowed: prepare_swap", "ok": True},
+        {"name": "safety check (judge) passed", "ok": True},
+        *_swap_checks(tx, decoded, details, kind),
+        {"name": f"sent from your account {sender['name']}" if sender
+         else "sent from the wallet MetaMask is set up with (confirmed by you)", "ok": True},
+        {"name": f"chain matches node ({NETWORKS.get(tx['chainId'], tx['chainId'])})", "ok": _chain_id() == tx["chainId"]},
+    ]
+    if kind == "swap":
+        checks += _policy_checks(tx, _spent_today(tx["chainId"]), kind, spend)
+    exchange = f"{details.get('exchange_name', 'exchange')} · {_short(details['exchange'])}"
+    message = {
+        "type": "proposal",
+        "kind": kind,
+        "amount": details["amount_in"],
+        "asset": details["token_in"],
+        "to": exchange,
+        "to_address": tx["to"],
+        "from": f"{sender['name']} · {short_from}" if sender else short_from,
+        "from_address": tx["from"],
+        "contact": None,
+        "fee": f"≤ {_fmt_eth(max_fee)} ETH",
+        "note": None,
+        "warning": None,
+        "tainted": tainted,
+        "tainted_source": tainted_source,
+        "checks": checks,
+    }
+    if kind == "swap":
+        message.update(receive_asset=details["token_out"], receive_min=_round(details["min_out"]),
+                       quote=_round(details["quote_out"]), slippage_pct=details["slippage_pct"], waiting_for=depends_on,
+                       eth_value=wei_to_eth(spend) if details["token_in"] != "ETH" else None,
+                       step=f"step 2 of 2" if depends_on else None)
+    else:
+        message.update(token=details["token_in"], step="step 1 of 2",
+                       note="lets the exchange take exactly this amount, for the swap below")
+    p = store.add(session_id=sid, tx=tx, model_args=item["model_args"], recipient_source="user",
+                  tainted=tainted, warning=None, checks=checks, message=message, flow=current_flow.get(),
+                  kind=kind, depends_on=depends_on, details=details, spend_wei=spend)
+    message["id"] = p.id
+    args = item["model_args"]
+    if kind == "swap":
+        audit_log.add("PROPOSED", p.id, f"swap {args.get('amount_in')} {args.get('token_in')} → "
+                      f"{args.get('token_out')} (minimum {details['min_out']} {details['token_out']})", "model")
+    else:
+        audit_log.add("PROPOSED", p.id, f"approve exactly {details['amount_in']} {details['token_in']} for the "
+                      f"exchange (needed by the swap)", "model")
+    audit_log.add("VALIDATED", p.id, f"{sum(c['ok'] for c in checks)}/{len(checks)} checks · policy v{policy.version}")
+    return message
 
 
 def _node_seen(seen: list[str]) -> dict:
@@ -683,16 +889,22 @@ def _node_disclosure(calls: list[tuple[str, tuple]]) -> tuple[str, dict] | None:
         for (name, kind), value in zip(BY_NAME[fn_name].args, args):
             if kind == ArgType.ADDRESS and isinstance(value, str):
                 address(value, name)
-            elif kind == ArgType.ETH_AMOUNT:
+            elif kind in (ArgType.ETH_AMOUNT, ArgType.TOKEN_AMOUNT):
                 note("the amount")
+            elif kind == ArgType.TOKEN:
+                note("which tokens")
             elif kind == ArgType.TX_HASH:
                 note("a transaction hash")
-            elif kind == ArgType.TX_REF and isinstance(value, dict):  # a prepared tx: from, to, value
-                for key in ("from", "to"):
-                    if isinstance(value.get(key), str):
-                        address(value[key], key)
-                if value.get("value"):
-                    note("the amount")
+            elif kind == ArgType.TX_REF:  # a prepared tx: from, to, value (a Prepared's "to" is a contract)
+                for tx in ([t for _, t in value.txs] if isinstance(value, Prepared) else [value]):
+                    if not isinstance(tx, dict):
+                        continue
+                    if isinstance(tx.get("from"), str):
+                        address(tx["from"], "from")
+                    if isinstance(tx.get("to"), str) and not isinstance(value, Prepared):
+                        address(tx["to"], "to")
+                    if tx.get("value") or isinstance(value, Prepared):
+                        note("the amount")
     node, local = _endpoint(Config.rpc_url)
     fns = ", ".join(dict.fromkeys(name for name, _ in calls))
     line = (f"{node} ← {', '.join(told) or 'no address or amount'} ({fns})"
@@ -780,14 +992,24 @@ def retry_warm_up():
 def get_wallet():
     chain = _chain_id()
     try:
-        balance = _fmt_eth(eth.read_balance_wei(default_sender()), 4)
+        wei = eth.read_balance_wei(default_sender())
+        balance = _fmt_eth(wei, 4)
     except Exception:
-        balance = "?"
+        wei, balance = None, "?"
+    # What the account holds of each listed token (the token contract's own count).
+    token_balances = {}
+    table = eth.chain_tokens_or_none() if wei is not None else None
+    for symbol, token in (table.tokens if table else {}).items():
+        try:
+            token_balances[symbol] = from_units(eth._token_balance(default_sender(), token), token.decimals, 4)
+        except Exception:
+            pass
     return {
         "network": NETWORKS.get(chain, f"chain {chain}") if chain else "node offline",
         "address": default_sender(),
         "account_name": (accounts.primary() or {}).get("name"),
         "balance": balance,
+        "token_balances": token_balances,  # e.g. {"USDC": "25", "DAI": "0"}
         "model": f"{Config.agent_model} (local) · judge {Config.judge_model}",  # combined label; the UI reads the two fields below
         "agent_model": Config.agent_model,
         "judge_model": Config.judge_model,
@@ -1096,6 +1318,11 @@ def cancel_proposal(pid: str):
     store.set_status(p, "cancelled")
     audit_log.add("BLOCKED", pid, "proposal cancelled", "user")
     log.info("[proposal %s] cancelled by the user — can no longer be authorised", pid)
+    # A swap waiting for this approval can never go through now: cancel it too.
+    for other in store.all():
+        if other.depends_on == pid and other.status == "pending":
+            store.set_status(other, "cancelled")
+            audit_log.add("BLOCKED", other.id, "swap cancelled: its approval was cancelled", "user")
     return {"ok": True}
 
 
@@ -1121,6 +1348,10 @@ def _model_saw_recipient(raw: str) -> str:
 
 
 def _disclosures(p) -> dict:
+    if p.kind == "token_transfer":
+        return _token_disclosures(p)
+    if p.kind != "transfer":
+        return _swap_disclosures(p)
     tx = p.tx
     to_short = tx["to"][:6] + "…" + tx["to"][-4:]
     amount = wei_to_eth(int(tx["value"], 16))
@@ -1176,6 +1407,10 @@ def _short(address: str) -> str:
 
 
 def _explanation(p, recipient: dict) -> list[str]:
+    if p.kind == "token_transfer":
+        return _token_explanation(p, recipient)
+    if p.kind != "transfer":
+        return _swap_explanation(p)
     tx = p.tx
     amount = wei_to_eth(int(tx["value"], 16))
     max_fee = _fmt_eth(int(tx["gas"], 16) * int(tx["maxFeePerGas"], 16))
@@ -1202,21 +1437,281 @@ def _explanation(p, recipient: dict) -> list[str]:
     return lines
 
 
+# ── token transfers ─────────────────────────────────────────────────────────
+# A call to the token contract: the recipient and amount are read back from its data.
+
+def _token_disclosures(p) -> dict:
+    tx, d = p.tx, p.details
+    node, node_local = _endpoint(Config.rpc_url)
+    model, model_local = _endpoint(Config.ollama_url)
+    rows = [
+        {"party": "public chain", "where": NETWORKS.get(tx["chainId"], f"chain {tx['chainId']}"),
+         "sees": f"your address → {_short(d['recipient'])} · {d['amount_in']} {d['token_in']} · gas fee · time",
+         "why": "every token transfer is public and permanent: anyone can read it, forever. The data field holds "
+                "only the transfer (recipient and amount), no memo.",
+         "level": "public"},
+        {"party": "node", "where": node + (" · this machine" if node_local else " · remote"),
+         "sees": "the signed transaction (it was already asked for your token balance and the gas)",
+         "why": "it broadcasts the payment" + ("" if node_local else "; a remote node also sees your IP address"),
+         "level": "local" if node_local else "remote"},
+        {"party": "model", "where": "local model" if model_local else model + " · remote",
+         "sees": f"the token, the amount and {_model_saw_recipient(p.model_args.get('target_address', ''))}",
+         "why": "nothing new at signing: the model never sees the transaction and cannot sign",
+         "level": "local" if model_local else "remote"},
+    ]
+    return {"disclosures": rows,
+            "never_shared": ["private key / seed (stays in MetaMask)",
+                             "the placeholder → address mapping (stays in this backend)",
+                             "contact names and notes (never on-chain)"]}
+
+
+def _token_explanation(p, recipient: dict) -> list[str]:
+    tx, d = p.tx, p.details
+    decoded = eth.decode_swap(tx) or {}
+    to = d["recipient"]
+    sender = accounts.by_address(tx["from"])
+    who_pays = f"{sender['name']} ({_short(tx['from'])})" if sender else f"your wallet ({_short(tx['from'])})"
+    name = (f"{recipient['name']} ({_short(to)})" if recipient["kind"] == "contact"
+            else f"your account {recipient['name']} ({_short(to)})" if recipient["kind"] == "account"
+            else f"{_short(to)} (not in your address book)")
+    lines = [
+        f"Sends {decoded.get('amount', d['amount_in'])} {d['token_in']} from {who_pays} to {name}, once.",
+        f"MetaMask shows it as a call to the {d['token_in']} contract ({_short(tx['to'])}, from your token list): "
+        "that contract moves the tokens; the recipient and the amount are inside the call.",
+        f"Network fee: at most {_fmt_eth(int(tx['gas'], 16) * int(tx['maxFeePerGas'], 16))} ETH, paid in ETH.",
+        f"Public on {NETWORKS.get(tx['chainId'], 'chain ' + str(tx['chainId']))}, forever: your address, the "
+        "recipient, the token, the amount and the time.",
+    ]
+    if p.recipient_source.startswith("external:"):
+        lines.append(f"The recipient was taken from {p.recipient_source.removeprefix('external:')} (untrusted): "
+                     "type its last 6 characters below to confirm it.")
+    return lines
+
+
+# ── swaps and their approvals ───────────────────────────────────────────────
+# Everything shown is read back from the stored transaction (decode_swap), then compared with
+# what the swap was built from; a stale price or deadline is reported before MetaMask opens.
+
+def _swap_disclosures(p) -> dict:
+    tx, d = p.tx, p.details
+    node, node_local = _endpoint(Config.rpc_url)
+    model, model_local = _endpoint(Config.ollama_url)
+    network = NETWORKS.get(tx["chainId"], f"chain {tx['chainId']}")
+    what = (f"your address → the {d.get('exchange_name', 'exchange')} · sells {d['amount_in']} {d['token_in']} for "
+            f"at least {_round(d['min_out'])} {d['token_out']} · gas fee · time") if p.kind == "swap" else \
+        f"your address lets the {d.get('exchange_name', 'exchange')} take {d['amount_in']} {d['token_in']} · gas fee · time"
+    rows = [
+        {"party": "public chain", "where": network, "sees": what,
+         "why": "every swap and approval is public and permanent, and links your address to the tokens you hold. "
+                "On a public network, bots watching pending transactions can trade just before you (front-running); "
+                "the minimum received is what limits that.",
+         "level": "public"},
+        {"party": "node", "where": node + (" · this machine" if node_local else " · remote"),
+         "sees": "the signed transaction (it was already asked for the price, your balances and the gas)",
+         "why": "it broadcasts the transaction" + ("" if node_local else "; a remote node also sees your IP address"),
+         "level": "local" if node_local else "remote"},
+        {"party": "model", "where": "local model" if model_local else model + " · remote",
+         "sees": "the token names and the amount you typed, never an address",
+         "why": "nothing new at signing: the model never sees the transaction and cannot sign",
+         "level": "local" if model_local else "remote"},
+    ]
+    return {"disclosures": rows,
+            "never_shared": ["private key / seed (stays in MetaMask)",
+                             "the placeholder → address mapping (stays in this backend)"]}
+
+
+def _swap_explanation(p) -> list[str]:
+    tx, d = p.tx, p.details
+    max_fee = _fmt_eth(int(tx["gas"], 16) * int(tx["maxFeePerGas"], 16))
+    sender = accounts.by_address(tx["from"])
+    who = f"{sender['name']} ({_short(tx['from'])})" if sender else f"your wallet ({_short(tx['from'])})"
+    network = NETWORKS.get(tx["chainId"], f"chain {tx['chainId']}")
+    exchange = f"the {d.get('exchange_name', 'exchange')} ({_short(tx['to'] if p.kind == 'swap' else d['exchange'])})"
+    decoded = eth.decode_swap(tx) or {}
+    if p.kind == "approve":
+        return [
+            f"Lets {exchange} take up to {decoded.get('amount', d['amount_in'])} {d['token_in']} from {who}, "
+            "for the swap below. Exactly that amount, not unlimited: the swap uses it up.",
+            "Moves no tokens by itself. Sign it first; the swap can be signed once it is confirmed.",
+            f"Network fee: at most {max_fee} ETH.",
+            f"Public on {network}, forever: your address, the token, the exchange, the amount and the time.",
+        ]
+    table = tokens_list.load(tx["chainId"])
+    minutes = max(1, (table.deadline_seconds if table else 1200) // 60)
+    lines = [
+        f"Sells exactly {decoded.get('amount_in', d['amount_in'])} {d['token_in']} from {who} on {exchange} and buys "
+        f"{d['token_out']}, once. The {d['token_out']} goes back to the same account; nobody else receives anything.",
+        f"You get at least {_round(decoded.get('min_out', d['min_out']))} {d['token_out']} (about {_round(d['quote_out'])} "
+        f"at the price when this was built, minus your {d['slippage_pct']}% slippage).",
+        f"If the price moves further, or it isn't mined within about {minutes} minutes, the swap fails and nothing "
+        "is swapped (the network fee is still paid).",
+        f"Network fee: at most {max_fee} ETH" + (", paid on top of the amount." if d["token_in"] == "ETH" else "."),
+        f"Public on {network}, forever: your address, the exchange, both tokens, the amounts and the time. "
+        f"The data field holds this swap instruction ({(len(tx['data']) - 2) // 2} bytes), decoded above.",
+    ]
+    if p.depends_on:
+        lines.insert(1, "Needs the approval above to be confirmed first (step 1 of 2).")
+    return lines
+
+
+def _swap_problems(p) -> list[str]:
+    """Why this swap, approval or token transfer must not be signed now (empty = fine). Used by
+    review and authorise."""
+    problems = [f"check failed: {c['name']}" for c in _swap_checks(p.tx, eth.decode_swap(p.tx), p.details, p.kind)
+                if not c["ok"]]
+    if p.kind == "swap" and not problems:
+        if p.depends_on:
+            first = store.get(p.depends_on)
+            if first.status != "confirmed":
+                problems.append("sign the approval first (step 1 of 2)" if first.status in ("pending", "authorised")
+                                else f"its approval is {first.status} — ask again")
+        try:
+            now = w3.eth.get_block("latest")["timestamp"]
+        except Exception:
+            now = None
+        if now is not None and now > int(p.details["deadline"]):
+            problems.append("the swap's deadline has passed — ask again for a fresh price")
+        quote = eth.swap_quote_now(p.tx)
+        if quote is not None and quote < int(p.details["min_out_units"]):
+            problems.append("the price moved more than your slippage since this was built — ask again")
+    return problems
+
+
+def _token_decimals(symbol: str) -> int:
+    table = eth.chain_tokens()
+    return table.token(symbol).decimals
+
+
+def _swap_review(p) -> dict:
+    tx, d = p.tx, p.details
+    decoded = eth.decode_swap(tx) or {}
+    mismatches = list(_swap_problems(p))
+    if action_hash(tx) != p.action_hash:
+        mismatches.append("transaction changed since it was proposed")
+    if p.status != "pending":
+        mismatches.append(f"proposal is {p.status}")
+    if p.expired:
+        mismatches.append("proposal expired")
+    if p.kind == "swap":
+        mismatches += ["spending limit: " + c["name"] for c in _proposal_checks(p, _spent_today(p.tx["chainId"], exclude=p.id))
+                       if not c["ok"]]
+    args = p.model_args
+    model_amount = args.get("amount_in", "")
+    if p.kind == "swap" and str(model_amount).strip() != d["amount_in"]:
+        try:
+            same = tokens_to_units(str(model_amount).strip(), d["token_in"]) == int(d["amount_in_units"])
+        except Exception:
+            same = False
+        if not same:
+            mismatches.append("amount differs from what the model proposed")
+    max_fee = _fmt_eth(int(tx["gas"], 16) * int(tx["maxFeePerGas"], 16)) + " ETH"
+    exchange = {"in_address_book": True, "kind": "exchange", "name": d.get("exchange_name", "exchange")}
+    if p.kind == "swap":
+        proposed = {"amount": model_amount, "asset": args.get("token_in"), "to": f"→ {args.get('token_out')}"}
+        authorised = {"amount": d["amount_in"], "asset": d["token_in"], "to": tx["to"], "times": "once",
+                      "receive": f"≥ {_round(d['min_out'])} {d['token_out']}"}
+        will_sign = {"amount": decoded.get("amount_in", "?"), "asset": d["token_in"], "max_fee": max_fee,
+                     "to_address": tx["to"],
+                     "receive": f"≥ {_round(decoded.get('min_out', '0'))} {decoded.get('token_out', '?')}"}
+    else:
+        proposed = {"amount": model_amount, "asset": args.get("token_in"), "to": "the exchange (approval)"}
+        authorised = {"amount": d["amount_in"], "asset": d["token_in"], "to": d["exchange"], "times": "once",
+                      "receive": "approval only"}
+        will_sign = {"amount": decoded.get("amount", "?"), "asset": decoded.get("token", "?"), "max_fee": max_fee,
+                     "to_address": tx["to"], "receive": "approval only, moves no tokens"}
+    return {
+        "id": p.id, "kind": p.kind,
+        "recipient": exchange,
+        "proposed": proposed, "authorised": authorised, "will_sign": will_sign,
+        "swap": {**{k: d.get(k) for k in ("token_in", "token_out", "amount_in", "slippage_pct", "exchange",
+                                          "exchange_name", "network")},
+                 "quote_out": _round(d["quote_out"]), "min_out": _round(d["min_out"]),
+                 "decoded": {k: (str(v) if isinstance(v, int) and not isinstance(v, bool) else v)
+                             for k, v in decoded.items()},  # big ints as strings (JS), booleans kept
+                 "waiting_for": p.depends_on},
+        "all_match": not mismatches,
+        "mismatches": mismatches,
+        "require_recipient_check": False,
+        "recipient_source": None,
+        "require_typed_amount": p.kind == "swap" and policy.requires_typed_confirm(p.spend),
+        "tainted": p.tainted,
+        "tainted_source": p.message.get("tainted_source"),
+        "public": ["your address", "the exchange", "both tokens", "the amounts", "gas/fee", "time"],
+        "private": ["your message", "model prompts and outputs", "address-to-placeholder mapping"],
+        **_swap_disclosures(p),
+        "action_hash": p.action_hash,
+        "tx": tx,
+    }
+
+
+def _token_review(p) -> dict:
+    tx, d = p.tx, p.details
+    decoded = eth.decode_swap(tx) or {}
+    mismatches = list(_swap_problems(p))
+    if action_hash(tx) != p.action_hash:
+        mismatches.append("transaction changed since it was proposed")
+    if p.status != "pending":
+        mismatches.append(f"proposal is {p.status}")
+    if p.expired:
+        mismatches.append("proposal expired")
+    mismatches += ["spending limit: " + c["name"] for c in _proposal_checks(p, _spent_today(tx["chainId"], exclude=p.id))
+                   if not c["ok"]]
+    args = p.model_args
+    try:
+        same = tokens_to_units(str(args.get("amount", "")).strip(), d["token_in"]) == int(d["amount_in_units"])
+    except Exception:
+        same = False
+    if not same:
+        mismatches.append("amount differs from what the model proposed")
+    max_fee = _fmt_eth(int(tx["gas"], 16) * int(tx["maxFeePerGas"], 16)) + " ETH"
+    return {
+        "id": p.id, "kind": p.kind,
+        "recipient": _recipient(d["recipient"]),
+        "proposed": {"amount": args.get("amount"), "asset": args.get("token"), "to": args.get("target_address")},
+        "authorised": {"amount": d["amount_in"], "asset": d["token_in"], "to": d["recipient"], "times": "once"},
+        "will_sign": {"amount": decoded.get("amount", "?"), "asset": decoded.get("token", "?"), "max_fee": max_fee,
+                      "to_address": decoded.get("recipient", "?")},
+        "token": {"symbol": d["token_in"], "contract": tx["to"], "network": d.get("network"),
+                  "eth_value": wei_to_eth(p.spend)},
+        "all_match": not mismatches,
+        "mismatches": mismatches,
+        "require_recipient_check": p.recipient_source.startswith("external:"),
+        "recipient_source": p.recipient_source.removeprefix("external:") or None,
+        "require_typed_amount": policy.requires_typed_confirm(p.spend),
+        "tainted": p.tainted,
+        "tainted_source": p.message.get("tainted_source"),
+        "public": ["your address", "recipient address", "token", "amount", "gas/fee", "time"],
+        "private": ["your message", "model prompts and outputs", "address-to-placeholder mapping"],
+        **_token_disclosures(p),
+        "action_hash": p.action_hash,
+        "tx": tx,
+    }
+
+
+def tokens_to_units(amount: str, symbol: str) -> int:
+    from .tokens import to_units  # noqa: PLC0415
+    return to_units(amount, _token_decimals(symbol), symbol)
+
+
 @app.get("/api/proposals/{pid}/explain")
 def explain_proposal(pid: str):
     """The "explain" link on a proposal card: what signing it would do, in plain words.
     Read-only: explaining never prepares, authorises or signs anything."""
     p = _get(pid)
-    return {"id": p.id, "explanation": _explanation(p, _recipient(p.tx["to"]))}
+    return {"id": p.id, "explanation": _explanation(p, _recipient(_payee(p)))}
 
 
 @app.get("/api/proposals/{pid}/review")
 def review_proposal(pid: str):
     p = _get(pid)
     log.info("[proposal %s] review screen opened (status %s)", pid, p.status)
+    if p.kind == "token_transfer":
+        return _token_review(p)
+    if p.kind != "transfer":
+        return _swap_review(p)
     tx = p.tx
     value = int(tx["value"], 16)
-    model_amount = p.model_args.get("amount_eth", "")
+    model_amount = p.model_args.get("amount_eth", p.model_args.get("amount", ""))  # "amount": ETH asked via prepare_token_transfer
     try:
         model_wei = parse_eth_amount(model_amount)
     except ValidationError:
@@ -1270,19 +1765,38 @@ def authorise_proposal(pid: str, payload: AuthoriseRequest):
     value = int(p.tx["value"], 16)
     typed_text = payload.typed_amount.strip()
 
+    # ── swaps, approvals and token transfers ────────────────────────────────
+    # Re-checked from the decoded tx: contracts and tokens from the token list, a swap's output
+    # to the sender, an exact approval confirmed first, deadline and price still good, a token
+    # transfer's recipient and amount as built. The amount is typed in the token, not in ETH.
+    if p.kind != "transfer":
+        problems = _swap_problems(p)
+        if problems:
+            audit_log.add("BLOCKED", pid, "; ".join(problems))
+            raise HTTPException(409, "; ".join(problems))
+        if p.kind in ("swap", "token_transfer") and (policy.requires_typed_confirm(p.spend) or typed_text):
+            try:
+                typed = tokens_to_units(typed_text, p.details["token_in"])
+            except (TokenError, ValueError):
+                raise HTTPException(400, f"typed amount is not a valid {p.details['token_in']} amount")
+            if typed != int(p.details["amount_in_units"]):
+                raise HTTPException(400, "typed amount does not match")
+        value = None  # the typed ETH amount check below is for ETH transfers
+
     # ── untrusted recipient ─────────────────────────────────────────────────
     # A recipient taken from a web page or file must be confirmed by its last 6 characters.
     if p.recipient_source.startswith("external:"):
         suffix = payload.recipient_suffix.strip().lower()
         if not suffix:
             raise HTTPException(403, "confirm the recipient first: type the last 6 characters of its address")
-        if suffix != p.tx["to"][-6:].lower():
+        if suffix != _payee(p)[-6:].lower():
             audit_log.add("BLOCKED", pid, "recipient check failed", "user")
             raise HTTPException(403, "recipient check failed — the address does not end with what you typed")
         audit_log.add("VALIDATED", pid, "recipient confirmed by user (last 6 characters)", "user")
 
-    # Typed amount: required above typed_confirm_above_eth, and must match whenever given.
-    if policy.requires_typed_confirm(value) or typed_text:
+    # Typed amount of an ETH transfer: required above typed_confirm_above_eth, and must match
+    # whenever given. Swaps and token transfers had theirs checked above, in the token.
+    if value is not None and (policy.requires_typed_confirm(value) or typed_text):
         try:
             typed = parse_eth_amount(typed_text)
         except ValidationError:
@@ -1296,7 +1810,7 @@ def authorise_proposal(pid: str, payload: AuthoriseRequest):
 
     # Spending-limit gate. Runs inside the store lock so the daily total can't be raced.
     def within_limits(prop, spent):
-        failed = [c["name"] for c in _policy_checks(prop.tx, spent) if not c["ok"]]
+        failed = [c["name"] for c in _proposal_checks(prop, spent) if not c["ok"]]
         if failed:
             raise ProposalError("blocked by your spending limits: " + "; ".join(failed), 403)
 
@@ -1357,7 +1871,9 @@ def proposal_result(pid: str, payload: ResultRequest):
         mismatches.append("recipient")
     if onchain["value"] != int(expected["value"], 16):
         mismatches.append("amount")
-    if Web3.to_hex(onchain["input"]) not in ("0x", expected["data"]):
+    # Exact: a wallet that dropped the data of a swap would turn it into a plain ETH send to the
+    # exchange contract (and lose it), so "0x" is not accepted in place of the expected data.
+    if Web3.to_hex(onchain["input"]).lower() != (expected.get("data") or "0x").lower():
         mismatches.append("data")
     if onchain.get("chainId") is not None and int(onchain["chainId"]) != expected["chainId"]:
         mismatches.append("chain")
@@ -1406,12 +1922,26 @@ def proposal_result(pid: str, payload: ResultRequest):
         store.set_status(p, "failed")
         log.warning("[proposal %s] ✗ mined in block %s but FAILED (reverted)", pid, info["block"])
         audit_log.add("FAILED", pid, f"hash {payload.tx_hash} reverted in block {info['block']}")
+        nothing = ("nothing was swapped (the price moved past your minimum, or the deadline passed)"
+                   if p.kind == "swap" else "no tokens were approved" if p.kind == "approve"
+                   else f"no {p.details['token_in']} was sent" if p.kind == "token_transfer"
+                   else "no ETH was transferred")
         raise HTTPException(409, f"the transaction was mined in block {info['block']} but failed (reverted); "
-                                 f"no ETH was transferred, fee paid {info['fee_eth']} ETH")
+                                 f"{nothing}, fee paid {info['fee_eth']} ETH")
 
+    if p.kind == "swap":
+        received = eth.swap_received(p.tx, receipt)
+        if received:
+            p.message["received"] = received
+            info["received"] = received
     store.set_status(p, "confirmed")
     log.info("[proposal %s] ✓ confirmed in block %s · gas %s · fee %s ETH", pid, info["block"],
              info["gas_used"], info["fee_eth"])
+    if p.kind == "approve":  # the swap that waited for this approval can be signed now
+        for other in store.all():
+            if other.depends_on == pid and other.status == "pending":
+                other.message["waiting_for"] = None
+                store.set_status(other, "pending")  # saves and refreshes its chat card
     audit_log.add("SIGNED", pid, f"hash {payload.tx_hash} · MetaMask", "user")
     audit_log.add("CONFIRMED", pid, f"block {info['block']} · fee {info['fee_eth']} ETH")
     node_seen = _node_seen(["the signed transaction"])  # names the real node, local or remote
@@ -1419,9 +1949,16 @@ def proposal_result(pid: str, payload: ResultRequest):
                   disclosed=[node_seen, {"party": "public chain",
                                          "where": NETWORKS.get(p.tx["chainId"], f"chain {p.tx['chainId']}"),
                                          "level": "public",
-                                         "seen": ["your address", "the recipient", "the amount", "gas", "the time"]}])
+                                         "seen": ["your address", "the recipient", "the amount", "gas", "the time"]
+                                         if p.kind == "transfer" else
+                                         ["your address", "the recipient", "the token", "the amount", "gas",
+                                          "the time"] if p.kind == "token_transfer" else
+                                         ["your address", "the exchange", "the tokens", "the amounts", "gas",
+                                          "the time"]}])
     text = (f"✓ confirmed in block {info['block']} · fee {info['fee_eth']} ETH · tx "
-            f"{payload.tx_hash[:10]}…{payload.tx_hash[-4:]}")
+            f"{payload.tx_hash[:10]}…{payload.tx_hash[-4:]}"
+            + (f" · received {info['received']}" if info.get("received") else "")
+            + (" · approval done: you can sign the swap now" if p.kind == "approve" else ""))
     progress.board.step(p.session_id, "mine", "done", f"confirmed in block {info['block']} · fee {info['fee_eth']} ETH")
     if p.session_id in sessions:  # its chat may have been deleted (the payment is kept)
         sessions[p.session_id]["messages"].append({"type": "info", "text": text})
@@ -1488,7 +2025,7 @@ def save_policy(payload: PolicyRequest):
 
 
 # ╔═══════════════════════════════════════════════════════════════╗
-# ║                 API: YOUR ACCOUNTS AND SETUP                  ║
+# ║                  API: YOUR ACCOUNTS AND SETUP                 ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
 # The addresses you send from. Adding one (or changing its address) needs a message signed
@@ -1881,9 +2418,13 @@ def _history_tx(p) -> dict:
     def show(value):
         return value[:6] + "…" + value[-4:] if value and audit_log.redact else value
     m, src = p.message, p.recipient_source or "user"
-    return {"id": p.id, "status": p.status,
-            "amount": wei_to_eth(int(p.tx["value"], 16)), "asset": "ETH",
-            "to": show(p.tx["to"]), "contact": m.get("contact"),
+    swap = p.kind != "transfer"
+    return {"id": p.id, "status": p.status, "kind": p.kind,
+            "amount": p.details["amount_in"] if swap else wei_to_eth(int(p.tx["value"], 16)),
+            "asset": p.details["token_in"] if swap else "ETH",
+            "receive": (f"≥ {_round(p.details['min_out'])} {p.details['token_out']}" if p.kind == "swap" else None),
+            "received": m.get("received"),
+            "to": show(_payee(p)), "contact": m.get("contact"),
             "source": src.removeprefix("external:") if src.startswith("external:")
                       else "contact" if m.get("contact") else "you",
             "network": NETWORKS.get(p.tx["chainId"], f"chain {p.tx['chainId']}"),

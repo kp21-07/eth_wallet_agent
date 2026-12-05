@@ -99,6 +99,7 @@ export function getWallet() {
     network: "anvil",
     address: WALLET_ADDRESS,
     balance: "2.418",
+    token_balances: { USDC: "250", DAI: "0" },
     model: "gemma4:e4b (local) · judge gemma4:e4b",
     agent_model: "gemma4:e4b",
     judge_model: "gemma4:e4b",
@@ -610,6 +611,7 @@ let policy = {
     typed_confirm_above_eth: "0.01",
     only_address_book: true,
     block_unlimited_approvals: true,
+    max_slippage_pct: "1",
   },
 };
 

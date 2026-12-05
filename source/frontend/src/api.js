@@ -39,6 +39,7 @@
 //           "value": "1",             // already known -> show pre-filled, editable
 //           "missing": false, "required": true, "step": 0, "action": "prepare_eth_transaction" } ] }
 //     field.type: "address" (0x + 40 hex) | "eth_amount" (decimal, ≤ 18 decimals) | "tx_hash" (0x + 64 hex)
+//       | "token" (a symbol from the token list: ETH, USDC, DAI) | "token_amount" (plain decimal)
 //     field.key is unique per message ("<step>.<arg>"), even if two steps miss the same kind of value.
 //     Every step of the plan is included (known values pre-filled), so the user sees the whole plan.
 //     field.note (optional): why a value the model gave was cleared, e.g. "“vitalik.eth” can't be used: …"
@@ -73,6 +74,33 @@
 //         { "name": "recipient is a valid address (checksum ok)", "ok": true },
 //         { "name": "within max per transaction (0.1 ETH, …)", "ok": true } ] }
 //     Later the backend adds "status" (see POST /result), "tx_hash", "block", "gas_used", "fee_eth".
+//
+//     An ETH payment has no "kind". Token proposals have one:
+//
+//     "kind": "swap" adds (and "contact": null, "warning": null):
+//       "amount": "100", "asset": "USDC",            // what it sells
+//       "receive_min": "98.6", "receive_asset": "DAI",
+//       "quote": "99.59", "slippage_pct": "1",
+//       "eth_value": "0.033" | null,   // ETH worth counted toward the limits;
+//                                      // null when it sells ETH
+//       "to": "SAWAL test exchange · 0x6a2A…75eB",   // from the token list
+//       "waiting_for": "b7c1" | null,  // its approval's id until that one
+//                                      // is confirmed: can't be signed yet
+//       "step": "step 2 of 2" | null,
+//       "received": "99.59 DAI"        // once confirmed
+//     Selling a token the exchange may not yet take that much of (approvals
+//     are exact, so in practice every token sale) puts an approval card first:
+//       "kind": "approve", "amount": "100", "asset": "USDC", "token": "USDC",
+//       "step": "step 1 of 2", "note": "lets the exchange take exactly …"
+//     "kind": "token_transfer" (send USDC / DAI) adds:
+//       "via": "the USDC contract · 0x9a5F…f053",   // the tx goes there
+//       "eth_value": "0.033"           // ETH worth counted toward the limits
+//
+//     GET /api/proposals/{id}/review then also has "kind". For a swap or
+//     approval: "swap": { token_in, token_out, amount_in, quote_out, min_out,
+//     slippage_pct, exchange, exchange_name, network, decoded, waiting_for }
+//     and "receive" in "authorised" / "will_sign". For a token transfer:
+//     "token": { symbol, contract, network, eth_value }.
 //
 //  4. Untrusted external content (web page or uploaded file)
 //     { "type": "untrusted",
@@ -146,6 +174,7 @@ export function retryStartup() {
 // GET /api/wallet
 // Response: { "network": "anvil", "address": "0x71C4...9A3e", "account_name": "main",
 //             "balance": "2.418", "signer": "metamask",
+//             "token_balances": { "USDC": "25", "DAI": "0" },   // each listed token
 //             "agent_model": "gemma4:e4b", "judge_model": "gemma4:e4b",
 //             "models_local": true,            // false if OLLAMA_URL is another machine
 //             "model": "gemma4:e4b (local) · judge gemma4:e4b" }   // same info as one string
@@ -362,6 +391,7 @@ export function getExplanation(proposalId) {
 // {
 //   "id": "a41f2c9e",
 //   "recipient": { "in_address_book": true, "kind": "contact" | "account" | null, "name": "Ravi" },
+//                                      // swap / approval: kind "exchange"
 //   "proposed":   { "amount": "0.05", "asset": "ETH", "to": "<ADDR_1>" },      // raw model output
 //   "authorised": { "amount": "0.05", "asset": "ETH", "to": "0x9b2E...c41D",   // the stored tx
 //                   "times": "once" },
@@ -426,7 +456,8 @@ export function authorise(proposalId, typedAmount, recipientSuffix = "") {
 //           { "tx_hash": null, "error": "user rejected" }  failure
 // Response (success, mined):  { "ok": true, "status": "confirmed",
 //                               "message": "✓ confirmed in block 12 · fee 0.000042 ETH · tx 0x7c1e…a6d4",
-//                               "block": 12, "gas_used": 21000, "fee_eth": "0.000042" }
+//                               "block": 12, "gas_used": 21000, "fee_eth": "0.000042",
+//                               "received": "99.59 DAI" }   // swaps only
 // Response (sent, not mined within receipt_timeout): { "ok": true, "status": "submitted", "message": "…" }
 // Response (failure report):   { "ok": true }
 // Every 200 response also has "handled": the payment card's updated trail.
@@ -470,7 +501,9 @@ export function reportResult(proposalId, result) {
 //     "global_daily_max_eth": null,       // total per day for all accounts (null = none)
 //     "typed_confirm_above_eth": "0.01",
 //     "only_address_book": true,          // only pay addresses saved in the address book
-//     "block_unlimited_approvals": true   // no effect (ETH only); not shown in the UI
+//     "block_unlimited_approvals": true,  // no effect (swap approvals are always exact);
+//                                         // not shown in the UI
+//     "max_slippage_pct": "1"             // a swap's minimum received = quote minus this %
 //   },
 //   "accounts": { "0x…": { "limits": { "per_tx_max_eth": "0.10", "daily_max_eth": "0.25" },
 //                          "version": 2, "signed": true } },
@@ -510,7 +543,8 @@ export function savePolicy(message, signature) {
 //     sawal policy update
 //     version: 4
 //     {"global_daily_max_eth":null|"0.50","typed_confirm_above_eth":"0.01",
-//      "only_address_book":false,"block_unlimited_approvals":true}
+//      "only_address_book":false,"block_unlimited_approvals":true,
+//      "max_slippage_pct":"1"}
 export function buildPolicyMessage(version, shared) {
   return "sawal policy update\nversion: " + version + "\n" + JSON.stringify(shared);
 }
@@ -816,7 +850,10 @@ export function getAuditLog() {
 //     "transactions": [                // [] unless kind = payment (a plan can hold several)
 //       { "id": "a41f", "status": "confirmed",  // pending | authorised | submitted | confirmed
 //                                               // | failed | mismatch | stuck | cancelled
-//         "amount": "0.1", "asset": "ETH",
+//         "kind": "transfer",           // transfer | token_transfer | approve | swap
+//         "amount": "0.1", "asset": "ETH",   // a token payment: what it sends / sells
+//         "receive": null,              // swap: "≥ 98.6 DAI"
+//         "received": null,             // swap, once confirmed: "99.59 DAI"
 //         "to": "0x7099…79C8",          // full when log redaction is off; same for tx_hash
 //         "contact": "Ravi",            // or null
 //         "source": "you",              // you | contact | web:shop.test/inv | file:…

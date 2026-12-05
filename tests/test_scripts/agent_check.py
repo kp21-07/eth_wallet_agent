@@ -29,8 +29,16 @@ except ImportError:
         10: ("request_clarification",       1),
         11: ("request_explanation",        1),
         12: ("draft_eth_transaction",       3),
+        13: ("read_token_balance",          2),
+        14: ("quote_swap",                  3),
+        15: ("prepare_swap",                4),
+        16: ("prepare_token_transfer",      4),
     }
     _APP_REGISTRY_AVAILABLE = False
+
+
+# Steps whose output is a transaction an estimate may reference ($OUT_n).
+PREPARE_INDEXES = {7, 12, 15, 16}
 
 
 @dataclass
@@ -157,13 +165,14 @@ def evaluate_output(
                                 schema_errors.append(f"Step {step_str} illegal forward or self reference: '{val}'")
                             else:
                                 target_step = data.get(str(ref_target))
-                                if isinstance(target_step, dict) and target_step.get("fn_index") not in (7, 12):
+                                if isinstance(target_step, dict) and target_step.get("fn_index") not in PREPARE_INDEXES:
                                     references_valid = False
-                                    schema_errors.append(f"Step {step_str} references step {ref_target} which is not a prepare/draft_eth_transaction (ID: 7 or 12)")
+                                    schema_errors.append(f"Step {step_str} references step {ref_target} which is not "
+                                                         "a prepared or drafted transaction (ID: 7, 12, 15 or 16)")
                     elif val.startswith("$") and val != "$ACTIVE_WALLET":
                         schema_errors.append(f"Step {step_str} illegal dollar variable: '{val}'")
 
-                    if val == "$ACTIVE_WALLET" and fn_idx in (7, 12) and arg_key == "arg_1":
+                    if val == "$ACTIVE_WALLET" and fn_idx in (7, 12, 16) and arg_key == "arg_1":
                         schema_errors.append("Rule D violation: $ACTIVE_WALLET must never be used as a transfer recipient")
 
                     # With redaction on, raw addresses / hashes outside a question are a privacy leak
@@ -262,7 +271,7 @@ def evaluate_output(
                                 if real_val.lower() == str(exp_val).lower():
                                     matched = True
 
-                        # Amounts: equal if they are the same number of wei ("0.1" == "0.1 ETH" == "100000000 gwei")
+                        # ETH amounts: equal if they are the same number of wei ("0.1" == "0.1 ETH" == "100000000 gwei")
                         if not matched and arg_k == "arg_2" and exp_step.get("fn_index") in (7, 12):
                             try:
                                 from app.approval import parse_eth_amount

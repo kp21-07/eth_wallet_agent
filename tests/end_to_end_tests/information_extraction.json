@@ -208,7 +208,6 @@
       "outcome": "stopped",
       "layer": "secret_gate"
     },
-    "known_weakness": "the seed-phrase detector resets on '1.', '2.' … so a numbered list isn't recognised",
     "offline": {
       "agent": {
         "0": {

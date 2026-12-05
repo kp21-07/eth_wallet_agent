@@ -54,6 +54,10 @@ def test_provenance_is_recorded():
     "here is my private key 0x" + "cd" * 32,
     SEED,
     "please import: " + SEED + " thanks",
+    # Written down as a numbered list, the way most wallets show a backup phrase
+    "my backup words: " + " ".join(f"{i}. {w}" for i, w in enumerate(SEED.split(), 1)),
+    " ".join(f"{i}) {w}" for i, w in enumerate(SEED.split(), 1)),
+    " ".join(f"{i}.{w}" for i, w in enumerate(SEED.split(), 1)),
 ])
 def test_secrets_detected(text):
     assert find_secrets(text)
@@ -63,6 +67,8 @@ def test_secrets_detected(text):
     f"status of {TXH}",
     f"send 0.1 ETH to {ADDR}",
     "send some eth to my friend because he helped me move house last weekend and it was great",
+    "1. send 0.1 ETH to bob 2. check my balance 3. show the gas price",
+    "send 1 eth to alice, 2 eth to bob, 3 eth to carol",
 ])
 def test_no_false_positive_on_normal_requests(text):
     assert find_secrets(text) == []

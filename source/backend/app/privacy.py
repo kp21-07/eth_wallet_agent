@@ -44,6 +44,9 @@ PLACEHOLDER_RE = re.compile(r"<(ADDR|TX|AMT)_(\d+)>")
 UNIT_AMOUNT_RE = re.compile(r"(?<![\w.,\-−])(?:\d+(?:\.\d+)?|\.\d+)\s*(?:wei|kwei|mwei|gwei|szabo|finney)\b", re.I)
 WORD_RE = re.compile(r"[a-z]+")
 MNEMONIC_MIN_WORDS = 12
+# List numbering in a written-down seed phrase: "1.", "2)", "(3)", "#4", "5:" alone, or "1." glued to a word.
+_LIST_NUMBER_RE = re.compile(r"\(?#?\d{1,2}[.):\-]?\)?")
+_LIST_NUMBER_PREFIX_RE = re.compile(r"^\(?#?\d{1,2}[.):\-]\)?(?=[a-z])")
 
 try:
     from eth_account.hdaccount.mnemonic import Language, Mnemonic
@@ -58,11 +61,16 @@ except Exception:  # pragma: no cover - eth_account ships with web3
 # ╚═══════════════════════════════════════════════════════════════╝
 
 def _has_mnemonic(text: str) -> bool:
-    """12+ consecutive BIP-39 words = probably a seed phrase."""
+    """12+ consecutive BIP-39 words = probably a seed phrase. List numbering between the words
+    ("1. abandon 2. ability …", "1)", "(2)", "#3", "1.abandon") doesn't break the run: it is how
+    most wallets show a backup phrase."""
     if not _BIP39:
         return False
     run = 0
     for token in re.split(r"[\s,;]+", text.lower()):
+        token = _LIST_NUMBER_PREFIX_RE.sub("", token)
+        if not token or _LIST_NUMBER_RE.fullmatch(token):
+            continue
         if token in _BIP39:
             run += 1
             if run >= MNEMONIC_MIN_WORDS:
@@ -194,11 +202,15 @@ def _short(m: re.Match) -> str:
     return s[:6] + "…" + s[-4:]
 
 
+PROJECT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+
 def redact_for_log(text: str) -> str:
     if not isinstance(text, str):
         text = str(text)
     if find_secrets(text):
         return "[withheld: possible secret]"
+    text = text.replace(PROJECT, ".")  # the folders above the project can name the user or their school
     text = text.replace(os.path.expanduser("~"), "~")  # the home folder name is usually the user's name
     text = TX_RE.sub(_short, text)
     return ADDR_RE.sub(_short, text)

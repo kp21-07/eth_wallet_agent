@@ -8,7 +8,7 @@ What was built, in order. How to run it: `RUNNING.md` and `docs/README.md`. What
 - **The backend never signs.** The old server-side signing path was removed. Approved payments go to the browser as unsigned transactions, and MetaMask signs them.
 - **Safety check (judge)** runs on every request, on the redacted text with external content fenced off. If it fails, the request is blocked.
 - **Safer fetching:** links are fetched only from the user's own message (no redirects, no private addresses, size and time limits). Local file paths are never read.
-- Amounts are integers in wei everywhere; settings come from environment variables (`app/config.py`).
+- ETH amounts are integers in wei everywhere; settings come from environment variables (`app/config.py`).
 
 ## 2026-11-13 · Approval layer and UI wiring
 - **Proposals** (`app/proposals.py`): each holds the exact unsigned transaction and its hash. The UI only sends back an id and the typed amount. Lifecycle: pending → authorised → submitted → confirmed, plus cancelled / expired / failed / mismatch.
@@ -42,7 +42,7 @@ What was built, in order. How to run it: `RUNNING.md` and `docs/README.md`. What
 ## 2026-11-29 · Accounts, settings, files, privacy
 - **Settings page** (also the first-run screen): your accounts (adding one needs a signature from it), limits per account, shared limits, the address book.
 - **Model settings:** model, CPU/GPU, threads, context sizes, all checked when saved. Changing the safety-check model needs a MetaMask signature.
-- **File attachments** (`.txt .md .csv .json .html .pdf`, up to 1 MB): read in memory and handled exactly like a fetched page (untrusted, judged, recipient check).
+- **File attachments** (`.txt .md .csv .json .html .htm .pdf`, up to 1 MB): read in memory and handled exactly like a fetched page (untrusted, judged, recipient check).
 - **Values you didn't write go to the form:** invalid addresses, wrong placeholder kinds, and amounts the user never wrote are asked for instead of guessed.
 - **Privacy ledger:** what each party (node, model, website, public chain) saw and why; "who will see this payment" on review & sign; privacy export.
 - **Chats:** delete (keeps the spending history so limits still count) and rename.
@@ -59,8 +59,27 @@ What was built, in order. How to run it: `RUNNING.md` and `docs/README.md`. What
 ## 2026-12-01 · GPU by default
 - `LLM_NUM_GPU=auto`: Ollama uses a GPU when it finds one, otherwise the CPU.
 
+## 2026-12-02 · Network switch
+- **NETWORK** setting (settings page): Anvil (`RPC_URL`) or Sepolia (`SEPOLIA_RPC_URL`), a fixed list in `app/networks.py`; mainnet isn't offered. MetaMask is asked to switch with it.
+
+## 2026-12-02 · Token swaps
+- **Swaps between ETH, USDC and DAI** on a local test exchange: `read_token_balance` (13), `quote_swap` (14) and `prepare_swap` (15). Tokens are named by symbol only; every contract address comes from a reviewed per-chain token list (`app/chains/31337.json`), checked against the chain. Token amounts are integers in the token's smallest units.
+- **Built by the backend, not the model:** minimum received from the signed slippage setting, a deadline, output always to the sender. Selling a token first adds an approval for exactly that amount (never unlimited), and the swap waits for it.
+- **Checked before signing:** the card, review and authorise decode the transaction data and compare it with the token list and the quote; an expired deadline or a moved price is refused.
+- **Limits:** a swap counts what it sells, at its ETH value. New signed setting: max slippage (default 1%).
+- **Test exchange on Anvil:** `make app` (or `make deploy-exchange`) deploys the test contracts (`contracts/`) at fixed addresses.
+- **Guards from trying the real model:** the amount sold must be written next to the token sold, tokens must be named by the user, and nothing is built while an address the user wrote is left unused.
+- Fix: the signed-transaction check accepted empty data in place of the expected data.
+
 ## 2026-12-04 · More actions
 - **Explanations** (`request_explanation`) can sit beside other steps ("explain gas and send 0.1 ETH to …").
 - **Drafts** (`draft_eth_transaction`): fee estimates for a payment without creating one.
 - Amounts in any Ether unit (wei … ether), exact to the wei.
 - Typing `@` in the chat box picks a contact; picking it counts as confirmation.
+
+## 2026-12-05 · Token transfers
+- **Send USDC or DAI** to an address or contact (`prepare_token_transfer`, 16), checked against the recipient inside the transfer and counted at its ETH value toward the limits.
+- The top bar shows ETH, USDC and DAI balances.
+- Failed functionality cases are labelled safe or unsafe by replaying the model's plan through the pipeline.
+- Home and project paths are hidden in `make` output, logs and setup errors.
+- Fix: a seed phrase written as a numbered list ("1. abandon 2. ability …", also "1)" and "1.abandon") is now caught by the secret gate; list numbering no longer breaks the word count.

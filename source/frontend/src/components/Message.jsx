@@ -152,6 +152,10 @@ const FIELD_CHECKS = {
     /^\d+(\.\d{1,18})?(\s*(eth|ether|wei|kwei|mwei|gwei|szabo|finney))?$/i.test(v) && /[1-9]/.test(v.replace(/\D+$/, ""))
       ? null
       : "should be a number above 0 in ETH, e.g. 0.1 (or with a unit: 50000 gwei)",
+  token_amount: (v) =>
+    /^\d+(\.\d{1,18})?$/.test(v) && Number(v) > 0 ? null : "should be a plain number above 0, e.g. 100",
+  // A symbol, never an address: the backend looks it up in the reviewed token list.
+  token: (v) => (/^[A-Za-z][A-Za-z0-9]{1,10}$/.test(v.trim()) ? null : "a token symbol, e.g. ETH or USDC"),
 };
 
 // An address box where "@" lists your saved contacts: keep typing to filter by name, then
@@ -386,7 +390,7 @@ function FieldsForm({ message, superseded, onFill }) {
         {(() => {
           const inputProps = {
             placeholder: field.type === "address" && !locked ? (field.placeholder || "0x…") + "  ·  or type @ for a contact" : field.placeholder,
-            inputMode: field.type === "eth_amount" ? "decimal" : "text",
+            inputMode: field.type === "eth_amount" || field.type === "token_amount" ? "decimal" : "text",
             disabled: locked,
             autoFocus: !locked && field === firstMissing,
             spellCheck: false,
@@ -681,6 +685,10 @@ function OptionButtons({ options, onAnswer }) {
 }
 
 // Card: "send 0.05 ETH → ravi.eth", fee, checks, review & sign / cancel.
+// message.kind (none = ETH payment) picks the headline: "send 100 USDC → …" via the token
+// contract, "swap 1 ETH → ≥ 2958 USDC", or "approve 100 USDC for the exchange" (step 1 of 2,
+// before a swap that sells a token). The swap can't be signed while message.waiting_for is
+// set, i.e. until its approval is confirmed.
 function ProposalMessage({ message, onReview, onCancel }) {
   const [showChecks, setShowChecks] = useState(false);
   // "explain": what signing would do, in plain words. Fetched on the first click (built by the
@@ -714,6 +722,8 @@ function ProposalMessage({ message, onReview, onCancel }) {
   const cancelled = status === "cancelled";
   const done = status === "submitted" || status === "confirmed";
   const problem = status === "failed" || status === "mismatch" || status === "stuck";
+  const kind = message.kind || "transfer";
+  const waiting = kind === "swap" && !!message.waiting_for;
 
   return (
     <div className={"rounded border border-line bg-panel p-4" + (cancelled ? " opacity-50" : "")}>
@@ -730,9 +740,40 @@ function ProposalMessage({ message, onReview, onCancel }) {
       <div className="flex flex-col gap-4 sm:flex-row">
         <div className="min-w-0 flex-1">
 
-      <div className="text-base font-semibold">
-        send {message.amount} {message.asset} → {message.to}
-      </div>
+      {(kind === "transfer" || kind === "token_transfer") && (
+        <div className="text-base font-semibold">
+          send {message.amount} {message.asset} → {message.to}
+        </div>
+      )}
+      {kind === "token_transfer" && (
+        <div className="mt-1 text-xs text-muted">
+          via {message.via}
+          {message.eth_value && " · no ETH is sent; worth ≈ " + message.eth_value + " ETH, which counts toward your spending limits"}
+        </div>
+      )}
+      {kind === "swap" && (
+        <>
+          <div className="text-base font-semibold">
+            swap {message.amount} {message.asset} → ≥ {message.receive_min} {message.receive_asset}
+          </div>
+          <div className="mt-1 text-muted">
+            about {message.quote} {message.receive_asset} at the current price · at most {message.slippage_pct}% less
+            {message.eth_value && " · counts as " + message.eth_value + " ETH toward your limits"}
+          </div>
+        </>
+      )}
+      {kind === "approve" && (
+        <div className="text-base font-semibold">
+          approve {message.amount} {message.asset} for the exchange
+        </div>
+      )}
+      {message.step && (
+        <div className="mt-1 text-xs text-blue">
+          {message.step}
+          {kind === "approve" && " · lets the exchange take exactly this amount, for the swap below — not unlimited"}
+        </div>
+      )}
+      {(kind === "swap" || kind === "approve") && <div className="mt-1 text-xs text-muted">via {message.to}</div>}
 
       {/* Full address, so the user can compare it with what MetaMask shows later */}
       <div className="mt-1 break-all text-xs text-muted">{message.to_address}</div>
@@ -740,7 +781,7 @@ function ProposalMessage({ message, onReview, onCancel }) {
 
       <div className="mt-1 text-muted">
         fee {message.fee}
-        {message.note && " · " + message.note}
+        {message.note && kind !== "approve" && " · " + message.note}
       </div>
 
       {/* Provenance: this proposal was built using untrusted outside content */}
@@ -788,6 +829,7 @@ function ProposalMessage({ message, onReview, onCancel }) {
           <CheckIcon className="mt-0.5" />
           <span className="break-all">
             {status === "confirmed" ? "confirmed" : "sent, waiting to be mined"}
+            {message.received && " · received " + message.received}
             {message.tx_hash && " · tx " + message.tx_hash}
           </span>
         </div>
@@ -797,10 +839,22 @@ function ProposalMessage({ message, onReview, onCancel }) {
         <div className="mt-4 flex items-start gap-2 text-red">
           <XIcon className="mt-0.5" />
           <span>
-            {status === "failed" && "the transaction failed on-chain"}
+            {status === "failed" &&
+              (kind === "swap"
+                ? "the swap failed on-chain — nothing was swapped (price moved past your minimum, or too late)"
+                : kind === "token_transfer"
+                  ? "the transfer failed on-chain — no " + message.asset + " was sent"
+                  : "the transaction failed on-chain")}
             {status === "mismatch" && "the signed transaction did not match what you authorised"}
             {status === "stuck" && "the transaction is stuck — check MetaMask"}
           </span>
+        </div>
+      )}
+
+      {status === "pending" && waiting && (
+        <div className="mt-4 flex items-start gap-2 text-amber">
+          <AlertIcon className="mt-0.5" />
+          <span>sign the approval above first — this swap can be signed once it is confirmed</span>
         </div>
       )}
 
@@ -808,7 +862,7 @@ function ProposalMessage({ message, onReview, onCancel }) {
         <div className="mt-4 flex gap-2">
           <button
             onClick={() => onReview(message)}
-            disabled={!allPassed}
+            disabled={!allPassed || waiting}
             className="inline-flex items-center gap-2 rounded bg-green px-4 py-2 font-semibold text-bg hover:brightness-110 disabled:opacity-40"
           >
             review &amp; sign <EnterIcon />

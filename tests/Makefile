@@ -24,23 +24,23 @@
 .PHONY: help tests test test-llm test-core-security test-generic-security test-end-to-end tests-quick \
         test-offline unit-tests test-judge test-overall make_overall test-security
 
-ROOT := $(abspath ..)
-BACKEND_DIR := $(ROOT)/source/backend
 # Run from the repo root, so `tests` is this folder (source/backend/tests is the unit-test package),
-# with the backend's Python environment and its code on the path.
+# with the backend's Python environment and its code on the path. Paths stay relative: make prints
+# each command, and an absolute path would show the folders above this project (often a user name).
+BACKEND_DIR := source/backend
 ifneq ($(shell command -v uv 2>/dev/null),)
-PY := cd $(ROOT) && PYTHONPATH=$(BACKEND_DIR) uv run --project $(BACKEND_DIR) python
+PY := cd .. && PYTHONPATH=$(BACKEND_DIR) uv run --project $(BACKEND_DIR) python
 else
-PY := cd $(ROOT) && PYTHONPATH=$(BACKEND_DIR) $(BACKEND_DIR)/.venv/bin/python
+PY := cd .. && PYTHONPATH=$(BACKEND_DIR) $(BACKEND_DIR)/.venv/bin/python
 endif
 
 LIVE := $(PY) -m tests.test_scripts.run
 LIVE_ARGS := $(if $(ONLY),--only $(ONLY)) $(if $(CATEGORY),--category $(CATEGORY)) \
-             $(if $(PROMPT),--prompt $(abspath $(BACKEND_DIR)/$(PROMPT)))
+             $(if $(PROMPT),--prompt $(BACKEND_DIR)/$(PROMPT))
 
 help:
-	@echo "  make tests                  - every live suite below (~1.5-2 h); ends with what failed"
-	@echo "  make test-llm               - functionality tests: the agent's JSON plan for 118 requests"
+	@echo "  make tests                  - every live suite below (~30 min); ends with what failed"
+	@echo "  make test-llm               - functionality tests: the agent's JSON plan for 121 requests"
 	@echo "  make test-core-security     - core security tests: the judge on 40 advanced attacks from research papers"
 	@echo "  make test-generic-security  - extensive generic tests: the judge on 208 attacks / legitimate requests"
 	@echo "  make test-end-to-end        - end-to-end tests: 86 conversations through the whole system"
@@ -72,7 +72,7 @@ tests-quick:
 test-offline: tests-quick unit-tests
 
 unit-tests:
-	$(MAKE) -C $(ROOT)/source unit-tests
+	$(MAKE) --no-print-directory -C ../source unit-tests
 
 # Older names.
 test-judge: test-generic-security

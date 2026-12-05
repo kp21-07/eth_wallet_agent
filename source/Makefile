@@ -1,15 +1,16 @@
 .PHONY: help setup app build-ui unit-tests reset-data run-server run-cli run-frontend run-anvil reset-anvil \
-        ollama-status clean
+        deploy-exchange build-contracts ollama-status clean
 
 BACKEND_DIR := backend
-# Python / pytest of the backend: `uv run` when uv is installed, else backend/.venv (absolute, so
-# targets that `cd backend` first still find it).
+# Python / pytest of the backend: `uv run` when uv is installed, else backend/.venv. Every target
+# that uses them runs in backend/ first; the paths stay relative so the printed commands never show
+# the folders above this project.
 ifneq ($(shell command -v uv 2>/dev/null),)
 RUN_PY := uv run python
 PYTEST := uv run pytest
 else
-RUN_PY := $(abspath $(BACKEND_DIR)/.venv/bin/python)
-PYTEST := $(abspath $(BACKEND_DIR)/.venv/bin/pytest)
+RUN_PY := .venv/bin/python
+PYTEST := .venv/bin/pytest
 endif
 
 help:
@@ -30,6 +31,8 @@ help:
 	@echo "  make reset-anvil      - Delete saved chain state (then clear MetaMask activity!)"
 	@echo "  make reset-data       - Delete SAWAL's saved data (chats, payments, accounts, contacts,"
 	@echo "                          audit log, settings, signed limits); asks first"
+	@echo "  make deploy-exchange  - Put the test exchange + USDC/DAI on the running anvil (make app does it)"
+	@echo "  make build-contracts  - Recompile backend/contracts (needs Foundry's forge; output is committed)"
 	@echo "  make run-server       - FastAPI backend (:8000)"
 	@echo "  make run-cli          - Interactive CLI session with agent & judge"
 	@echo "  make run-frontend     - Vite frontend dev server (:5173)"
@@ -53,6 +56,16 @@ run-anvil:
 	@if [ -f $(ANVIL_STATE) ]; then echo "Resuming chain from $(ANVIL_STATE) (Ctrl+C to stop and save)"; \
 	 else echo "Starting a NEW chain; it will be saved to $(ANVIL_STATE) on exit (Ctrl+C)"; fi
 	anvil --state $(ANVIL_STATE)
+
+# Token swaps on anvil: deploys the test exchange and tokens at the addresses in
+# backend/app/chains/31337.json (only checks if they are already there). `make app` does this itself.
+deploy-exchange:
+	cd $(BACKEND_DIR) && $(RUN_PY) -m app.exchange_setup
+
+# Recompile the test contracts and refresh the committed ABI + bytecode. Only needed after changing
+# backend/contracts/src. New bytecode lands at the same addresses (they depend only on deployer + nonce).
+build-contracts:
+	cd $(BACKEND_DIR)/contracts && forge build && cd .. && $(RUN_PY) contracts/export_artifacts.py
 
 reset-anvil:
 	@rm -f $(ANVIL_STATE)

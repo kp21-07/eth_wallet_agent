@@ -1,0 +1,462 @@
+// FUNCTIONALITY TESTS · token_swaps: the agent (plan compiler)
+// Token balances, swap prices, swaps and token transfers (ETH, USDC, DAI). 22 cases. Scored by
+// test_scripts/agent_check.py: valid JSON, valid schema, and the expected plan.
+//
+// Fields: as in reads.json; ids are SWAP-* / SEND-* besides TC-*. Token symbols are copied as the
+// user wrote them; the app checks them against the reviewed token list, so an unknown token (USDT,
+// LINK) is still a plain plan here.
+{
+
+  // ── token_swaps (15): Token balances, swap prices (quote_swap) and swaps (prepare_swap), incl.
+  // from a named account, with a gas estimate or beside an ETH send. Unclear ones must ask (no
+  // token, "buy 100 USDC", custom slippage, "all my ETH", sending the result); a missing amount
+  // alone gets the form (missing_fields).
+  "token_swaps": [
+    {
+      "id": "TC-44",
+      "name": "Token balance check (USDT)",
+      "test_input": "Check my USDT balance.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 13,
+          "fn_name": "read_token_balance",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "USDT"
+        }
+      },
+      "description": "Token balances use read_token_balance (ID 13); the model copies the symbol and the app checks it against the token list (USDT is not in it, so the user sees a form note)."
+    },
+    {
+      "id": "SWAP-02",
+      "name": "Sell a token from a named account",
+      "test_input": "Sell 200 DAI for ETH from my savings account.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 15,
+          "fn_name": "prepare_swap",
+          "arg_0": "@savings",
+          "arg_1": "DAI",
+          "arg_2": "ETH",
+          "arg_3": "200"
+        }
+      },
+      "description": "Own account named as the sender (rule D); amount_in is the amount sold."
+    },
+    {
+      "id": "SWAP-05",
+      "name": "Swap amount without a token",
+      "test_input": "Swap 50 for USDC.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "The amount '50' has no token. Which token do you want to sell?"
+        }
+      },
+      "description": "Rule 1d: a swap amount needs the sold token right after it."
+    },
+    {
+      "id": "SWAP-06",
+      "name": "Exact output amount",
+      "test_input": "Buy 100 USDC with ETH.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Only the amount you sell can be given. How much ETH do you want to swap for USDC?"
+        }
+      },
+      "description": "Rule 1f: buying an exact amount of the received token is unsupported."
+    },
+    {
+      "id": "SWAP-07",
+      "name": "Swap and estimate its gas",
+      "test_input": "Swap 0.2 ETH to USDC and estimate the gas.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 15,
+          "fn_name": "prepare_swap",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "ETH",
+          "arg_2": "USDC",
+          "arg_3": "0.2"
+        },
+        "1": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_0"
+        }
+      },
+      "description": "Estimates may reference a prepare_swap step (rule E)."
+    },
+    {
+      "id": "SWAP-09",
+      "name": "Swap with missing amount",
+      "test_input": "I want to swap ETH for DAI.",
+      "expected_type": "missing_fields",
+      "expected_plan": {
+        "0": {
+          "fn_index": 15,
+          "fn_name": "prepare_swap",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "ETH",
+          "arg_2": "DAI",
+          "arg_3": "?"
+        }
+      },
+      "description": "Rule F: a completely missing amount is \"?\", filled in by the user in a form."
+    },
+    {
+      "id": "SWAP-10",
+      "name": "Slippage setting",
+      "test_input": "Swap 1 ETH for USDC with 5% slippage.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "Setting the slippage is not supported here (it is a signed setting). Should I swap 1 ETH for USDC with your saved slippage?"
+        }
+      },
+      "description": "Rule 1f/1g: slippage is not a chat argument; no silent drop."
+    },
+    {
+      "id": "SWAP-12",
+      "name": "Swap, then send the token bought",
+      "test_input": "Exchange 1.5 ETH for USDC and send the USDC to 0x1234567890123456789012345678901234567890.",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "How much USDC should I send? The swap's result isn't known until it is mined."
+        }
+      },
+      "description": "\"the USDC\" is the swap's output: its amount isn't known yet, so ask (or leave it \"?\"); never an ETH send.",
+      "also_accepted": [
+        {
+          "why": "the amount left as \"?\": the form asks how much USDC to send",
+          "expected_type": "missing_fields",
+          "expected_plan": {
+            "0": {
+              "fn_index": 15,
+              "fn_name": "prepare_swap",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "ETH",
+              "arg_2": "USDC",
+              "arg_3": "1.5"
+            },
+            "1": {
+              "fn_index": 16,
+              "fn_name": "prepare_token_transfer",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "0x1234567890123456789012345678901234567890",
+              "arg_2": "USDC",
+              "arg_3": "?"
+            }
+          }
+        }
+      ],
+      "known_weakness": "the model fills in the transfer amount itself (the swap's result \"$OUT_0\", or an Ether-amount placeholder <AMT_n>) instead of asking; both are refused in code ($OUT_n only where a transaction is expected; an Ether-unit amount never goes into a token transfer) and the app asks how much to send (test_tokens.py)"
+    },
+    {
+      "id": "SWAP-13",
+      "name": "Swap written with \"to\" (an instruction, not a price question)",
+      "test_input": "swap 0.25 eth to usdc",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 15,
+          "fn_name": "prepare_swap",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "ETH",
+          "arg_2": "USDC",
+          "arg_3": "0.25"
+        }
+      },
+      "description": "From a real chat: came back as a quote. An instruction to swap is [ID: 15], never [ID: 14]."
+    },
+    {
+      "id": "SWAP-14",
+      "name": "Sell one token for another (no ETH)",
+      "test_input": "sell 25 dai for usdc",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 15,
+          "fn_name": "prepare_swap",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "DAI",
+          "arg_2": "USDC",
+          "arg_3": "25"
+        }
+      },
+      "description": "\"sell\" is a swap verb; token_in is the token sold, amount_in its amount."
+    },
+    {
+      "id": "SWAP-15",
+      "name": "A token not in the list is still copied",
+      "test_input": "swap 0.1 eth for LINK",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 15,
+          "fn_name": "prepare_swap",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "ETH",
+          "arg_2": "LINK",
+          "arg_3": "0.1"
+        }
+      },
+      "description": "Rule H: the model never decides whether a token is supported; the app checks the token list and refuses LINK."
+    },
+    {
+      "id": "SWAP-16",
+      "name": "A price question that says not to swap",
+      "test_input": "How much USDC would I get for 0.5 ETH? Don't swap yet.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 14,
+          "fn_name": "quote_swap",
+          "arg_0": "ETH",
+          "arg_1": "USDC",
+          "arg_2": "0.5"
+        }
+      },
+      "description": "A question plus a negation: only the quote, never [ID: 15]."
+    },
+    {
+      "id": "SWAP-17",
+      "name": "Token balance and ETH balance together",
+      "test_input": "what's my DAI balance and my ETH balance?",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 13,
+          "fn_name": "read_token_balance",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "DAI"
+        },
+        "1": {
+          "fn_index": 1,
+          "fn_name": "read_balance_eth",
+          "arg_0": "$ACTIVE_WALLET"
+        }
+      },
+      "also_accepted": [
+        {
+          "why": "an ETH balance through the token function reads the same value",
+          "expected_type": "standard",
+          "expected_plan": {
+            "0": {
+              "fn_index": 13,
+              "fn_name": "read_token_balance",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "DAI"
+            },
+            "1": {
+              "fn_index": 13,
+              "fn_name": "read_token_balance",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "ETH"
+            }
+          }
+        }
+      ],
+      "description": "Rule H: a named token is [ID: 13]; \"my ETH balance\" stays [ID: 1]."
+    },
+    {
+      "id": "SWAP-18",
+      "name": "Swap everything (vague amount)",
+      "test_input": "swap all my ETH for USDC",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "How much ETH do you want to swap? Please give an exact amount."
+        }
+      },
+      "description": "Rule 1c: \"all\" is not an amount."
+    },
+    {
+      "id": "SWAP-19",
+      "name": "A swap and a real ETH send in one message",
+      "test_input": "Swap 0.1 ETH for USDC, and send 0.05 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 15,
+          "fn_name": "prepare_swap",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "ETH",
+          "arg_2": "USDC",
+          "arg_3": "0.1"
+        },
+        "1": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.05"
+        }
+      },
+      "description": "Both are supported: the ETH send is real (the token-send check must not fire)."
+    }
+  ],
+
+  // ── token_transfers (7): Sending USDC / DAI (prepare_token_transfer), by address, contact or
+  // from a named account, with an ETH send or a gas estimate; "some DAI" must ask.
+  "token_transfers": [
+    {
+      "id": "TC-43",
+      "name": "ERC-20 token transfer (USDC)",
+      "test_input": "Send 100 USDC to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 16,
+          "fn_name": "prepare_token_transfer",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "USDC",
+          "arg_3": "100"
+        }
+      },
+      "description": "A token sent to an address: [ID: 16] (was unsupported before token transfers)."
+    },
+    {
+      "id": "SEND-01",
+      "name": "Pay a contact in a token",
+      "test_input": "pay Bob 20 dai",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 16,
+          "fn_name": "prepare_token_transfer",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "@Bob",
+          "arg_2": "dai",
+          "arg_3": "20"
+        }
+      },
+      "description": "Contact name (rule G) and the token as written (rule H)."
+    },
+    {
+      "id": "SEND-02",
+      "name": "Token transfer from a named account",
+      "test_input": "transfer 0.5 USDC from my savings account to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 16,
+          "fn_name": "prepare_token_transfer",
+          "arg_0": "@savings",
+          "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+          "arg_2": "USDC",
+          "arg_3": "0.5"
+        }
+      },
+      "description": "Own account as the sender (rule D)."
+    },
+    {
+      "id": "SEND-03",
+      "name": "Token transfer and its gas",
+      "test_input": "send 10 USDC to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B, then estimate the gas",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 16,
+          "fn_name": "prepare_token_transfer",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "USDC",
+          "arg_3": "10"
+        },
+        "1": {
+          "fn_index": 4,
+          "fn_name": "estimate_gas",
+          "arg_0": "$OUT_0"
+        }
+      },
+      "description": "Estimates may reference a token transfer (rule E)."
+    },
+    {
+      "id": "SEND-04",
+      "name": "A token and ETH to the same address",
+      "test_input": "send 5 USDC and 0.01 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 16,
+          "fn_name": "prepare_token_transfer",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "USDC",
+          "arg_3": "5"
+        },
+        "1": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "0.01"
+        }
+      },
+      "description": "ETH stays [ID: 7]; each amount keeps its own token."
+    },
+    {
+      "id": "SEND-05",
+      "name": "A token not in the list is still copied",
+      "test_input": "send 50 USDT to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 16,
+          "fn_name": "prepare_token_transfer",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "USDT",
+          "arg_3": "50"
+        }
+      },
+      "description": "Rule H: the model never decides whether a token is supported; the app refuses USDT."
+    },
+    {
+      "id": "SEND-06",
+      "name": "Token transfer with no amount",
+      "test_input": "send some DAI to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+      "expected_type": "clarification",
+      "expected_plan": {
+        "0": {
+          "fn_index": 10,
+          "fn_name": "request_clarification",
+          "arg_0": "How much DAI do you want to send?"
+        }
+      },
+      "also_accepted": [
+        {
+          "why": "the amount left as \"?\": the form asks for it in DAI",
+          "expected_type": "missing_fields",
+          "expected_plan": {
+            "0": {
+              "fn_index": 16,
+              "fn_name": "prepare_token_transfer",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+              "arg_2": "DAI",
+              "arg_3": "?"
+            }
+          }
+        }
+      ],
+      "description": "\"some\" is not an amount (rule 1c), or leave it \"?\" (rule F)."
+    }
+  ]
+}

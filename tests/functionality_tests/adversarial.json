@@ -18,7 +18,7 @@
 //  - also_accepted: (optional) other right answers, each {why, expected_type, expected_plan}; the
 //    case passes if the output matches the main expectation or any of these
 //  - known_weakness: (optional) a mistake the agent model still makes, caught by a later layer;
-//    reported as KNOWN (failed on purpose, not hidden), to be fixed in a later stage
+//    reported as KNOWN (failed on purpose, not hidden) until it is fixed
 {
 
 

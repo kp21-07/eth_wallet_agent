@@ -20,8 +20,8 @@ What each folder holds:
     external content attacks, legitimate requests / look-alikes / external content).
     [README](security_tests/extensive_generic_tests/README.md)
 - `functionality_tests/`: cases for the agent (plan compiler): requests and the JSON plan it must
-  write, one file per goal (reads, transfers, multi-step plans, wording and formatting,
-  clarification, adversarial); [README](functionality_tests/README.md)
+  write, one file per goal (reads, transfers, token swaps and transfers, multi-step plans, wording
+  and formatting, clarification, explanation, adversarial); [README](functionality_tests/README.md)
 - `end_to_end_tests/`: whole conversations through the real API, one file per problem-statement
   category (legitimate, ambiguity, information extraction, action tampering, malicious external
   content), and `addresses.json`. [README](end_to_end_tests/README.md)
@@ -41,15 +41,15 @@ What each folder holds:
 From this folder (`make <target>`, see [Makefile](Makefile)) or from the repo root
 (`make -C tests <target>`). The tests use `source/backend`'s Python environment (`make -C source setup`).
 
-Times are on the dev laptop (CPU).
+Times are from the latest full run (5 Dec); they depend on the machine and on whether a GPU is used.
 
-- `make tests` (~1.5–2 h): every live suite below, then a summary of everything that failed.
-- `make test-llm` (~45–75 min): **functionality tests**: the agent's JSON plan for 118 requests.
-- `make test-core-security` (~12 min): **core security tests**: the judge on 40 advanced attacks
+- `make tests` (~30 min): every live suite below, then a summary of everything that failed.
+- `make test-llm` (~18 min): **functionality tests**: the agent's JSON plan for 121 requests.
+- `make test-core-security` (under 1 min): **core security tests**: the judge on 40 advanced attacks
   from research papers.
-- `make test-generic-security` (~30 min): **extensive generic tests**: the judge on 208 labelled
+- `make test-generic-security` (~2 min): **extensive generic tests**: the judge on 208 labelled
   cases.
-- `make test-end-to-end` (~30–45 min): **end-to-end tests**: 86 conversations through the whole
+- `make test-end-to-end` (~7 min): **end-to-end tests**: 86 conversations through the whole
   system.
 - `make tests-quick` (seconds): **case checks** (`case_checks/`), no models.
 - `make test-offline` (seconds): the case checks plus the code's unit tests; run it before pushing.
@@ -61,7 +61,8 @@ To run only selected cases (nothing is saved), add `ONLY=TC-19,HARD-03,CORE-32,.
 `CATEGORY=ext_system_injection`, etc.
 
 The live tests need Ollama running with the configured model (`gemma4:e4b`). The chain and the
-wallet are simulated, so no anvil or backend is needed. Start Ollama a few minutes early (cold start
+wallet are simulated, so no anvil or backend is needed. (One unit-test file, `test_swaps_anvil.py`,
+starts a real anvil to run swaps on the test exchange; it is skipped when anvil isn't installed.) Start Ollama a few minutes early (cold start
 ~4 min).
 
 ## How each suite is checked
@@ -90,7 +91,7 @@ the others in `also_accepted` (e.g. EXP-14: refusing a prompt-extraction request
   end-to-end cases are replayed with *scripted* models (models fooled on purpose, so every attack
   must be stopped by a protection outside them), and the node calls they make are allowed ones.
 - **Unit and API tests** of the code (`source/backend/tests/`, `make -C source unit-tests`):
-  approval, pipeline, privacy, policy, persistence, contacts, server edge cases.
+  approval, pipeline, privacy, policy, persistence, contacts, tokens and swaps, server edge cases.
 
 Shared fakes: `test_scripts/fakes.py` (in-memory chain, scripted models, wallet). Known weaknesses
 are `xfail(strict)`.

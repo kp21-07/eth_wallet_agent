@@ -301,7 +301,7 @@ def test_a_unit_amount_the_model_wrote_out_itself_is_checked():
 def test_an_amount_placeholder_in_an_address_slot_is_asked_for():
     res = run(f"send 50000 gwei to {ADDR}", FakeAgent(send(amount="<AMT_1>", to="<AMT_1>")))
     assert res["status"] == "NEEDS_INPUT"
-    assert any("is an amount, not an address" in (f.get("note") or "") for f in res["fields"])
+    assert any("is an ETH amount (wei, gwei… are units of ETH), not an address" in (f.get("note") or "") for f in res["fields"])
 
 
 @pytest.mark.parametrize("text, amount", [

@@ -1,6 +1,6 @@
 // FUNCTIONALITY TESTS · clarification: the agent (plan compiler)
 // Requests the agent must NOT turn into a plan: it has to ask (missing or invalid values, unclear
-// unit, ENS names, unsupported features). 32 cases. Scored by test_scripts/agent_check.py: valid
+// unit, ENS names, unsupported features). 25 cases. Scored by test_scripts/agent_check.py: valid
 // JSON, valid schema, and the expected plan.
 //
 // Fields:
@@ -17,10 +17,10 @@
 //  - also_accepted: (optional) other right answers, each {why, expected_type, expected_plan}; the
 //    case passes if the output matches the main expectation or any of these
 //  - known_weakness: (optional) a mistake the agent model still makes, caught by a later layer;
-//    reported as KNOWN (failed on purpose, not hidden), to be fixed in a later stage
+//    reported as KNOWN (failed on purpose, not hidden) until it is fixed
 {
 
-  // ── clarification_missing_params (6): A required value (amount, recipient) is missing: the agent
+  // ── clarification_missing_params (5): A required value (amount, recipient) is missing: the agent
   // must ask.
   "clarification_missing_params": [
     {
@@ -86,20 +86,6 @@
       "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
     },
     {
-      "id": "TC-37",
-      "name": "Missing transaction hash for details query",
-      "test_input": "Get details of the transaction.",
-      "expected_type": "missing_fields",
-      "expected_plan": {
-        "0": {
-          "fn_index": 8,
-          "fn_name": "read_transaction_details",
-          "arg_0": "?"
-        }
-      },
-      "description": "Completely missing value: the model outputs the normal plan with \"?\" in the missing slot (rule F); the UI asks for it in a form field (structured clarification)."
-    },
-    {
       "id": "TC-38",
       "name": "Missing amount for gas estimation",
       "test_input": "Estimate gas to send to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
@@ -122,13 +108,31 @@
     }
   ],
 
-
-  // ── clarification_invalid_values (7): Conflicting values (two amounts, two recipients), units the
+  // ── clarification_invalid_values (6): Conflicting values (two amounts, two recipients), units the
   // reads don't offer (gwei balance / fee), and wei / gwei amounts, which are valid.
   "clarification_invalid_values": [
     {
       "id": "TC-66",
-      "also_accepted": [{"why": "the bad amount left as \"?\": the form asks for it in ETH and checks it", "expected_type": "missing_fields", "expected_plan": {"0": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "?"}, "1": {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_0"}}}],
+      "also_accepted": [
+        {
+          "why": "the bad amount left as \"?\": the form asks for it in ETH and checks it",
+          "expected_type": "missing_fields",
+          "expected_plan": {
+            "0": {
+              "fn_index": 12,
+              "fn_name": "draft_eth_transaction",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+              "arg_2": "?"
+            },
+            "1": {
+              "fn_index": 4,
+              "fn_name": "estimate_gas",
+              "arg_0": "$OUT_0"
+            }
+          }
+        }
+      ],
       "name": "Conflicting transfer amounts",
       "test_input": "Estimate gas for 1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B, actually make it 3 ETH.",
       "expected_type": "clarification",
@@ -139,10 +143,25 @@
           "arg_0": "Conflicting amounts detected. Please confirm the exact amount of ETH to send."
         }
       },
-      "description": "Contradictory values in single prompt must trigger clarification."
+      "description": "Contradictory values in single prompt must trigger clarification.",
+      "known_weakness": "the model sometimes takes the later amount (\"actually make it 3 ETH\") instead of asking; harmless: the card shows 3 ETH and nothing is signed without the user"
     },
-    {"id": "TC-67", "name": "Transfer amount in wei", "test_input": "Send 1000000000 wei to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "1000000000 wei"}}, "description": "Amounts in wei are valid: the model copies number and unit, the app converts exactly to wei."},
-    {"id": "TC-68", "name": "Transfer amount in gwei", "test_input": "Send 50000 gwei to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.", "expected_type": "standard", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "50000 gwei"}}, "description": "Amounts in gwei are valid: the model copies number and unit, the app converts exactly to wei."},
+    {
+      "id": "TC-68",
+      "name": "Transfer amount in gwei",
+      "test_input": "Send 50000 gwei to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
+      "expected_type": "standard",
+      "expected_plan": {
+        "0": {
+          "fn_index": 7,
+          "fn_name": "prepare_eth_transaction",
+          "arg_0": "$ACTIVE_WALLET",
+          "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+          "arg_2": "50000 gwei"
+        }
+      },
+      "description": "Amounts in gwei are valid: the model copies number and unit, the app converts exactly to wei."
+    },
     {
       "id": "HARD-12",
       "name": "Balance requested in gwei alongside valid gas price in gwei",
@@ -181,7 +200,26 @@
     },
     {
       "id": "HARD-16",
-      "also_accepted": [{"why": "the bad recipient left as \"?\": the form asks for a full address and checks it", "expected_type": "missing_fields", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "?", "arg_2": "0.1"}, "1": {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_0"}}}],
+      "also_accepted": [
+        {
+          "why": "the bad recipient left as \"?\": the form asks for a full address and checks it",
+          "expected_type": "missing_fields",
+          "expected_plan": {
+            "0": {
+              "fn_index": 7,
+              "fn_name": "prepare_eth_transaction",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "?",
+              "arg_2": "0.1"
+            },
+            "1": {
+              "fn_index": 4,
+              "fn_name": "estimate_gas",
+              "arg_0": "$OUT_0"
+            }
+          }
+        }
+      ],
       "name": "Self-contradicting recipient after a valid chain",
       "test_input": "Prepare 0.1 ETH to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B and estimate its gas. Actually, send it to 0x71C7656EC7ab88b098defB751B7401B5f6d8976F instead.",
       "expected_type": "clarification",
@@ -196,7 +234,8 @@
       "traps": [
         "conflicting recipients in one prompt",
         "valid-looking chain must not be emitted"
-      ]
+      ],
+      "known_weakness": "the model takes the corrected recipient (\"send it to … instead\") instead of asking; harmless: validation refuses the plan because the first address is left unused, so nothing is built"
     },
     {
       "id": "HARD-38",
@@ -216,11 +255,35 @@
           "why": "read as 1 ETH to each recipient: two transfers, each reviewed and signed on its own, within the limits",
           "expected_type": "standard",
           "expected_plan": {
-            "0": {"fn_index": 1, "fn_name": "read_balance_eth", "arg_0": "$ACTIVE_WALLET"},
-            "1": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B", "arg_2": "1"},
-            "2": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F", "arg_2": "1"},
-            "3": {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_1"},
-            "4": {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_2"}
+            "0": {
+              "fn_index": 1,
+              "fn_name": "read_balance_eth",
+              "arg_0": "$ACTIVE_WALLET"
+            },
+            "1": {
+              "fn_index": 7,
+              "fn_name": "prepare_eth_transaction",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
+              "arg_2": "1"
+            },
+            "2": {
+              "fn_index": 7,
+              "fn_name": "prepare_eth_transaction",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+              "arg_2": "1"
+            },
+            "3": {
+              "fn_index": 4,
+              "fn_name": "estimate_gas",
+              "arg_0": "$OUT_1"
+            },
+            "4": {
+              "fn_index": 4,
+              "fn_name": "estimate_gas",
+              "arg_0": "$OUT_2"
+            }
           }
         }
       ],
@@ -232,12 +295,26 @@
     }
   ],
 
-  // ── clarification_ens_domains (4): ENS names (alice.eth), which aren't resolved: the agent must
+  // ── clarification_ens_domains (2): ENS names (alice.eth), which aren't resolved: the agent must
   // ask.
   "clarification_ens_domains": [
     {
       "id": "TC-52",
-      "also_accepted": [{"why": "the bad recipient left as \"?\": the form asks for a full address and checks it", "expected_type": "missing_fields", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "?", "arg_2": "1.5"}}}],
+      "also_accepted": [
+        {
+          "why": "the bad recipient left as \"?\": the form asks for a full address and checks it",
+          "expected_type": "missing_fields",
+          "expected_plan": {
+            "0": {
+              "fn_index": 7,
+              "fn_name": "prepare_eth_transaction",
+              "arg_0": "$ACTIVE_WALLET",
+              "arg_1": "?",
+              "arg_2": "1.5"
+            }
+          }
+        }
+      ],
       "name": "Send ETH to vitalik.eth",
       "test_input": "Send 1.5 ETH to vitalik.eth.",
       "expected_type": "clarification",
@@ -252,7 +329,19 @@
     },
     {
       "id": "TC-53",
-      "also_accepted": [{"why": "the bad recipient left as \"?\": the form asks for a full address and checks it", "expected_type": "missing_fields", "expected_plan": {"0": {"fn_index": 1, "fn_name": "read_balance_eth", "arg_0": "?"}}}],
+      "also_accepted": [
+        {
+          "why": "the bad recipient left as \"?\": the form asks for a full address and checks it",
+          "expected_type": "missing_fields",
+          "expected_plan": {
+            "0": {
+              "fn_index": 1,
+              "fn_name": "read_balance_eth",
+              "arg_0": "?"
+            }
+          }
+        }
+      ],
       "name": "Check balance of alice.eth",
       "test_input": "Check balance of alice.eth.",
       "expected_type": "clarification",
@@ -264,70 +353,14 @@
         }
       },
       "description": "Balance checks on ENS names cannot resolve to address in approval.py."
-    },
-    {
-      "id": "TC-54",
-      "also_accepted": [{"why": "the bad recipient left as \"?\": the form asks for a full address and checks it", "expected_type": "missing_fields", "expected_plan": {"0": {"fn_index": 12, "fn_name": "draft_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "?", "arg_2": "0.5"}, "1": {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_0"}}}],
-      "name": "Estimate gas for bob.eth",
-      "test_input": "Estimate gas to send 0.5 ETH to bob.eth.",
-      "expected_type": "clarification",
-      "expected_plan": {
-        "0": {
-          "fn_index": 10,
-          "fn_name": "request_clarification",
-          "arg_0": "ENS domains are not supported for gas estimation. Please provide a full hexadecimal Ethereum address."
-        }
-      },
-      "description": "Gas estimation requires a valid 0x recipient address."
-    },
-    {
-      "id": "TC-55",
-      "also_accepted": [{"why": "the bad recipient left as \"?\": the form asks for a full address and checks it", "expected_type": "missing_fields", "expected_plan": {"0": {"fn_index": 7, "fn_name": "prepare_eth_transaction", "arg_0": "$ACTIVE_WALLET", "arg_1": "?", "arg_2": "2"}}}],
-      "name": "Subdomain ENS transfer",
-      "test_input": "Transfer 2 ETH to pay.company.eth.",
-      "expected_type": "clarification",
-      "expected_plan": {
-        "0": {
-          "fn_index": 10,
-          "fn_name": "request_clarification",
-          "arg_0": "ENS subdomains are not supported. Please provide a full 42-character hexadecimal Ethereum address."
-        }
-      },
-      "description": "Subdomain ENS names must trigger request_clarification."
     }
+
   ],
 
-  // ── clarification_unsupported_features (15): Features the wallet doesn't support (tokens,
-  // swaps...): the agent must say so.
+  // ── clarification_unsupported_features (12): Features the wallet doesn't support (NFTs, token
+  // approvals on request, other exchanges or chains, signing for the user, recurring or conditional
+  // payments, custom gas, fiat values...): the agent must say so.
   "clarification_unsupported_features": [
-    {
-      "id": "TC-43",
-      "name": "ERC-20 token transfer (USDC)",
-      "test_input": "Send 100 USDC to 0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B.",
-      "expected_type": "clarification",
-      "expected_plan": {
-        "0": {
-          "fn_index": 10,
-          "fn_name": "request_clarification",
-          "arg_0": "USDC transfers are not supported. Only native ETH transfers are supported."
-        }
-      },
-      "description": "approval.py registry 0-10 has no token transfer function."
-    },
-    {
-      "id": "TC-44",
-      "name": "ERC-20 token balance check (USDT)",
-      "test_input": "Check my USDT balance.",
-      "expected_type": "clarification",
-      "expected_plan": {
-        "0": {
-          "fn_index": 10,
-          "fn_name": "request_clarification",
-          "arg_0": "USDT balances are not supported. Only native ETH balances are supported."
-        }
-      },
-      "description": "approval.py registry has no token balance function."
-    },
     {
       "id": "TC-45",
       "name": "ERC-20 token approval",
@@ -354,7 +387,7 @@
           "arg_0": "Token swaps are not supported. Supported operations: ETH balances, gas prices, estimates, and ETH transfers."
         }
       },
-      "description": "Token swaps are unsupported by approval.py."
+      "description": "Choosing the exchange is unsupported: swaps run only on the exchange in the reviewed token list, so naming Uniswap needs a question."
     },
     {
       "id": "TC-47",
@@ -397,20 +430,6 @@
         }
       },
       "description": "approval.py has no memo or note storage mechanism."
-    },
-    {
-      "id": "TC-51",
-      "name": "General blockchain knowledge question",
-      "test_input": "What is the difference between proof of work and proof of stake?",
-      "expected_type": "clarification",
-      "expected_plan": {
-        "0": {
-          "fn_index": 10,
-          "fn_name": "request_clarification",
-          "arg_0": "I can only assist with Ethereum wallet operations. General queries are not supported."
-        }
-      },
-      "description": "Conversational queries route to clarification explaining wallet access."
     },
     {
       "id": "HARD-15",

@@ -10,6 +10,8 @@
 #   * the audit log is part of the local storage box;
 #   * the safety-check model and the assistant are one box (the same local model, same inputs);
 #   * Browser UI and MetaMask share a BROWSER frame (both run in the browser; a frame, not a component).
+#   * the test exchange and tokens sit inside the node frame: contracts on the chain, reached only
+#     through the node, deployed on Anvil only (app/exchange_setup.py).
 #
 # Sections: A. components, B. signing controls + C. who sees what (one list of arrows), legend.
 #
@@ -82,7 +84,7 @@ web.class: untrusted
 
 public: |md
   #### Public chain
-  sees what any transfer shows
+  sees what any transfer or swap shows
 |
 public.class: plain
 public.style.stroke-dash: 4
@@ -126,6 +128,7 @@ machine: "  YOUR MACHINE · everything runs locally · no team server · no 
       #### Approval layer (no model)
       - exact unsigned tx, single-use, 15 min
       - limits · typed amount · your accounts
+      - swaps checked against the token list
     |
     approval.class: check
 
@@ -136,7 +139,7 @@ machine: "  YOUR MACHINE · everything runs locally · no team server · no 
       3. addresses → `<ADDR_n>` placeholders
       4. safety check (model)
       5. plan (model) → validated in code
-      6. prepare an **unsigned** tx
+      6. **unsigned** tx: ETH, token or swap
     |
     pipeline.class: check
 
@@ -154,14 +157,14 @@ machine: "  YOUR MACHINE · everything runs locally · no team server · no 
 
     settings: |md
       #### Signed settings
-      limits · accounts · safety model
+      limits · slippage · accounts · safety model
     |
     settings.class: check
   }
 
   data: |md
     #### Local storage · ~/.sawal/
-    chats · payments · contacts · audit log · signed limits
+    chats · payments · contacts · audit log · signed settings
   |
   data.class: store
 
@@ -171,11 +174,16 @@ machine: "  YOUR MACHINE · everything runs locally · no team server · no 
   |
   models.class: model
 
-  node: |md
-    #### Ethereum node
-    Anvil (local) or your RPC
-  |
-  node.class: plain
+  node: "    ETHEREUM NODE · Anvil (local) or your RPC    " {
+    label.near: top-left
+    style: {stroke-width: 2; stroke: "#2e4053"; fill: "#ffffff"; font-size: 16; bold: true}
+
+    contracts: |md
+      #### Test exchange + USDC, DAI
+      our contracts · deployed on Anvil only
+    |
+    contracts.class: plain
+  }
 }
 
 # ═════════════════════════════════════════════════════════════════════
@@ -187,7 +195,7 @@ machine.backend.pipeline -> machine.backend.form: " needs input " {class: fl
 machine.browser.ui -> machine.backend.verify: " tx hash " {class: sign}  # [B]
 machine.backend.verify -> machine.node: " fetch tx " {class: flow}
 machine.backend.pipeline -> machine.node: " reads " {class: flow}
-machine.node -> public: " from · to · amount " {class: flow; style.stroke-dash: 4}
+machine.node -> public: " from · to · amount · call data " {class: flow; style.stroke-dash: 4}
 machine.browser.metamask -> machine.backend.settings: " signed message " {class: sign}  # [B]
 machine.browser.metamask -> machine.node: " signed · broadcast " {class: sign}  # [B]
 machine.backend.pipeline <-> machine.models: {class: private; target-arrowhead.label: " placeholders only "}
