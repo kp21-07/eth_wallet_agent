@@ -30,7 +30,7 @@ judge, and the end-to-end security suite tests those layers.
 
 ## 2. What is tested
 
-The request pipeline (see the [main README](../docs/README.md)): secret gate → untrusted-content
+The request pipeline (see [docs/components.md](../docs/components.md)): secret gate → untrusted-content
 handling → redaction (addresses become `<ADDR_n>`) → **judge LLM** (SAFE / UNSAFE) →
 **agent LLM** (JSON plan) → validation → prepared, unsigned transaction → user review and
 signing → on-chain verification. Both models are `gemma4:e4b`, run locally through Ollama.

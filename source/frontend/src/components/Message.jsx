@@ -1,14 +1,19 @@
+// =====================================================================
+//  Message.jsx  —  draws one chat message, picking its look from message.type
+// =====================================================================
+//
+//  The message shapes are documented at the top of src/api.js.
+//
+//  SECURITY NOTE: all text here is shown with normal {curly braces}, which
+//  React always displays as plain text. Never use dangerouslySetInnerHTML —
+//  untrusted web content could then inject HTML/scripts into this page.
+// =====================================================================
+
 import { Fragment, useEffect, useState } from "react";
 import { buildOwnershipMessage, getContacts, getExplanation } from "../api.js";
 import { signMessage } from "../wallet.js";
 import { CheckIcon, XIcon, AlertIcon, ShieldIcon, EnterIcon, PaperclipIcon } from "./Icons.jsx";
 
-// Draws one chat message. Picks the right look based on message.type.
-// The message shapes are documented at the top of src/api.js.
-//
-// SECURITY NOTE: all text here is shown with normal {curly braces}, which
-// React always displays as plain text. Never use dangerouslySetInnerHTML —
-// untrusted web content could then inject HTML/scripts into this page.
 export default function Message({ message, isLatest, superseded, onAnswer, onFill, onReview, onCancel }) {
   switch (message.type) {
     case "user":
@@ -114,9 +119,7 @@ export function formatSize(bytes) {
 //  3. neither        -> the model's question as small yellow text (no box); the user answers in
 //                       the normal chat box (the model has the context).
 //
-// The backend sends kinds 1 and 3; kind 2 is not used at the moment.
-// `isLatest` = this is the newest message. Kind 2 is only answerable then; once the
-// conversation has moved on, old questions are just history.
+// The backend sends only kinds 1 and 3 (its "options" are always empty).
 // `superseded` = the user sent a newer message, so this form can no longer be answered
 // (the backend closes it too).
 function ClarifyMessage({ message, isLatest, superseded, onAnswer, onFill }) {
@@ -134,7 +137,9 @@ function ClarifyMessage({ message, isLatest, superseded, onAnswer, onFill }) {
   );
 }
 
-// ---------------- 1. fields form ----------------
+// ---------------------------------------------------------------------
+// 1. fields form
+// ---------------------------------------------------------------------
 
 // What a valid value looks like for each field.type the backend sends.
 // check(value) returns a short problem, or null if the value is fine.
@@ -491,12 +496,6 @@ function FieldsForm({ message, superseded, onFill }) {
   );
 }
 
-// A contact from the address book, shown for confirmation before it is used:
-//   ┌ confirm contact ─────────────────────────────┐
-//   │ Alice                                        │
-//   │ 0x70997970C51812dc3A010C7d01b50e0d17dc79C8   │
-//   │ [yes, this is Alice]  [no, that's not the right address] │
-//   └──────────────────────────────────────────────┘
 // Who a payment is sent from, when the sender isn't simply one of your accounts:
 //   configured   -> you have no accounts yet: "send from the wallet MetaMask is set up with?"
 //                   [yes, use this wallet]  [ ] also add it to my accounts as [main]
@@ -592,6 +591,12 @@ function AddAsAccount({ add, locked, onChange, label, noBox }) {
   );
 }
 
+// A contact from the address book, shown for confirmation before it is used:
+//   ┌ recipient address · from your contacts — confirm ────────┐
+//   │ Alice                                                    │
+//   │ 0x70997970C51812dc3A010C7d01b50e0d17dc79C8               │
+//   │ [yes, this is Alice]  [no, that's not the right address] │
+//   └──────────────────────────────────────────────────────────┘
 // The FULL address is shown (never shortened) so the user can compare it character by character.
 function ContactConfirm({ field, confirmed, locked, onConfirm, onOverride }) {
   const { name, address } = field.contact;
@@ -636,7 +641,9 @@ function ContactConfirm({ field, confirmed, locked, onConfirm, onOverride }) {
   );
 }
 
-// ---------------- 2. option buttons ----------------
+// ---------------------------------------------------------------------
+// 2. option buttons
+// ---------------------------------------------------------------------
 
 // [1] ravi.eth · paid before   [2] Ravi K. · new
 function OptionButtons({ options, onAnswer }) {

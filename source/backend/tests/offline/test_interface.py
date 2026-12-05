@@ -20,9 +20,7 @@ def eth(chain):
     return EthInterface(chain)
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                     UNSIGNED TRANSACTIONS                     ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── unsigned transactions ───────────────────────────────────────────────────
 
 def test_prepare_builds_an_unsigned_eip1559_transfer(eth, chain):
     tx = eth.prepare_eth_transaction(ME.lower(), TO.lower(), 10**17)
@@ -54,9 +52,7 @@ def test_wallet_request_hex_encodes_quantities_only(eth):
     assert req["to"] == TO and req["data"] == "0x" and req["chainId"] == 31337   # left as they were
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                             READS                             ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── reads ───────────────────────────────────────────────────────────────────
 
 def test_balance_in_wei_and_plain_eth_string(eth, chain):
     chain.balances[ME.lower()] = 100                                # 100 wei

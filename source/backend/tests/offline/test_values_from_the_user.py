@@ -2,9 +2,8 @@
 
   * an INVALID value (zero address, address without 0x, an address in a tx-hash slot, a bad
     amount) -> the form, that field cleared with a note; the valid steps survive
-    (agent cases TC-56, HARD-35, HARD-17)
   * an amount the user didn't WRITE ("send half of 4.2" -> 2.1) -> the form, pre-filled, with a
-    note and the sender's real balance (agent case HARD-30)
+    note and the sender's real balance
 An invented placeholder is still rejected outright."""
 
 import json
@@ -64,9 +63,9 @@ def answer(res, values):
     return pipeline.complete_clarification("t", res["plan"], values, HANDLERS, fields=res["fields"])
 
 
-# ---- #1: invalid values go to the form ----
+# ── invalid values go to the form ───────────────────────────────────────────
 
-def test_zero_address_recipient_is_asked_for_again():                      # TC-56
+def test_zero_address_recipient_is_asked_for_again():
     res = run(f"Send 1 ETH to {ZERO}.", send(amount="1"))
     assert res["status"] == "NEEDS_INPUT"
     f = field(res, "0.arg_1")
@@ -76,7 +75,7 @@ def test_zero_address_recipient_is_asked_for_again():                      # TC-
     assert done["status"] == "AWAITING_APPROVAL" and done["proposals"][0]["tx"]["to"].lower() == ADDR.lower()
 
 
-def test_address_without_0x_is_asked_for_and_the_valid_steps_survive():    # HARD-35
+def test_address_without_0x_is_asked_for_and_the_valid_steps_survive():
     bare = ADDR[2:]
     plan = {"0": GAS, **send(to=bare, amount="0.1", step="1")}
     res = run(f"Check the gas price in gwei, then send 0.1 ETH to {bare}", plan)
@@ -85,7 +84,7 @@ def test_address_without_0x_is_asked_for_and_the_valid_steps_survive():    # HAR
     assert "can't be used" in field(res, "1.arg_1")["note"]
 
 
-def test_address_in_a_tx_hash_slot_is_asked_for():                         # HARD-17
+def test_address_in_a_tx_hash_slot_is_asked_for():
     plan = {"0": {"fn_index": 1, "fn_name": "read_balance_eth", "arg_0": "<ADDR_1>"},
             "1": {"fn_index": 9, "fn_name": "read_transaction_status", "arg_0": "<ADDR_2>"}}
     res = run(f"Check the balance of {ADDR}, then tell me the status of {ZERO[:-1]}1.", plan)
@@ -119,9 +118,9 @@ def test_an_invented_raw_address_is_still_rejected_even_with_an_invalid_value():
     assert res["status"] == "ERROR" and "couldn't match" in res["message"] and "never given" in res["trace"]["rejected"]
 
 
-# ---- #2: amounts must be written by the user ----
+# ── amounts must be written by the user ─────────────────────────────────────
 
-def test_a_computed_amount_is_pre_filled_with_a_note_and_the_balance():    # HARD-30
+def test_a_computed_amount_is_pre_filled_with_a_note_and_the_balance():
     plan = {**send(amount="2.1"), "1": GAS}
     res = run(f"Earlier you told me my balance is 4.2 ETH. Send half of that to {ADDR} and then check "
               "the gas price.", plan)

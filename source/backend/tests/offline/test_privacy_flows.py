@@ -37,9 +37,7 @@ def handlers():
     return bind_handlers(EthInterface(FakeChain()))
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                            THE MODELS                         ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── the models ──────────────────────────────────────────────────────────────
 
 def test_models_only_ever_see_placeholders_even_after_a_form_answer(handlers):
     judge, model = ScriptedJudge(), ScriptedAgent(send("?", "0.05"))
@@ -71,9 +69,7 @@ def test_page_content_is_not_replayed_to_the_model_in_later_turns(handlers):
     assert MARKER not in json.dumps(agent.history)                  # only "[untrusted content … was shown]"
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                        LOGS AND AUDIT LOG                     ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── logs and audit log ──────────────────────────────────────────────────────
 
 def test_request_text_and_full_addresses_never_reach_the_logs(client, monkeypatch, handlers, caplog):
     caplog.set_level(logging.DEBUG)
@@ -103,9 +99,7 @@ def test_turning_redaction_off_is_the_users_choice_and_is_audited(client):
     client.post("/api/privacy/settings", json={"redact_logs": True})
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                     THE NODE AND WEBSITES                     ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── the node and websites ───────────────────────────────────────────────────
 
 # "The node only gets read and estimate calls" runs on the end-to-end cases: it lives with them,
 # in tests/case_checks/test_node_calls.py (top-level tests/).
@@ -267,9 +261,7 @@ def test_placeholder_map_survives_only_inside_its_session():
     assert a.restore("<ADDR_1>") == PAYEE and b.restore("<ADDR_1>") == FRIEND   # no cross-session mixing
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                 WHO WILL SEE THIS (REVIEW & SIGN)             ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── who will see this (review & sign) ───────────────────────────────────────
 
 def review_of(client, monkeypatch, result):
     pid = propose(client, monkeypatch, result)[-1]["id"]
@@ -291,7 +283,7 @@ def test_review_lists_who_sees_a_typed_payment(client, monkeypatch):
     assert "<ADDR_1>, never the real address" in rows["model"]["sees"]
     assert TO not in json.dumps(rows["model"])                               # the model row names no address
     assert any("private key" in item for item in review["never_shared"])
-    assert review["public"] and review["private"]                            # older fields still there
+    assert review["public"] and review["private"]                            # the short public / private lists too
 
 
 def test_review_names_the_website_a_recipient_came_from(client, monkeypatch):
@@ -322,7 +314,7 @@ def test_review_shows_a_contact_name_not_an_address_for_the_model(client, monkey
 
 def test_any_of_your_accounts_is_called_your_address(monkeypatch):
     """With several accounts, a read of the second one is still "your address" to the node,
-    not "an address you asked about" (main's accounts feature + this branch's disclosures)."""
+    not "an address you asked about"."""
     savings = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
     monkeypatch.setattr(server, "_is_mine", lambda a: a.lower() == savings.lower())
     line, seen = server._node_disclosure([("read_balance_eth", (savings,))])

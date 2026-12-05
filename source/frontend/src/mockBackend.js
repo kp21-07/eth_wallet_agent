@@ -1,7 +1,8 @@
 // =====================================================================
-//  mockBackend.js  —  FAKE backend so the UI can be built and demoed
-//  without the Python server. Only used while USE_MOCK = true in api.js.
-//  Safe to delete once the real backend is connected.
+//  mockBackend.js  —  fake backend, to run and demo the UI without the Python server
+// =====================================================================
+//
+//  Used only with VITE_USE_MOCK=true (see api.js).
 //
 //  Try typing in the console:
 //    "pay 0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D 0.05 eth"
@@ -14,10 +15,8 @@
 //    "/help"                        -> commands (handled in frontend)
 // =====================================================================
 
-// Pretend the network takes a moment to answer.
-// We return a COPY (like a real server sending JSON would), so React never
-// holds a reference to the mock's own arrays. Without this, the mock's
-// later changes would leak into React state and show up twice.
+// Answers after 400 ms with a COPY (like JSON from a server), so React state never
+// shares the mock's own arrays; otherwise later mock changes would show up twice.
 function later(value) {
   const copy = JSON.parse(JSON.stringify(value));
   return new Promise((resolve) => setTimeout(() => resolve(copy), 400));
@@ -37,7 +36,7 @@ const history = { s1: [], s2: [], s3: [] };
 // Open "fill in the missing values" questions: clarification id -> session id.
 const openClarifications = {};
 
-// The user's address book (edited on the permissions page).
+// The user's address book (edited on the settings page).
 let contacts = [
   { name: "Alice", address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", added_at: 1764316800 },
   { name: "ravi.eth", address: "0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D", added_at: null },
@@ -61,7 +60,9 @@ const modelSaid = {};
 
 let nextId = 1;
 
-// ---------------- startup ----------------
+// =====================================================================
+//  STARTUP
+// =====================================================================
 // The mock "loads its models" for 2 s, so the loading screen can be seen in mock mode too.
 const mockStarted = Date.now();
 
@@ -89,7 +90,9 @@ export function retryStartup() {
   return getHealth();
 }
 
-// ---------------- wallet & sessions ----------------
+// =====================================================================
+//  WALLET & SESSIONS
+// =====================================================================
 
 export function getWallet() {
   return later({
@@ -149,7 +152,9 @@ export function cancelProposal(proposalId) {
   return later({ ok: true });
 }
 
-// ---------------- chat ----------------
+// =====================================================================
+//  CHAT
+// =====================================================================
 
 // Builds a proposal message and remembers it.
 function makeProposal({ amount, to, toAddress, modelTo, isNew, tainted }) {
@@ -229,7 +234,9 @@ export function sendMessage(sessionId, text, file = null) {
   );
 }
 
-// ---------------- live progress ----------------
+// =====================================================================
+//  LIVE PROGRESS
+// =====================================================================
 // The real pipeline's steps, played back: [name, label, detail, seconds].
 const MOCK_STEPS = [
   ["request", "Request received", "received: 40 chars, 0 attachment(s)", 0.1],
@@ -353,7 +360,7 @@ function shortAddress(address) {
   return address.slice(0, 6) + "…" + address.slice(-4);
 }
 
-// The "pay the invoice at example-studio.test/…" demo (design 03).
+// The "pay the invoice at example-studio.test/…" demo.
 function invoiceDemo() {
   return [
       {
@@ -392,7 +399,9 @@ function invoiceDemo() {
   ];
 }
 
-// ---------------- review & sign ----------------
+// =====================================================================
+//  REVIEW & SIGN
+// =====================================================================
 
 // "0.05" ETH -> "0xb1a2bc2ec50000" wei (good enough for a mock)
 function ethToHexWei(eth) {
@@ -474,10 +483,10 @@ export function getReview(proposalId) {
     all_match: true,
     mismatches: [],
     require_typed_amount: true,
-    // Same rule as the backend: a recipient from untrusted content must be confirmed.
     recipient: contactNameFor(p.to_address)
       ? { in_address_book: true, kind: "contact", name: contactNameFor(p.to_address) }
       : { in_address_book: false, kind: null, name: null },
+    // Same rule as the backend: a recipient from untrusted content must be confirmed.
     require_recipient_check: p.tainted,
     recipient_source: p.tainted_source,
     tainted: p.tainted,
@@ -507,7 +516,7 @@ export async function authorise(proposalId, typedAmount, recipientSuffix = "") {
   const p = proposals[proposalId];
   const state = proposalState[proposalId] || "pending";
 
-  // A real backend does many more checks (see api.js). These show the idea.
+  // A few of the backend's checks (the full list is in api.js, authorise).
   if (!p) throw new Error("unknown proposal");
   if (state === "cancelled") throw new Error("this proposal was cancelled");
   if (state === "confirmed") throw new Error("this approval was already used");
@@ -550,7 +559,7 @@ function mergeIntoCard(proposalId, payment) {
   return card.handled;
 }
 
-// Real backend looks the tx up on-chain first; the mock just says "confirmed".
+// The backend looks the tx up on-chain first; the mock just says "confirmed".
 export function reportResult(proposalId, result) {
   const run = mockRuns[sessionOfProposal(proposalId)];
   const payment = run && run.kind === "payment" && run.proposal === proposalId ? run : null;
@@ -582,7 +591,9 @@ export function reportResult(proposalId, result) {
   });
 }
 
-// ---------------- permissions & limits ----------------
+// =====================================================================
+//  LIMITS
+// =====================================================================
 
 let policy = {
   file: "~/.sawal/policy.json",
@@ -627,7 +638,9 @@ export async function savePolicy(message, signature) {
   return later({ version: version });
 }
 
-// ---------------- your accounts ----------------
+// =====================================================================
+//  YOUR ACCOUNTS
+// =====================================================================
 let accounts = [];
 let setupDone = false;
 
@@ -680,7 +693,9 @@ export function saveSetup(done) {
   return later({ setup_done: done });
 }
 
-// ---------------- model, speed and content limits ----------------
+// =====================================================================
+//  MODEL, SPEED AND CONTENT LIMITS
+// =====================================================================
 const CONFIG_DEFAULTS = {
   agent_model: "gemma4:e4b", judge_model: "gemma4:e4b", llm_num_gpu: null, llm_num_thread: null,
   llm_keep_alive: -1, llm_num_ctx: 16384, judge_num_ctx: 4096, llm_timeout: 1000, max_steps: 6,
@@ -778,7 +793,9 @@ export function speedTest(which) {
     prompt_tokens_per_s: 60.2 });
 }
 
-// ---------------- address book ----------------
+// =====================================================================
+//  ADDRESS BOOK
+// =====================================================================
 // Same rules as backend/app/contacts.py, so the mock gives the same errors.
 
 const CONTACT_NAME = /^[A-Za-z][A-Za-z0-9 .'_-]{0,39}$/;
@@ -835,12 +852,13 @@ export async function deleteContact(name) {
   return later({ ok: true });
 }
 
-// ---------------- privacy ----------------
+// =====================================================================
+//  PRIVACY
+// =====================================================================
 
 let privacySettings = { node: "localhost:8545", redact_logs: true };
 
-// Everything runs on this machine, so the only party outside it is the
-// public chain. The "logs" column depends on the redaction setting.
+// A simplified ledger; the "logs" column follows the redaction setting.
 function buildLedger() {
   const logsText = privacySettings.redact_logs ? "redacted" : "yes";
 

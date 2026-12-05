@@ -10,16 +10,16 @@ Two kinds of signed message:
     accounts, signed by that account. An account that never signed any uses DEFAULT_ACCOUNT.
   * shared settings ("sawal policy update"): an optional total per 24 h across all accounts, the
     typed-confirmation threshold and the two switches; signed by any of your accounts.
-The older one-wallet message ("sawal policy update" with per_tx / daily in it) is still accepted:
-its amounts become the limits of the account that signed it.
+The one-wallet format ("sawal policy update" with per_tx / daily in it) is also accepted: its
+amounts become the limits of the account that signed it.
 
 only_address_book: a payment is allowed only if its recipient is a saved contact or one of your
 own accounts, looked up again at every check, so removing a contact blocks a pending payment.
 
-Not implemented yet:
-  * block_unlimited_approvals: stored only (kept so saved signed policies stay valid); there is
-    no ERC-20 approve() action, and the settings page hides it (commented out in Settings.jsx)
-  * standing permissions ("grants"): not built, see TODO.md (P1)
+Limitations:
+  * block_unlimited_approvals is stored only (so signed policies stay valid): there is no ERC-20
+    approve() action, and the settings page doesn't show it
+  * no standing permissions ("grants"): every payment is authorised on its own
 """
 
 from __future__ import annotations
@@ -36,9 +36,9 @@ from decimal import Decimal
 from eth_account import Account
 from eth_account.messages import encode_defunct
 
-HEADER = "sawal policy update"           # shared settings (and the old one-wallet format)
+HEADER = "sawal policy update"           # shared settings (and the one-wallet format)
 ACCOUNT_HEADER = "sawal account limits"  # one account's amounts
-# Signed before the project was renamed from "efw": still valid, so nobody has to re-sign.
+# Headers of the project's old name ("efw"): still accepted, so nobody has to re-sign.
 OLD_HEADERS = {HEADER: "efw policy update", ACCOUNT_HEADER: "efw account limits"}
 
 
@@ -49,14 +49,14 @@ ETH_RE = re.compile(r"(0|[1-9][0-9]{0,6})(\.[0-9]{1,18})?")
 ACCOUNT_FIELDS = ("per_tx_max_eth", "daily_max_eth")
 BOOL_FIELDS = ("only_address_book", "block_unlimited_approvals")
 SHARED_FIELDS = ("global_daily_max_eth", "typed_confirm_above_eth", *BOOL_FIELDS)
-ETH_FIELDS = ("per_tx_max_eth", "daily_max_eth", "typed_confirm_above_eth")  # the old format's amounts
+ETH_FIELDS = ("per_tx_max_eth", "daily_max_eth", "typed_confirm_above_eth")  # the one-wallet format's amounts
 LEGACY_FIELDS = (*ETH_FIELDS, *BOOL_FIELDS)
 
 DEFAULT_ACCOUNT = {"per_tx_max_eth": "0.10", "daily_max_eth": "0.25"}
 DEFAULT_SHARED = {"global_daily_max_eth": None,  # None = no total across accounts
                   "typed_confirm_above_eth": "0.01", "only_address_book": False,
                   "block_unlimited_approvals": True}
-# One account's full view in the old shape (the primary's, see PolicyStore.limits).
+# One account's full view in the one-wallet shape (the primary's, see PolicyStore.limits).
 DEFAULT_LIMITS = {**DEFAULT_ACCOUNT, "typed_confirm_above_eth": "0.01",
                   "only_address_book": False, "block_unlimited_approvals": True}
 
@@ -132,7 +132,7 @@ class PolicyStore:
         if self.path:
             self._load()
 
-    # <----- [ Who may sign, which account is meant ] ----->
+    # ── who may sign, which account is meant ────────────────────────────────
 
     def _may_sign(self, address: str) -> bool:
         if self.is_owner is not None:
@@ -148,7 +148,7 @@ class PolicyStore:
             acct = self._accounts.get(str(address or self._default()).lower())
             return (dict(acct.limits), acct.version) if acct else (dict(DEFAULT_ACCOUNT), 1)
 
-    # The old one-account view (tests, older code): the default account's amounts + shared.
+    # The one-account view (tests, as_response): the default account's amounts + shared.
     @property
     def limits(self) -> dict:
         acct, _ = self.account_limits(None)
@@ -173,7 +173,7 @@ class PolicyStore:
                 "limits": self.limits, "shared": shared, "accounts": accounts,
                 "default_account_limits": dict(DEFAULT_ACCOUNT), "enforced": True}
 
-    # <----- [ Checking a signed message ] ----->
+    # ── checking a signed message ───────────────────────────────────────────
 
     @staticmethod
     def _signer(message: str, signature: str) -> str:
@@ -292,7 +292,7 @@ class PolicyStore:
         except (OSError, json.JSONDecodeError) as e:
             self.load_error = f"policy file unreadable ({e.__class__.__name__}) — using defaults"
             return
-        if isinstance(saved, dict) and "message" in saved:  # the old one-wallet file
+        if isinstance(saved, dict) and "message" in saved:  # a one-wallet file (single message)
             saved = {"legacy": saved}
         if not isinstance(saved, dict):
             self.load_error = "policy file rejected (not a JSON object) — using defaults"
@@ -321,7 +321,7 @@ class PolicyStore:
     # Returns proposal-check rows ({"name", "ok"}): a failed limit shows as a red row on the card.
     # spent_wei = value the SENDING account already committed in the spending window;
     # spent_all_wei = the same across all accounts (for the optional total).
-    # known_for(address) -> a saved contact's or your own account's name, or None; without it
+    # contact_for(address) -> a saved contact's or your own account's name, or None; without it
     # (or a recipient) the address-book rule fails closed.
 
     def check(self, value_wei: int, spent_wei: int, recipient: str | None = None,

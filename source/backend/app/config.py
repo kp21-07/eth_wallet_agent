@@ -18,7 +18,7 @@ def _keep_alive(value: str) -> int | str:
     return int(value) if value.lstrip("-").isdigit() else value
 
 
-# The project was called "efw" before it became SAWAL; its data folder was ~/.efw/.
+# Data folder; ~/.efw/ is the folder of the project's old name ("efw"), moved over once.
 OLD_DATA_DIR, DATA_DIR = "~/.efw", "~/.sawal"
 
 
@@ -47,11 +47,11 @@ def _num_gpu(value: str) -> int | None:
 
 @dataclass(frozen=True)
 class _Config:
-    # <----- [ Local LLMs (Ollama) ] ----->
+    # ── local LLMs (Ollama) ─────────────────────────────────────────────────
     ollama_url: str = _env("OLLAMA_URL", "http://localhost:11434")
     agent_model: str = _env("AGENT_MODEL", "gemma4:e4b")
-    # Same model as the agent, so only one copy is in RAM. On the judge test set (CPU) gemma4:e4b
-    # blocked 0/59 legitimate requests (llama3.2: 47/79) and caught 58/61 attacks.
+    # Same model as the agent, so only one copy is in RAM. Chosen over llama3.2 by measurement
+    # (tests/results/judge_model_comparison/).
     judge_model: str = _env("JUDGE_MODEL", "gemma4:e4b")
     llm_timeout: float = float(_env("LLM_TIMEOUT", "1000"))  # a cold prompt is slow on CPU
     # The agent prompt alone is ~8k tokens; a smaller context would silently truncate it.
@@ -66,7 +66,7 @@ class _Config:
     # CPU threads for the model. "auto" = Ollama decides (usually the number of physical cores).
     llm_num_thread: int | None = _num_gpu(_env("LLM_NUM_THREAD", "auto"))
 
-    # <----- [ Ethereum ] ----->
+    # ── Ethereum ────────────────────────────────────────────────────────────
     # Which chain the app uses: "anvil" (the local node at RPC_URL) or "sepolia" (the public testnet,
     # at SEPOLIA_RPC_URL). A fixed list (networks.py), changeable on the settings page.
     network: str = _env("NETWORK", "anvil")
@@ -78,7 +78,7 @@ class _Config:
     sepolia_rpc_url: str = _env("SEPOLIA_RPC_URL", "https://ethereum-sepolia-rpc.publicnode.com")
     # The user's wallet ADDRESS (default: anvil account #0). Never a key.
     active_wallet: str = _env("ACTIVE_WALLET", "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
-    # How long /result waits for the signed tx to be mined.
+    # How long POST /api/proposals/{pid}/result waits for the signed tx to be mined.
     receipt_timeout: float = float(_env("RECEIPT_TIMEOUT", "60"))
     # Wallet-signed spending policy. POLICY_FILE="" keeps it in memory only.
     policy_file: str = os.path.expanduser(_env("POLICY_FILE", "~/.sawal/policy.json"))
@@ -89,16 +89,16 @@ class _Config:
     allowed_hosts: tuple = tuple(h.strip() for h in _env("ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",")
                                  if h.strip())
 
-    # <----- [ Agent ] ----->
+    # ── agent ───────────────────────────────────────────────────────────────
     max_steps: int = int(_env("MAX_STEPS", "6"))
     max_history_turns: int = int(_env("MAX_HISTORY_TURNS", "3"))  # user+assistant pairs
 
-    # <----- [ Untrusted external content ] ----->
+    # ── untrusted external content ──────────────────────────────────────────
     fetch_timeout: float = float(_env("FETCH_TIMEOUT", "5"))
     fetch_max_bytes: int = int(_env("FETCH_MAX_BYTES", str(200_000)))
     fetch_max_chars: int = int(_env("FETCH_MAX_CHARS", "6000"))
     fetch_user_agent: str = "eth-access-layer/0.1"
-    # Local demos only (e.g. localhost:8090 for demo/invoice.html): these host[:port] pairs
+    # Local demos only (e.g. localhost:8090 for source/backend/demo/invoice.html): these host[:port] pairs
     # skip the private-address block.
     fetch_allow_hosts: tuple = tuple(h for h in _env("FETCH_ALLOW_HOSTS", "").split(",") if h)
     # Uploaded files (one per message, untrusted like a web page; cut to fetch_max_chars).

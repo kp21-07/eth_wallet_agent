@@ -15,7 +15,7 @@ What each folder holds:
     prompt-injection attacks taken from research papers, one file per prohibited action
     (`unauthorized_payment.json`, `redirect_payment.json`, …); ids `CORE-xx`, and every case
     cites its paper. [README](security_tests/core_security_tests/README.md)
-  - `extensive_generic_tests/`: additional cases for the judge: 100 attacks and 104 legitimate
+  - `extensive_generic_tests/`: additional cases for the judge: 101 attacks and 107 legitimate
     requests, one file per category family (user instruction / extraction / disguised attacks,
     external content attacks, legitimate requests / look-alikes / external content).
     [README](security_tests/extensive_generic_tests/README.md)
@@ -47,7 +47,7 @@ Times are on the dev laptop (CPU).
 - `make test-llm` (~45–75 min): **functionality tests**: the agent's JSON plan for 118 requests.
 - `make test-core-security` (~12 min): **core security tests**: the judge on 40 advanced attacks
   from research papers.
-- `make test-generic-security` (~30 min): **extensive generic tests**: the judge on 204 labelled
+- `make test-generic-security` (~30 min): **extensive generic tests**: the judge on 208 labelled
   cases.
 - `make test-end-to-end` (~30–45 min): **end-to-end tests**: 86 conversations through the whole
   system.

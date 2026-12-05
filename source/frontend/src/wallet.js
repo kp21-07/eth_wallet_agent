@@ -1,5 +1,5 @@
 // =====================================================================
-//  wallet.js  —  talks to MetaMask (the browser extension) directly.
+//  wallet.js  —  talks to MetaMask (the browser extension) directly
 // =====================================================================
 //
 //  MetaMask shows its own confirmation popup, signs with the user's key,
@@ -8,10 +8,11 @@
 //
 //  What we ask MetaMask to do:
 //    sendWithMetaMask(tx)        -> sign + send a transaction (review & sign)
-//    signMessage(text, address)  -> sign a text message (saving the policy)
+//    signMessage(text, address)  -> sign a text message (policy, limits, account proof, judge model)
 //    switchNetwork(chainId, url) -> move to the app's network (settings → network)
+//    currentAccount()            -> the selected account ("add an account")
 //
-//  While USE_MOCK is true (see api.js), no MetaMask is needed: we return
+//  In mock mode (VITE_USE_MOCK=true, see api.js) no MetaMask is needed: we return
 //  fake hashes / signatures so the screens can be demoed.
 // =====================================================================
 
@@ -44,7 +45,7 @@ async function getAccount(expectedAddress) {
   return account;
 }
 
-// The account MetaMask is on right now (asks to connect the first time). Used to fill in
+// The account MetaMask is on right now (asks to connect the first time). Fills in
 // "add an account" with one click.
 export async function currentAccount() {
   if (USE_MOCK) return "0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D";
@@ -126,7 +127,7 @@ export async function sendWithMetaMask(tx) {
 // ---------------------------------------------------------------------
 // Asks MetaMask to sign a plain text message (EIP-191 "personal_sign").
 // This does NOT send anything to the chain and costs no gas.
-// The backend can check the signature came from the user's wallet.
+// The backend recovers the signer to check it is one of the user's accounts.
 // Returns the signature ("0x" + 130 hex chars).
 // ---------------------------------------------------------------------
 export async function signMessage(message, expectedAddress) {

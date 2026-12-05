@@ -18,9 +18,9 @@ from enum import Enum
 class ArgType(str, Enum):
     ADDRESS = "address"        # 0x + 40 hex (or <ADDR_n> placeholder / $ACTIVE_WALLET)
     TX_HASH = "tx_hash"        # 0x + 64 hex (or <TX_n> placeholder)
-    ETH_AMOUNT = "amount_eth"  # plain decimal string, converted to int wei
-    TX_REF = "transaction"     # "$OUT_n" pointing to an earlier PREPARE step
-    TEXT = "text"              # free text (clarification question only)
+    ETH_AMOUNT = "amount_eth"  # decimal ETH string, "<n> <unit>" or <AMT_n>; converted to int wei
+    TX_REF = "transaction"     # "$OUT_n" pointing to an earlier PREPARE or DRAFT step
+    TEXT = "text"              # free text (clarification / explanation question only)
 
 
 class Kind(str, Enum):
@@ -37,7 +37,7 @@ class FunctionSpec:
     name: str
     args: tuple[tuple[str, ArgType], ...]
     kind: Kind
-    handler: str | None  # EthInterface method name (None for CLARIFY)
+    handler: str | None  # EthInterface method name (None for CLARIFY / EXPLAIN)
     description: str
     arg_notes: dict[str, str] | None = None  # extra hint per arg for the prompt
 

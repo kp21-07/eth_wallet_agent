@@ -1,3 +1,5 @@
+"""Shared setup for the offline tests: no real data files, an allowed test host, common fixtures."""
+
 import os
 
 # Keep tests away from the real ~/.sawal/policy.json. Must be set before app.config is imported.

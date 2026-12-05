@@ -1,4 +1,4 @@
-# The tests judges look for: the live stages with the real models, the test cases, the results.
+# Live test stages with the real models, their test cases and results.
 # (The code's own unit tests are in source/: cd source && make unit-tests.)
 # Run from this folder (make <target>) or from the repo root (make -C tests <target>).
 #
@@ -16,7 +16,7 @@
 # The live targets need Ollama running with the configured model (gemma4:e4b). Full runs write
 # results/<suite>/results.md + .json, and results.md + .json here (every suite + every failure).
 # Partial runs save nothing:
-#   ONLY=TC-19,HARD-03   CATEGORY=multilingual   PROMPT=app/sysprompts/try.txt (functionality only)
+#   ONLY=TC-19,HARD-03   CATEGORY=multilingual   PROMPT=<prompt file> (functionality only)
 #
 # Older target names still work: test-judge = test-generic-security, test-overall / make_overall =
 # test-core-security, test-security = test-end-to-end.
@@ -46,7 +46,7 @@ help:
 	@echo "  make test-end-to-end        - end-to-end tests: 86 conversations through the whole system"
 	@echo "  make tests-quick            - case checks: case files well formed, end-to-end cases replayed with scripted models (seconds, no models)"
 	@echo "  make test-offline           - case checks + the code's unit tests (no models; run before pushing)"
-	@echo "  Partial runs (nothing saved): ONLY=TC-19,HARD-03  CATEGORY=multilingual  PROMPT=app/sysprompts/try.txt"
+	@echo "  Partial runs (nothing saved): ONLY=TC-19,HARD-03  CATEGORY=multilingual  PROMPT=<prompt file>"
 	@echo "  Older names: test-judge, test-overall, make_overall, test-security"
 
 tests:
@@ -74,7 +74,7 @@ test-offline: tests-quick unit-tests
 unit-tests:
 	$(MAKE) -C $(ROOT)/source unit-tests
 
-# Older names (used in notes and the submission plan).
+# Older names.
 test-judge: test-generic-security
 test-overall: test-core-security
 make_overall: test-core-security

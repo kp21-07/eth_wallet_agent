@@ -14,9 +14,7 @@ from tests.offline.test_server import TO, TXH, _authorised, awaiting, chain_retu
 FROM = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                         WALLET AND NODE                       ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── wallet and node ─────────────────────────────────────────────────────────
 
 def test_wallet_info_with_node_online(client, monkeypatch):
     monkeypatch.setattr(server, "eth", EthInterface(FakeChain()))
@@ -34,9 +32,7 @@ def test_wallet_info_with_node_offline_does_not_crash(client, monkeypatch):
     assert body["network"] == "node offline" and body["balance"] == "?"
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                        UNKNOWN / BAD INPUT                    ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── unknown / bad input ─────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("method,path,body", [
     ("get", "/api/proposals/nope/review", None),
@@ -68,9 +64,7 @@ def test_new_session_gets_a_fresh_id_and_empty_history(client):
     assert s["id"] == "s2" and client.get(f"/api/sessions/{s['id']}/messages").json() == []
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                    AUTHORISE: CHAIN AND EXPIRY                ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── authorise: chain and expiry ─────────────────────────────────────────────
 
 def test_authorise_refused_when_node_is_on_another_chain(client, monkeypatch):
     pid = propose(client, monkeypatch, awaiting())[-1]["id"]
@@ -91,9 +85,7 @@ def test_expired_proposal_is_refused_and_closed(client, monkeypatch):
     assert client.get("/api/sessions/s1/messages").json()[-1]["status"] == "cancelled"
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                        RESULT (AFTER SIGNING)                 ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── result (after signing) ──────────────────────────────────────────────────
 
 def test_result_before_authorising_is_refused(client, monkeypatch):
     pid = propose(client, monkeypatch, awaiting())[-1]["id"]
@@ -132,13 +124,10 @@ def test_a_confirmed_payment_cannot_be_cancelled(client, monkeypatch):
     assert r.status_code == 409 and server.store.get(pid).status == "confirmed"
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                    NO GRANTS, PRIVACY, POLICY                 ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── no grants, privacy, policy ──────────────────────────────────────────────
 
 def test_there_is_no_grants_api(client):
-    # Standing permissions were removed until they are built properly (TODO.md, P1): nothing
-    # can create, list or use one.
+    # There are no standing permissions: nothing can create, list or use one.
     assert client.get("/api/grants").status_code == 404
     assert client.post("/api/grants/g1/revoke").status_code in (404, 405)
     assert client.post("/api/grants/requests/r1/approve").status_code in (404, 405)

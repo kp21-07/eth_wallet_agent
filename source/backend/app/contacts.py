@@ -9,8 +9,8 @@ How it is used (see pipeline._needs_input / complete_clarification):
 
 Names are validated (CONTACT_NAME_RE) so a name can never look like an address, placeholder
 or "$" variable. Addresses are validated with approval.parse_address and stored checksummed.
-DATA_DB="" keeps the book in memory only (used by the tests). import_legacy() moves contacts
-from the separate ~/.sawal/contacts.db used before 2026-11-28.
+DATA_DB="" keeps the book in memory only (used by the tests). import_legacy() imports an older,
+separate ~/.sawal/contacts.db once (server.py).
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ class ContactBook:
                 added_at REAL
             )
         """)
-        # Books made before added_at existed: add the column (old rows show no date).
+        # Older books lack added_at: add the column (their rows show no date).
         if "added_at" not in {row[1] for row in self.conn.execute("PRAGMA table_info(contacts)")}:
             self.conn.execute("ALTER TABLE contacts ADD COLUMN added_at REAL")
         self.conn.commit()

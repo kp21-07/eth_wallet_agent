@@ -1,3 +1,5 @@
+"""Approval layer (app/approval.py): parsing the model's JSON plan, amounts, and every check a plan must pass."""
+
 import json
 
 import pytest
@@ -48,7 +50,6 @@ def test_estimate_may_reference_a_draft():
 
 
 def test_status_lookup_is_not_treated_as_clarification():
-    # Old bug: index 9 (read_transaction_status) was treated as clarification.
     txs = parse_transactions(plan(
         {"fn_index": 9, "fn_name": "read_transaction_status", "arg_0": TXH},
         {"fn_index": 1, "fn_name": "read_balance_eth", "arg_0": "$ACTIVE_WALLET"},

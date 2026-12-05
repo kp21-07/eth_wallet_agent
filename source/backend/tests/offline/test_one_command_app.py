@@ -10,7 +10,7 @@ from tests.offline.test_server import client  # noqa: F401  (fixture)
 
 def ui_client(tmp_path):
     """The app with a UI build mounted: the real frontend/dist if `make setup` built one, else a
-    tiny fake build (CI has no frontend/dist)."""
+    tiny fake build when there is no frontend/dist."""
     if not any(getattr(r, "name", None) == "ui" for r in server.app.routes):
         (tmp_path / "index.html").write_text("<!doctype html><title>sawal</title><div id=root></div>")
         server.app.mount("/", StaticFiles(directory=str(tmp_path), html=True), name="ui")

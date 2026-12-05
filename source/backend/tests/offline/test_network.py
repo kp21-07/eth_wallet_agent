@@ -58,7 +58,7 @@ def everything_shown(client) -> str:
                        server.audit_log.entries()])
 
 
-# ---- the list ----
+# ── the list ────────────────────────────────────────────────────────────────
 
 def test_only_anvil_and_sepolia_can_be_chosen(api):
     client, _, _ = api
@@ -81,7 +81,7 @@ def test_an_unsupported_network_in_the_environment_falls_back_to_anvil(tmp_path)
         object.__setattr__(DEFAULTS, "network", old)
 
 
-# ---- switching ----
+# ── switching ───────────────────────────────────────────────────────────────
 
 def test_switching_connects_to_the_new_node_and_survives_a_restart(api, tmp_path):
     client, rc, _ = api
@@ -132,7 +132,7 @@ def test_reset_goes_back_to_anvil_and_reconnects(api):
     assert Config.network == "anvil" and server.w3.provider.endpoint_uri == DEFAULTS.rpc_url
 
 
-# ---- the API key ----
+# ── the API key ─────────────────────────────────────────────────────────────
 
 def test_the_api_key_is_never_shown_only_the_host(api):
     client, _, nodes = api
@@ -151,7 +151,7 @@ def test_safe_url_keeps_scheme_host_and_port_only():
     assert safe_url("not a url") == "(invalid URL)"
 
 
-# ---- limits and waiting, per network ----
+# ── limits and waiting, per network ─────────────────────────────────────────
 
 def test_the_daily_limit_counts_each_network_separately():
     store = ProposalStore()

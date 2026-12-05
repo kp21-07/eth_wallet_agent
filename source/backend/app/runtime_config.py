@@ -1,4 +1,4 @@
-"""Settings the user can change on the settings page ("Model & speed", "Content limits").
+"""Settings the user can change on the settings page ("Model & speed", "Pages and files", "Network").
 
 config.py reads every value from the environment once, at startup. This module lets a few of
 them be changed while the app runs: a change is saved in the local database (table `settings`)
@@ -34,12 +34,12 @@ log = logging.getLogger(__name__)
 
 DEFAULTS = _Config()  # the values from the environment (or config.py's defaults)
 JUDGE_HEADER = "sawal judge model"
-OLD_JUDGE_HEADER = "efw judge model"  # signed before the rename: still valid
+OLD_JUDGE_HEADER = "efw judge model"  # the project's old name: still accepted
 SETTING_KEY = "config_overrides"
 JUDGE_KEY = "judge_model_signed"
 
-# Rough size of the agent's system prompt (~24k characters ≈ 7.3k tokens) plus room for chat history
-# and the reply. Page / file text has to fit in what is left of the context (so 8k no longer fits).
+# Rough size of the agent's system prompt (~27k characters with the function list, ~8k tokens) plus
+# room for chat history and the reply. Page / file text has to fit in what is left of the context.
 AGENT_RESERVED_TOKENS = 9000
 # The judge's prompt is ~4k characters (~1.2k tokens), plus the user's message and its answer.
 JUDGE_RESERVED_TOKENS = 2000
@@ -75,7 +75,7 @@ class Field:
 
 
 FIELDS: dict[str, Field] = {
-    # ---- model & speed ----
+    # ── model & speed ───────────────────────────────────────────────────────
     "agent_model": Field("model", "Assistant model", "",
                          "model"),
     "judge_model": Field("model", "Safety-check model",
@@ -99,14 +99,14 @@ FIELDS: dict[str, Field] = {
     "max_steps": Field("model", "Max steps per plan", "", "int",
                        1, 10),
     "max_history_turns": Field("model", "Chat memory", "earlier messages the assistant sees", "int", 0, 10, unit="turns"),
-    # ---- content limits ----
+    # ── content limits ──────────────────────────────────────────────────────
     "upload_max_bytes": Field("content", "Max upload size", "", "int",
                               10_000, 5_000_000, unit="bytes"),
     "fetch_max_chars": Field("content", "Page / file text read",
                              "", "int", 1000, 30_000, unit="characters"),
     "fetch_timeout": Field("content", "Page fetch timeout", "", "float", 1, 30, unit="s"),
     "receipt_timeout": Field("content", "Wait for confirmation", "", "float", 10, 600, unit="s"),
-    # ---- network ----
+    # ── network ─────────────────────────────────────────────────────────────
     "network": Field("network", "Network", "Sepolia is reached through a remote node, which sees your IP address "
                      "and the addresses you use", "choice",
                      choices=tuple((n.key, n.label) for n in CHAINS.values())),
@@ -182,7 +182,7 @@ class RuntimeConfig:
         self._memory: dict[str, Any] = {}        # used when the database is disabled
         self.load()
 
-    # ---- storage ----
+    # ── storage ─────────────────────────────────────────────────────────────
     def _get(self, key, default=None):
         return self.db.get_setting(key, default) if self.db.enabled else self._memory.get(key, default)
 
@@ -233,7 +233,7 @@ class RuntimeConfig:
         # The node in use is the chosen network's (its URL comes from the environment, not the page).
         object.__setattr__(self.config, "rpc_url", node_url(self.config.network, DEFAULTS))
 
-    # ---- changes ----
+    # ── changes ─────────────────────────────────────────────────────────────
     def update(self, values: dict, installed: list[str] | None = None) -> list[str]:
         """Unsigned changes. Returns ["name: old → new", ...]. `installed` = models Ollama has."""
         new = dict(self.overrides)
@@ -288,7 +288,7 @@ class RuntimeConfig:
             raise ConfigError(f"version must be {self.judge_version + 1} (settings changed meanwhile? reload)", 409)
         return {"version": version, "model": model, "message": message, "signature": signature, "signer": signer}
 
-    # ---- for GET /api/config ----
+    # ── for GET /api/config ─────────────────────────────────────────────────
     def as_response(self) -> dict:
         values = self.effective()
         return {

@@ -1,3 +1,25 @@
+// =====================================================================
+//  ModelSettings.jsx  —  model, content, network and connection sections of the settings page
+// =====================================================================
+//
+//    MODEL & SPEED
+//    ┌──────────────────────────────────────────────────────────────────────┐
+//    │ loaded: gemma4:e4b · 9.6 GB · CPU     [refresh] [load now] [test speed] │
+//    │ Assistant model ................................ [ gemma4:e4b ▾ ]   │
+//    │ Safety-check model ............................. [ gemma4:e4b ▾ ]   │
+//    │                                         [save · sign in MetaMask]   │
+//    │ Run on / CPU threads / keep loaded / context / timeout / steps / memory │
+//    └──────────────────────────────────────────────────────────────────────┘
+//    PAGES AND FILES  (upload size, page text read, timeouts)
+//    NETWORK          (anvil / sepolia from a fixed list; MetaMask is asked to follow)
+//    [save 2 changes] [undo]                                [reset to defaults]
+//    CONNECTION       (read-only: set in the environment)
+//
+//  The backend (runtime_config.py) checks every value again and has the list of what can change.
+//  The safety-check model is signed like the spending limits; everything else is a plain save.
+//  A change applies from the next request; a "reloads" field makes Ollama reload the model once.
+// =====================================================================
+
 import { useEffect, useState } from "react";
 import {
   getConfig,
@@ -14,24 +36,6 @@ import { AlertIcon } from "./Icons.jsx";
 import { Status, Box, boxed, Section, Hint } from "./Fields.jsx";
 import { formatSize } from "./Message.jsx";
 
-// "Model & speed" and "Content limits" sections of the settings page.
-//
-//   MODEL & SPEED
-//   ┌──────────────────────────────────────────────────────────────────┐
-//   │ Ollama: gemma4:e4b · 9.6 GB · CPU          [refresh] [load now] [test speed] │
-//   │ Assistant model ............................ [ gemma4:e4b ▾ ]   │
-//   │ Safety-check model ......... [ gemma4:e4b ▾ ] [sign in MetaMask] │
-//   │ Run on / CPU threads / keep loaded / context / timeout / steps / memory │
-//   ├──────────────────────────────────────────────────────────────────┤
-//   │ [save] [undo]                                     [reset to defaults] │
-//   └──────────────────────────────────────────────────────────────────┘
-//   CONTENT LIMITS   (upload size, page text read, timeouts — same save button)
-//   NETWORK          (anvil / sepolia from a fixed list; MetaMask is asked to follow)
-//   CONNECTION       (read-only: set in the environment)
-//
-// The backend (runtime_config.py) checks every value again and has the list of what can change.
-// The safety-check model is signed like the spending limits; everything else is a plain save.
-// A change applies from the next request; a "reloads" field makes Ollama reload the model once.
 export default function ModelSettings({ signer }) {
   const [config, setConfig] = useState(null);
   const [draft, setDraft] = useState({}); // unsaved changes: { field: value }
@@ -441,7 +445,9 @@ function Warning({ text }) {
   );
 }
 
-// ---- helpers ----
+// ---------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------
 function same(a, b) {
   return String(a) === String(b);
 }

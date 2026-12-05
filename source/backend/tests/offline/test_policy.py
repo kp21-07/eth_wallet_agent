@@ -32,9 +32,7 @@ def store():
     return PolicyStore(owner=OWNER.address)
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                     SIGNATURES AND VERSIONS                   ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── signatures and versions ─────────────────────────────────────────────────
 
 def test_defaults_before_any_update(store):
     assert store.version == 1 and store.limits == DEFAULT_LIMITS
@@ -95,9 +93,7 @@ def test_garbage_signature_is_refused(store):
         store.update(message(2), "0x1234")
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                          LIMITS FORMAT                        ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── limits format ───────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("change", [
     {"per_tx_max_eth": 0.5},                                       # number, not a string
@@ -126,9 +122,7 @@ def test_eth_to_wei_is_exact():
     assert eth_to_wei("0") == 0
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                           ENFORCEMENT                         ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── enforcement ─────────────────────────────────────────────────────────────
 
 def failed(store, value_wei, spent_wei=0):
     return [c["name"] for c in store.check(value_wei, spent_wei) if not c["ok"]]
@@ -169,9 +163,7 @@ def test_typed_confirmation_only_above_the_threshold(store):
     assert store.requires_typed_confirm(threshold + 1) is True
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                           PERSISTENCE                         ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── persistence ─────────────────────────────────────────────────────────────
 
 def test_saved_policy_is_reloaded_and_reverified(tmp_path):
     path = str(tmp_path / "policy.json")

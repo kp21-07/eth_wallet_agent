@@ -1,6 +1,6 @@
 # Unit tests (offline)
 
-The code's own tests: no models, no node, no network; seconds. What CI runs.
+The code's own tests: no models, no node, no network; seconds.
 
 ```bash
 cd source && make unit-tests        # = cd source/backend && uv run pytest -q

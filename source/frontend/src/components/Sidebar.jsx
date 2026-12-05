@@ -1,14 +1,18 @@
+// =====================================================================
+//  Sidebar.jsx  —  left column: the list of chats and the new-chat button
+// =====================================================================
+//
+//  Each chat has a rename and a delete icon (shown on hover, and always on the open chat).
+//  Rename: the pencil or a double-click on the name; Enter or clicking away saves, Escape cancels.
+//  Delete asks first.
+//  Drag the right edge to resize it. The arrow next to SESSIONS folds it to a thin strip (an
+//  arrow to unfold, "+" for a new chat); open / folded is remembered in this browser.
+//  Deleting removes the chat's messages; its payments stay in the history (privacy page).
+//  A pulsing dot marks a chat that is still working on a request (`busy`: id -> true).
+// =====================================================================
+
 import { useRef, useState } from "react";
 import { ChevronIcon, Dot, PencilIcon, TrashIcon } from "./Icons.jsx";
-
-// Left column: list of chat sessions + "new" button.
-// Each chat has a rename and a delete icon (shown on hover, and always on the open chat).
-// Rename: the pencil or a double-click on the name; Enter or clicking away saves, Escape cancels.
-// Delete asks first.
-// Drag the right edge to resize it. The arrow next to SESSIONS folds it to a thin strip (with
-// "open" and "+ new chat"); open / folded is remembered in this browser.
-// Deleting removes the chat's messages; its payments stay in the history (privacy page).
-// A pulsing dot marks a chat that is still working on a request (`busy`: id -> true).
 
 const MIN_WIDTH = 140;
 const MAX_WIDTH = 400;

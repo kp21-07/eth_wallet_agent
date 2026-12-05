@@ -120,7 +120,7 @@ def test_unknown_chat(monkeypatch, dbfile):
     assert c.delete("/api/sessions/s99").status_code == 404
 
 
-# ── from main's version of these tests ──────────────────────────────────────
+# ── limits, busy chats and other chats ──────────────────────────────────────
 
 def test_confirmed_payments_still_count_towards_the_daily_limit(monkeypatch, dbfile):
     c = boot(monkeypatch, dbfile, fixed(awaiting()))                   # default limit: 0.25 ETH per day

@@ -1,6 +1,6 @@
 """HTTP API for the React frontend (contract: frontend/src/api.js).
 
-    cd backend && uv run uvicorn app.server:app --port 8000
+    cd source/backend && uv run uvicorn app.server:app --port 8000   (= make -C source run-server)
 
 The server never signs. It runs the pipeline, stores proposals (exact unsigned txs), re-checks
 them when the user authorises, and verifies the tx the wallet broadcast against what was authorised.
@@ -75,7 +75,7 @@ def _take_node_calls() -> list[tuple[str, tuple]]:
 def _recording(bound: dict) -> dict:
     def wrap(name, fn):
         def call(*args):
-            _node_record.__dict__.setdefault("calls", []).append((name, args))  # before: sent even if it fails
+            _node_record.__dict__.setdefault("calls", []).append((name, args))  # recorded first: the node sees the call even if it fails
             return fn(*args)
         return call
     return {i: wrap(BY_INDEX[i].name, fn) for i, fn in bound.items()}
@@ -103,7 +103,7 @@ audit_log = AuditLog(db)
 # Local contact book (name -> address), a table in the same local database. The model only
 # ever sees the names the user types.
 contacts = ContactBook(Config.data_db or None)
-LEGACY_CONTACTS = os.path.expanduser("~/.sawal/contacts.db")  # separate file used before 2026-11-28
+LEGACY_CONTACTS = os.path.expanduser("~/.sawal/contacts.db")  # older separate contacts file, imported once
 if Config.data_db and (imported := contacts.import_legacy(LEGACY_CONTACTS)):
     log.info("imported %d contact(s) from %s (kept as %s.imported)", imported, LEGACY_CONTACTS, LEGACY_CONTACTS)
 # Your accounts (the addresses you send from), in the same file. Names are unique across both
@@ -187,7 +187,7 @@ def warm_up_models(report=None) -> bool:
     (`report(name, label, state)` is told about each, for the loading screen):
       load   the assistant's model into memory (seconds to a minute)
       judge  the safety check reads its instructions (also loads its model if it is a different one)
-      agent  the assistant reads its instructions: ~5k tokens, a few minutes on a CPU after the
+      agent  the assistant reads its instructions: thousands of tokens, minutes on a CPU after the
              model was unloaded, under a second when they are still cached
     When judge and agent share a model (the default), Ollama keeps one copy in RAM. The load step
     sends the same options as later calls, so Ollama doesn't load the model a second time."""
@@ -788,7 +788,7 @@ def get_wallet():
         "address": default_sender(),
         "account_name": (accounts.primary() or {}).get("name"),
         "balance": balance,
-        "model": f"{Config.agent_model} (local) · judge {Config.judge_model}",  # older UIs
+        "model": f"{Config.agent_model} (local) · judge {Config.judge_model}",  # combined label; the UI reads the two fields below
         "agent_model": Config.agent_model,
         "judge_model": Config.judge_model,
         "models_local": _is_local(Config.ollama_url),  # False if OLLAMA_URL points to another machine
@@ -1158,7 +1158,7 @@ def _disclosures(p) -> dict:
                              "contact names and notes (never on-chain)"]}
 
 
-# ── what signing does, in plain words ("explain" on the proposal card) ────
+# ── what signing does, in plain words ("explain" on the proposal card) ──────
 # Built from the stored transaction with a fixed template, never by a model: it can't say anything
 # the transaction doesn't do, and an injected page can't change it. It changes when the tx does.
 
@@ -1199,8 +1199,6 @@ def _explanation(p, recipient: dict) -> list[str]:
     if p.recipient_source.startswith("external:"):
         lines.append(f"The recipient was taken from {p.recipient_source.removeprefix('external:')} (untrusted): "
                      "type its last 6 characters below to confirm it.")
-    # lines.append("Nothing is sent until you confirm in MetaMask. The signature works for this payment only: "
-                 # "it can't be reused and gives no one ongoing access to your wallet.")
     return lines
 
 
@@ -1272,7 +1270,7 @@ def authorise_proposal(pid: str, payload: AuthoriseRequest):
     value = int(p.tx["value"], 16)
     typed_text = payload.typed_amount.strip()
 
-    # <----- [ Untrusted recipient ] ----->
+    # ── untrusted recipient ─────────────────────────────────────────────────
     # A recipient taken from a web page or file must be confirmed by its last 6 characters.
     if p.recipient_source.startswith("external:"):
         suffix = payload.recipient_suffix.strip().lower()
@@ -1377,14 +1375,14 @@ def proposal_result(pid: str, payload: ResultRequest):
     wait = max(Config.receipt_timeout, CHAINS[Config.network].min_receipt_wait)
     progress.board.step(p.session_id, "mine", "running", f"waiting up to {wait:.0f}s")
 
-    # <----- [ Nonce check ] ----->
+    # ── nonce check ─────────────────────────────────────────────────────────
     # A nonce ahead of the chain can never be mined (MetaMask out of sync).
     if onchain.get("blockNumber") is None:
         chain_nonce = w3.eth.get_transaction_count(onchain["from"], "latest")
         if onchain["nonce"] > chain_nonce:
             _handle_nonce_gap(p, payload.tx_hash, onchain["nonce"], chain_nonce)  # raises
 
-    # <----- [ Wait for the receipt ] ----->
+    # ── wait for the receipt ────────────────────────────────────────────────
     # Only a mined, successful tx counts as done.
     log.info("[proposal %s] ▶ tx matches what you authorised — waiting for it to be mined (max %.0fs)",
              pid, wait)
@@ -1470,8 +1468,7 @@ def _get(pid: str):
 # ║                  API: PERMISSIONS AND LIMITS                  ║
 # ╚═══════════════════════════════════════════════════════════════╝
 
-# Policy updates need the wallet's signature and the next version. (Standing permissions,
-# "grants", are not built: TODO.md, P1.)
+# Policy updates need the wallet's signature and the next version.
 
 @app.get("/api/policy")
 def get_policy():
@@ -1872,7 +1869,7 @@ def get_audit_log():
 # One group per chat request ("flow"), plus everything that later happened to the payments it
 # created (authorise, sign, confirm: matched by proposal id). So a payment signed an hour later,
 # after other payments were started, still lands in its own group. Entries outside any request
-# (settings, contacts, startup checks) and entries written before flows existed stand alone.
+# (settings, contacts, startup checks) and entries without a flow id stand alone.
 
 def _when(ts: float | None) -> str | None:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) if ts else None
@@ -1924,7 +1921,7 @@ def _history() -> list[dict]:
                     "started": f"{first.get('date', '')} {first['time']}".strip(),
                     "updated": f"{last.get('date', '')} {last['time']}".strip(),
                     "entries": entries, "_order": (f"{first.get('date', '')} {first['time']}", first.get("ts", 0))})
-    # Newest first by when the group started. Entries older than "ts" sort by date and time only.
+    # Newest first by when the group started. Entries without "ts" sort by date and time only.
     out.sort(key=lambda g: g["_order"], reverse=True)
     for g in out:
         del g["_order"]
@@ -2011,7 +2008,7 @@ def answer_clarification(cid: str, payload: ClarificationAnswer):
 
 
 # ╔═══════════════════════════════════════════════════════════════╗
-# ║                     THE UI (make app)                         ║
+# ║                       THE UI (make app)                       ║
 # ╚═══════════════════════════════════════════════════════════════╝
 # The built React app (frontend/dist, made by `make setup`) is served at / next to /api, so one
 # process and one port do everything: http://127.0.0.1:8000. Mounted last, so every /api route

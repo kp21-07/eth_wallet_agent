@@ -1,3 +1,19 @@
+// =====================================================================
+//  Settings.jsx  —  the settings page, also the first-run screen
+// =====================================================================
+//
+//  Until the user finishes (or skips) it, the app opens here instead of the chat.
+//
+//    YOUR ACCOUNTS             the addresses you send from, each with its own limits (Accounts.jsx)
+//    LIMITS FOR ALL ACCOUNTS   total per day, typed confirmation, address-book-only
+//    ADDRESS BOOK              the people you pay (AddressBook.jsx)
+//    MODEL & SPEED ...         models, pages and files, network, connection (ModelSettings.jsx).
+//                              Not on the first-run screen, to keep it short.
+//
+//  Every limit is signed in MetaMask: an account's limits by that account, the shared settings
+//  by the primary account (or MetaMask's configured wallet while there are no accounts).
+// =====================================================================
+
 import { useEffect, useState } from "react";
 import { getPolicy, savePolicy, buildPolicyMessage, getAccounts, saveSetup } from "../api.js";
 import { signMessage } from "../wallet.js";
@@ -7,17 +23,6 @@ import { EthField, Status, Toggle, Section } from "./Fields.jsx";
 import AddressBook from "./AddressBook.jsx";
 import ModelSettings from "./ModelSettings.jsx";
 
-// "Settings" page. Also the first-run screen: until the user finishes (or skips) it, the app
-// opens here instead of the chat.
-//
-//   YOUR ACCOUNTS     the addresses you send from, each with its own limits (Accounts.jsx)
-//   SHARED SETTINGS   total per day for all accounts, typed confirmation, address-book-only
-//   ADDRESS BOOK      the people you pay (AddressBook.jsx)
-//   MODEL & SPEED     which local models run and how fast; content limits (ModelSettings.jsx).
-//                     Not on the first-run screen, to keep it short.
-//
-// Every limit is signed in MetaMask: an account's limits by that account, the shared settings
-// by any of your accounts. Standing permissions ("grants") are not built yet (TODO.md, P1).
 export default function Settings({ firstRun, onDone, onWalletChanged }) {
   const [policy, setPolicy] = useState(null);
   const [mine, setMine] = useState(null); // GET /api/accounts
@@ -154,17 +159,6 @@ function SharedSettings({ policy, signer, onSaved, forceOpen }) {
           checked={shared.only_address_book}
           onChange={(v) => change("only_address_book", v)}
         />
-        {/* Hidden for now: "block unlimited token approvals" is still part of the signed policy
-            (old saved policies must stay valid, and saving here keeps its value), but there is no
-            token approve() action to block yet — this wallet can only send ETH. Bring it back
-            once a token_approve action exists (see TODO.md).
-        <Toggle
-          label="block unlimited token approvals"
-          hint="refuse approve() for unlimited amounts"
-          checked={shared.block_unlimited_approvals}
-          onChange={(v) => change("block_unlimited_approvals", v)}
-        />
-        */}
 
         {problem && (
           <div className="flex items-start gap-2 text-amber">

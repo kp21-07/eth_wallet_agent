@@ -1,17 +1,23 @@
+// =====================================================================
+//  Privacy.jsx  —  the privacy page: who can see what, this machine, history
+// =====================================================================
+//
+//  Top to bottom:
+//    1. what left this machine  (per party, summed from the DISCLOSED audit entries;
+//                                without that summary: the fixed who-can-see-what table)
+//    2. this machine            (what runs locally + log redaction toggle)
+//    3. history                 (the audit log grouped per payment / request,
+//                                filter + export .json / .md)
+//
+//  Everything comes from the backend. Export is done here in the browser,
+//  from the data already loaded — nothing extra is sent anywhere.
+// =====================================================================
+
 import { useEffect, useState } from "react";
 import { getPrivacy, saveLogSettings, getHistory } from "../api.js";
 import { XIcon, AlertIcon, ChevronIcon, Dot } from "./Icons.jsx";
 import { Section } from "./Fields.jsx"; // same collapsible sections as the settings page
 
-// "Privacy" page (design 05), top to bottom:
-//   1. what left this machine  (per party, summed from the DISCLOSED audit entries;
-//                               older backends: the fixed who-can-see-what table)
-//   2. this machine            (what runs locally + log redaction toggle)
-//   3. history                 (the audit log grouped per payment / request,
-//                               filter + export .json / .md)
-//
-// Everything comes from the backend. Export is done here in the browser,
-// from the data already loaded — nothing extra is sent anywhere.
 export default function Privacy() {
   const [privacy, setPrivacy] = useState(null);
   const [history, setHistory] = useState(null);
@@ -86,7 +92,8 @@ function Disclosed({ summary }) {
 }
 
 // ---------------------------------------------------------------------
-// 1 (older backends). Table: rows = kinds of data, columns = who might see it.
+// 1 (fallback when GET /api/privacy has no `disclosed`). Table: rows = kinds of data,
+//    columns = who might see it.
 // ---------------------------------------------------------------------
 function Ledger({ ledger }) {
   return (
@@ -132,8 +139,8 @@ function accessColor(value) {
 }
 
 // ---------------------------------------------------------------------
-// 2. Everything runs on this machine (model, node, signer).
-//    The only setting left is whether logs keep names and memos.
+// 2. This machine: whether model, node and signer all run locally, and whether
+//    logs keep names and memos.
 // ---------------------------------------------------------------------
 function LocalSetup({ settings, onSaved }) {
   const [saving, setSaving] = useState(false);
@@ -142,7 +149,7 @@ function LocalSetup({ settings, onSaved }) {
     setSaving(true);
     try {
       await saveLogSettings({ redact_logs: value });
-      onSaved(); // reload: the "logs" column above depends on this
+      onSaved(); // reload: the ledger's "logs" column depends on this
     } finally {
       setSaving(false);
     }

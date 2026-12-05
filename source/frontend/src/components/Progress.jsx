@@ -1,14 +1,18 @@
+// =====================================================================
+//  Progress.jsx  —  live steps of a request or payment (GET /progress, see api.js)
+// =====================================================================
+//
+//    LiveProgress  — while the chat waits: one line, "<current step> · 5 steps · 12s", gently
+//                    changing colour; click it for every step so far
+//    Handled       — the same line once finished: "how this was handled · 9 steps · 31s"; while
+//                    the request still continues from that card, where it stands (trailStage)
+//    StepList      — the steps themselves (also used on the review & sign screen)
+//  Colours as elsewhere: green done, amber in progress / waiting, red failed.
+//  Times are whole seconds; with the 0.5 s polling the live one ticks once a second.
+// =====================================================================
+
 import { useState } from "react";
 import { AlertIcon, CheckIcon, ChevronIcon, Dot, XIcon } from "./Icons.jsx";
-
-// What the backend is doing for a request or payment, step by step (GET /progress, see api.js):
-//   LiveProgress  — while the chat waits: one line, "<current step> · 5 steps · 12s", gently
-//                   changing colour; click it for every step so far
-//   Handled       — the same line once finished: "how this was handled · 9 steps · 31s"; while
-//                   the request still continues from that card, where it stands (trailStage)
-//   StepList      — the steps themselves (also used on the review & sign screen)
-// Colours as elsewhere: green done, amber in progress / waiting, red failed.
-// Times are whole seconds; with the 0.5 s polling the live one ticks once a second.
 
 function time(value) {
   return value < 1 ? "<1s" : Math.floor(value) + "s";

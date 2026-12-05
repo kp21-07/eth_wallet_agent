@@ -1,3 +1,18 @@
+// =====================================================================
+//  App.jsx  —  page layout: top bar, sidebar, the open page, status bar
+// =====================================================================
+//
+//    ┌───────── TopBar (console | settings | privacy) ─────────┐
+//    │ Sidebar │  Console    or  Settings    or  Privacy        │
+//    └──────────────────────── StatusBar ───────────────────────┘
+//
+//  `page` decides which one is shown. No router needed for three pages.
+//  The console stays mounted (only hidden) while another page is open, so switching tabs keeps
+//  its state: a request that is still running, the review screen, unsent text.
+//  First run: until the user finishes (or skips) setup, the app opens on Settings.
+//  Before all that, a loading screen (Startup.jsx) waits for the backend and the local models.
+// =====================================================================
+
 import { useCallback, useEffect, useState } from "react";
 import { getWallet, getSessions, createSession, deleteSession, renameSession, getAccounts, getProgress } from "./api.js";
 import TopBar from "./components/TopBar.jsx";
@@ -8,17 +23,6 @@ import Privacy from "./components/Privacy.jsx";
 import StatusBar from "./components/StatusBar.jsx";
 import Startup from "./components/Startup.jsx";
 
-// Page layout:
-//
-//   ┌───────── TopBar (console | settings | privacy) ─────────┐
-//   │ Sidebar │  Console    or  Settings    or  Privacy        │
-//   └──────────────────────── StatusBar ───────────────────────┘
-//
-// `page` decides which one is shown. No router needed for three pages.
-// The console stays mounted (only hidden) while another page is open, so switching tabs keeps
-// its state: a request that is still running, the review screen, unsent text.
-// First run: until the user finishes (or skips) setup, the app opens on Settings.
-// Before all that, a loading screen (Startup.jsx) waits for the backend and the local models.
 export default function App() {
   const [page, setPage] = useState("console"); // "console" | "settings" | "privacy"
   const [firstRun, setFirstRun] = useState(false);

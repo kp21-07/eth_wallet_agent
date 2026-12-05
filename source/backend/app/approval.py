@@ -220,7 +220,7 @@ def is_explanation(txs: list[ProposedTx]) -> bool:
     return len(txs) == 1 and txs[0].kind is Kind.EXPLAIN
 
 
-# <----- [ Structured clarification: missing values filled in by the user ] ----->
+# ── structured clarification: missing values filled in by the user ──────────
 
 def plan_to_json(txs: list[ProposedTx]) -> str:
     """The plan in the model's own JSON format (placeholder values, never real ones)."""
@@ -405,7 +405,7 @@ def fill_missing(txs: list[ProposedTx], values: dict[str, str], redact: Callable
     return out
 
 
-# <----- [ Argument parsers (return canonical values) ] ----->
+# ── argument parsers (return canonical values) ──────────────────────────────
 
 ADDR = re.compile(r"0x[0-9a-fA-F]{40}")
 TXH = re.compile(r"0x[0-9a-fA-F]{64}")

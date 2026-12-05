@@ -1,15 +1,13 @@
 """The chains the app can use, chosen on the settings page (runtime_config.py, field "network").
 
 A fixed list, not a free URL: the node is trusted for balances, fees and receipts (it can't sign
-or move funds, but it could lie), so the user picks a network, never types an address. The
-problem statement asks for test accounts on a test network or a reproducible local one:
+or move funds, but it could lie), so the user picks a network, never types an address:
 
   * anvil    the local chain (RPC_URL): the default, what every test result comes from
   * sepolia  the public testnet the ecosystem uses for apps (SEPOLIA_RPC_URL; default: a public
              endpoint, which sees your IP and the addresses you use)
 
-Not offered: Ethereum mainnet (real funds; only test networks were tested) and Holesky (shut down
-in 2025). A node URL can carry an API key in its path, so only safe_url() of it is ever shown.
+Not offered: Ethereum mainnet (real funds; only test networks were tested). A node URL can carry an API key in its path, so only safe_url() of it is ever shown.
 """
 
 from __future__ import annotations

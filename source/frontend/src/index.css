@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 /*
-  Colour palette taken from the designs.
-  Use them in JSX like: bg-bg, bg-panel, border-line, text-muted, text-green ...
+  Font and colour palette. Use them in JSX like: bg-bg, bg-panel, border-line,
+  text-muted, text-green ...
 */
 @theme {
   --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;

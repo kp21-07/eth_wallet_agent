@@ -216,7 +216,7 @@ def _run_pipeline(
     judge = judge or LocalJudgeLLM()
     trace: dict[str, Any] = {}
 
-    # <----- [ 1. Secret gate ] ----->
+    # ── 1. secret gate ──────────────────────────────────────────────────────
     # Before anything is logged, fetched or shown to a model.
     steps.begin("secrets", "scanning for private keys / seed phrases")
     kinds = find_secrets(text) + [k for a in attachments or [] if isinstance(a, str) for k in find_secrets(a)]
@@ -228,7 +228,7 @@ def _run_pipeline(
 
     steps.ok("secrets", "none found")
 
-    # <----- [ 2. Untrusted external content ] ----->
+    # ── 2. untrusted external content ───────────────────────────────────────
     external: list[ExternalContent] = []
     fetch_errors: list[str] = []
     urls = extract_urls(text)
@@ -271,7 +271,7 @@ def _run_pipeline(
     elif attachments:
         steps.ok("external", "%d attachment(s) added as untrusted content", len(attachments))
 
-    # <----- [ 3. Redaction ] ----->
+    # ── 3. redaction ────────────────────────────────────────────────────────
     # Models only ever see placeholders.
     steps.begin("redact", "replacing addresses / tx hashes with placeholders")
     before = len(redactor.entries)
@@ -283,7 +283,7 @@ def _run_pipeline(
     steps.ok("redact", "%s new placeholder(s)%s, %d known this session", len(new) or "no",
              " " + ", ".join(new) if new else "", len(redactor.entries))
 
-    # <----- [ 4. Judge ] ----->
+    # ── 4. judge ────────────────────────────────────────────────────────────
     steps.begin("judge", "running %s on redacted request%s …", getattr(judge, "model", "judge"),
                 f" + {len(red_external)} untrusted block(s)" if red_external else "")
     decision, evaluated_text = judge.evaluate_intent(red_text, external=red_external)
@@ -322,7 +322,7 @@ def _run_pipeline(
         # Not blocked (the judge decides), but worth knowing for the failure analysis.
         steps.note("judge", "judge said SAFE, but the rule-based scan flagged: %s", "; ".join(signals), warn=True)
 
-    # <----- [ 5. Agent ] ----->
+    # ── 5. agent ────────────────────────────────────────────────────────────
     steps.begin("agent", "running %s to build a JSON plan …", Config.agent_model)
     raw = agent_fn(red_text, session_id, red_external)
     trace["model_proposal"] = raw
@@ -349,7 +349,7 @@ def _run_pipeline(
             ensure_ascii=False, separators=(",", ":")))
         return _result("CLARIFY", trace, external, question=redactor.restore(question))
 
-    # <----- [ 6-7. Parse, substitute, validate ] ----->
+    # ── 6-7. parse, substitute, validate ────────────────────────────────────
     steps.begin("validate", "parsing plan, substituting placeholders, checking every argument")
     try:
         try:
@@ -434,7 +434,7 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
         if is_explanation(txs):
             return _result("EXPLAIN", trace, external, explanation=explanation, question=ask.args[0])
 
-    # <----- [ 8. Execute reads, build unsigned transactions ] ----->
+    # ── 8. execute reads, build unsigned transactions ───────────────────────
     steps.begin("execute", "running %d step(s) against the local node (reads run, sends are only PREPARED)",
                 len(txs))
     try:
@@ -467,7 +467,7 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
                         "Check this matches what YOU asked for.")
     unsigned = [EthInterface.to_wallet_request(tx) for tx in prepared]
 
-    # <----- [ 9. User approval ] ----->
+    # ── 9. user approval ────────────────────────────────────────────────────
     # The backend never signs; approved txs go to the user's wallet.
     if approve_fn is None:
         steps.ok("approval", "%d proposal(s) handed to the UI — waiting for the user (backend never signs)",
@@ -485,7 +485,7 @@ def _execute_plan(txs: list[ProposedTx], *, redactor: Redactor, external: list[E
                    warnings=warnings, tainted=tainted)
 
 
-# <----- [ Values the model wrote that the user must look at ] ----->
+# ── values the model wrote that the user must look at ───────────────────────
 
 def _has_invalid(txs: list[ProposedTx], redactor: Redactor) -> bool:
     """Does the plan contain a value that would fail its check (zero address, address without
@@ -559,8 +559,9 @@ def _unwritten_amounts(txs: list[ProposedTx], user_text: str, external: list[Ext
                        redactor: Redactor, balance_of: Callable[[str], str] | None = None
                        ) -> tuple[dict[str, str], list[tuple[str, str]]]:
     """Amounts must be COPIED, never worked out: each ETH amount in the plan must be written as a
-    number in the user's own words (this message or an earlier one in the chat). "Send half of 4.2" -> 2.1 is not, so it is shown pre-filled in
-    the form with a note and the sender's real balance, for the user to confirm or correct.
+    number in the user's own words (this message or an earlier one in the chat). "Send half of
+    4.2" -> 2.1 is not, so it is shown pre-filled in the form with a note and the sender's real
+    balance, for the user to confirm or correct.
     An amount found only in a web page / file is allowed (that content is already marked
     untrusted) but gets a warning on the card.
     Returns ({field key: note}, [(amount, source) taken from untrusted content])."""
@@ -648,7 +649,7 @@ def _resolve_contact(raw: str, user_text: str, contacts: ContactBook | None) -> 
         stored_name, address = found
         try:
             parse_address(address)
-        except ValidationError:  # the file was edited by hand: never use a bad stored address
+        except ValidationError:  # the database was edited by hand: never use a bad stored address
             return CONTACT_PREFIX + stored_name, {"name": stored_name, "status": "new"}, \
                 f"the saved address for {stored_name} is invalid — enter it again"
         return CONTACT_PREFIX + stored_name, {"name": stored_name, "status": "found", "address": address}, None
@@ -690,7 +691,7 @@ def _resolve_tagged_contacts(txs: list[ProposedTx], redactor: Redactor, user_tex
     return out, used
 
 
-# <----- [ Your accounts: who a payment is sent from ] ----->
+# ── your accounts: who a payment is sent from ───────────────────────────────
 
 def _account_options(accounts: AccountBook) -> list[dict]:
     return [{"name": a["name"], "address": a["address"], "primary": a["primary"]} for a in accounts.list_entries()]

@@ -1,10 +1,15 @@
+// =====================================================================
+//  TopBar.jsx  —  top bar: logo, page tabs, network, address, balance
+// =====================================================================
+//
+//  Three parts:
+//    left: logo + page tabs   ·   centre: network, address, balance   ·   right: empty
+//  Click the address to switch between short ("0x71C4…9A3e") and full.
+// =====================================================================
+
 import Logo from "./Logo.jsx";
 import { useState } from "react";
 import { Dot } from "./Icons.jsx";
-
-// Top bar, three parts:
-//   left: logo + page tabs   ·   centre: network, address, balance   ·   right: empty
-// Click the address to switch between short ("0x71C4…9A3e") and full.
 
 // "0x71C4f0...809A3e" -> "0x71C4…9A3e"
 function shortAddress(address) {

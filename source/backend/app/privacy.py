@@ -2,13 +2,15 @@
 
 1. Secret gate   find_secrets()    input that looks like a key or seed phrase is refused before
                                    it reaches a model or a log
-2. Redaction     Redactor          models see <ADDR_n> / <TX_n> (and <AMT_n> for wei/gwei/... amounts) instead of real values; code puts
-                                   them back only into arguments of the matching type, and a raw
-                                   address in model output is rejected as fabricated
+2. Redaction     Redactor          models see <ADDR_n> / <TX_n> (and <AMT_n> for wei/gwei/...
+                                   amounts) instead of real values; code puts them back only into
+                                   arguments of the matching type, and a raw address in model
+                                   output is rejected as fabricated
 3. Log scrubbing redact_for_log()  logs never hold secrets or full addresses
 4. Safe fetching safe_fetch()      external content is fetched with SSRF guards and size limits
 
-These are heuristics; see CHANGES.md "Known limitations".
+These are heuristics: a secret in an unusual form (e.g. a seed phrase split by punctuation or
+written in another language) can get past the gate.
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ ANY_HEX64_RE = re.compile(r"(?<![0-9a-zA-Z])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-zA-Z]
 SENSITIVE_WORDS_RE = re.compile(r"private[\s_-]*key|secret|seed|mnemonic|recovery phrase|passphrase", re.I)
 PLACEHOLDER_RE = re.compile(r"<(ADDR|TX|AMT)_(\d+)>")
 # An amount in an Ether unit other than ETH ("50000 gwei"): replaced by <AMT_n> so the model copies
-# it instead of reasoning about the unit (it took gwei for a gas price). ETH amounts stay as text.
+# it instead of reasoning about the unit (it can mistake gwei for a gas price). ETH amounts stay as text.
 UNIT_AMOUNT_RE = re.compile(r"(?<![\w.,\-−])(?:\d+(?:\.\d+)?|\.\d+)\s*(?:wei|kwei|mwei|gwei|szabo|finney)\b", re.I)
 WORD_RE = re.compile(r"[a-z]+")
 MNEMONIC_MIN_WORDS = 12
@@ -106,7 +108,7 @@ class PlaceholderTypeError(RedactionError):
 class Entry:
     placeholder: str
     value: str
-    source: str  # "user" or "external:<url>"
+    source: str  # "user", "external:<source>", "contact:<name>" or "account:<name>"
 
 
 @dataclass
@@ -226,7 +228,7 @@ class FetchError(Exception):
 
 @dataclass(frozen=True)
 class ExternalContent:
-    source: str  # e.g. "web:example.com/invoice"
+    source: str  # "web:example.com/invoice" or "file:invoice.pdf"
     text: str
 
 

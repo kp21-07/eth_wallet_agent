@@ -1,8 +1,14 @@
+// =====================================================================
+//  Logo.jsx  —  the "sawal" logo
+// =====================================================================
+//
+//  Hover (or focus) it for the full name:
+//    Secure AI Wallet Access Layer   (initials highlighted)
+//  sawāl (सवाल) means "question": it asks before it acts.
+// =====================================================================
+
 import { LogoBar } from "./Icons.jsx";
 
-// The "sawal" logo. Hover (or focus) it for the full name:
-//   Secure AI Wallet Access Layer   (initials highlighted)
-// sawāl (सवाल) means "question": it asks before it acts.
 const WORDS = ["Secure", "AI", "Wallet", "Access", "Layer"];
 
 export default function Logo({ muted = false }) {

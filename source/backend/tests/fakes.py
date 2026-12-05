@@ -1,4 +1,4 @@
-"""Shared fakes for the offline tests and the security suite.
+"""Shared fakes for the offline tests and the end-to-end security harness.
 
   FakeChain        an Ethereum node in memory: balances, fees, signed txs, receipts. Records every
                    node call, so tests can check that only read / estimate calls are made.
@@ -167,9 +167,7 @@ def sign_with_wallet(chain: FakeChain, authorised_tx: dict, tamper: dict | None 
     return chain.mine(tx, **mine_kw)
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                          FAKE MODELS                          ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── fake models ─────────────────────────────────────────────────────────────
 
 class ScriptedJudge:
     """Fixed verdict. `marked` = parts it claims are unsafe (only used on UNSAFE)."""

@@ -1,3 +1,20 @@
+// =====================================================================
+//  Accounts.jsx  —  "your accounts" section of the settings page: the addresses you send FROM
+// =====================================================================
+//
+//    YOUR ACCOUNTS
+//    ┌──────────────────────────────────────────────────────────────────────┐
+//    │ main  primary   0xf39F…(full address)…2266   0.10 / tx · 0.25 / day 🗑 │
+//    │ savings         0x9b2E…(full address)…c41D   0.50 / tx · 1.00 / day 🗑 │
+//    │   ┌ edit panel (click a row): name, address, limits, make primary ┐ │
+//    │ [ name ] [ 0x… address ] [use MetaMask's account] [add · sign in MetaMask] │
+//    └──────────────────────────────────────────────────────────────────────┘
+//
+//  Adding an account, or changing its address, asks MetaMask to sign a short message FROM
+//  THAT ACCOUNT (proof you hold it; no gas). Its limits are signed by that account too, so
+//  MetaMask must be switched to it (the error says so if it isn't).
+// =====================================================================
+
 import { useState } from "react";
 import {
   getAccounts,
@@ -13,19 +30,6 @@ import { signMessage, currentAccount } from "../wallet.js";
 import { XIcon } from "./Icons.jsx";
 import { EthField, Status, RemoveButton, Section } from "./Fields.jsx";
 
-// "Your accounts" section of the settings page: the addresses you send FROM.
-//
-//   YOUR ACCOUNTS
-//   ┌──────────────────────────────────────────────────────────────────────┐
-//   │ main  primary   0xf39F…2266        0.10 / tx · 0.25 / day          🗑 │
-//   │ savings         0x9b2E…c41D        0.50 / tx · 1.00 / day          🗑 │
-//   │   ┌ edit panel (click a row): name, address, limits, make primary ┐ │
-//   │ [ name ] [ 0x… address ] [use MetaMask's account] [add · sign in MetaMask] │
-//   └──────────────────────────────────────────────────────────────────────┘
-//
-// Adding an account, or changing its address, asks MetaMask to sign a short message FROM
-// THAT ACCOUNT (proof you hold it; no gas). Its limits are signed by that account too, so
-// MetaMask must be switched to it (the error says so if it isn't).
 export default function Accounts({ data, onChanged, forceOpen }) {
   const [error, setError] = useState(null);
   const [open, setOpen] = useState(null); // name of the account whose edit panel is open

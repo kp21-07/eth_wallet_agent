@@ -55,9 +55,7 @@ def run(text, plan, accounts, **kw):
                                  agent_fn=lambda *a, **k: json.dumps({"0": plan}), **kw)
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                        THE ACCOUNT BOOK                       ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── the account book ────────────────────────────────────────────────────────
 
 def test_adding_an_account_needs_a_signature_from_it():
     book = AccountBook(None)
@@ -116,9 +114,7 @@ def test_an_account_edited_into_the_file_by_hand_is_ignored(tmp_path):
     assert AccountBook(path).list_entries() == []
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                    LIMITS PER ACCOUNT (POLICY)                ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── limits per account (policy) ─────────────────────────────────────────────
 
 def account_msg(acct, version, per_tx="0.50", daily="1.00"):
     return (f"{ACCOUNT_HEADER}\naccount: {acct.address}\nversion: {version}\n"
@@ -177,9 +173,7 @@ def test_policy_file_keeps_every_signed_part(tmp_path):
     assert make().account_limits(SAVINGS.address)[1] == 2
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                 THE SENDER OF A REQUEST (PIPELINE)            ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── the sender of a request (pipeline) ──────────────────────────────────────
 
 def test_no_sender_named_means_your_primary_account(monkeypatch):
     book = my_accounts(("savings", SAVINGS))
@@ -238,7 +232,7 @@ def test_without_an_account_book_nothing_changes():                             
     assert run(f"send 0.05 ETH to {PAYEE}", send("$ACTIVE_WALLET"), None)["status"] == "AWAITING_APPROVAL"
 
 
-# <----- [ Answering the sender field ] ----->
+# ── answering the sender field ──────────────────────────────────────────────
 
 def answer(res, values, accounts, add=()):
     return pipeline.complete_clarification("s", res["plan"], values, HANDLERS, fields=res["fields"],
@@ -276,9 +270,7 @@ def test_confirming_the_configured_wallet_while_you_have_no_accounts():
         answer(run(f"send 0.05 ETH to {PAYEE}", send("$ACTIVE_WALLET"), book), {"0.arg_0": STRANGER.address}, book)
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                             THE API                           ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── the API ─────────────────────────────────────────────────────────────────
 
 @pytest.fixture
 def client(monkeypatch):

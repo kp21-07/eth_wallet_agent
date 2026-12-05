@@ -83,9 +83,7 @@ def warm_up(model: str, system_prompt: str | None = None) -> bool:
         return False
 
 
-# ---------------------------------------------------------------------
-# For the settings page: what Ollama has, what is loaded, how fast it is
-# ---------------------------------------------------------------------
+# ── for the settings page: what Ollama has, what is loaded, how fast it is ──
 
 def installed_models(timeout: float = 5) -> list[str] | None:
     """Model names Ollama has pulled (GET /api/tags), or None if Ollama can't be reached."""

@@ -1,101 +1,75 @@
-# sawal frontend (console page)
+# SAWAL frontend
 
-React + Vite + Tailwind, plain JavaScript. It runs locally in the browser and talks
-to the Python (FastAPI) backend at `http://127.0.0.1:8000`.
+React + Vite + Tailwind, plain JavaScript. It runs in the browser and talks to the local FastAPI
+backend at `http://127.0.0.1:8000`. The frontend never sees keys and never builds a transaction:
+it passes the backend's exact transaction to MetaMask ([src/wallet.js](src/wallet.js)).
 
 ## Run it
 
+Normally you don't run it separately: `make setup` builds it and `make app` serves it (see
+`docs/README.md`). To work on the UI with live reload:
+
 ```bash
-cd frontend
-npm install
-npm run dev        # opens http://localhost:5173
+cd source/frontend
+npm ci
+npm run dev                          # http://localhost:5173, forwards /api to :8000
+VITE_USE_MOCK=true npm run dev       # without a backend: fake answers from mockBackend.js
 ```
 
-By default it uses **mock data**, so it works without the backend. Type these in
-the console to see each state:
-
-| Type this | You see |
-|---|---|
-| `pay 0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D 0.05 eth` | proposal to ravi.eth (in address book), 6 checks |
-| `pay 0x1111111111111111111111111111111111111111 0.05 eth` | proposal with "new address" warning |
-| `pay 0.05 eth` | asks "what address should I send it to?" — type the address |
-| `pay 0x…` (no amount) | asks "how much ETH should I send?" — type e.g. `0.05` |
-| `pay the invoice at example-studio.test/inv-0042` | untrusted content + blocked injection (click "details") |
-| `/` | command menu (↑ ↓ to move, Tab to complete, Enter to run) |
+After changing the UI, `make -C source build-ui` rebuilds what `make app` serves.
 
 ## Commands
 
-Typed in the console, handled in the frontend (no backend endpoint needed).
-List them in [src/commands.js](src/commands.js), handle them in `runCommand` in
-[src/components/Console.jsx](src/components/Console.jsx).
+Typed in the chat box, handled in the frontend ([src/commands.js](src/commands.js), `runCommand`
+in [src/components/Console.jsx](src/components/Console.jsx)).
 
 | Command | Does |
 |---|---|
 | `/help` | list commands |
 | `/balance` | show wallet balance |
 | `/address` | show your full wallet address |
-| `/cancel` | cancel all open proposals in this session |
-| `/permissions` | open the permissions & limits page |
+| `/cancel` | cancel all open proposals in this chat |
+| `/settings` | open the settings page |
 | `/privacy` | open the privacy page (who can see what + audit log) |
-| `/new` | start a new session |
+| `/new` | start a new chat |
 | `/clear` | clear the screen (history is kept on the backend) |
 
 ## Files
 
 ```
 src/
-  api.js            <- ALL backend calls + the JSON formats. Backend team: start here.
-  mockBackend.js    <- fake answers used while USE_MOCK = true
-  wallet.js         <- sends the approved tx to MetaMask (window.ethereum)
-  commands.js       <- list of / commands
-  App.jsx           <- page layout (top bar, sidebar, console, status bar)
+  api.js              <- every backend call and its JSON format (the API contract)
+  mockBackend.js      <- fake answers used with VITE_USE_MOCK=true
+  wallet.js           <- hands the approved tx to MetaMask (window.ethereum), signs messages
+  commands.js         <- the / commands
+  App.jsx             <- page layout (top bar, sidebar, console, status bar)
   components/
-    Console.jsx     <- chat list + input box, sends messages
-    Message.jsx     <- how each message type is drawn (user, clarify, proposal, untrusted, info, error)
-    ReviewSign.jsx  <- review & sign screen (3 columns, typed amount, sign)
-    Permissions.jsx <- permissions page: spending limits (signed in MetaMask)
-    Privacy.jsx     <- privacy page: who-can-see-what, local setup, audit log + export
-    Icons.jsx       <- small SVG icons (check, x, alert, enter …)
-    TopBar.jsx  Sidebar.jsx  StatusBar.jsx
-  index.css         <- colour palette
+    Console.jsx       <- chat, input box, attachments, @contact picker, message queue
+    Message.jsx       <- how each message type is drawn (clarify form, proposal, untrusted, info, error)
+    Progress.jsx      <- live steps of a request
+    ReviewSign.jsx    <- review & sign: what signing does, typed amount, recipient check, who will see it
+    Settings.jsx      <- settings page (also the first-run screen)
+    Accounts.jsx      <- your accounts and their limits (signed in MetaMask)
+    AddressBook.jsx   <- saved contacts
+    ModelSettings.jsx <- model, speed and content limits
+    Privacy.jsx       <- privacy page: who can see what, audit log, export
+    Startup.jsx       <- loading screen while the models warm up
+    Fields.jsx        <- shared form fields and collapsible sections
+    TopBar.jsx  Sidebar.jsx  StatusBar.jsx  Logo.jsx  Icons.jsx
+  index.css           <- colour palette
 ```
 
-## For the backend team
+## Backend API
 
-1. Read the comments at the top of `src/api.js`. They list every endpoint, the
-   request JSON and the response JSON, plus the 5 message types the console can draw.
-2. Implement those endpoints in FastAPI on port 8000 (Vite forwards `/api/*` there).
-3. Set `USE_MOCK = false` in `src/api.js`.
-
-Endpoints:
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET  | `/api/wallet` | network, address, balance, model, signer |
-| GET  | `/api/sessions` | session list |
-| POST | `/api/sessions` | new session |
-| GET  | `/api/sessions/{id}/messages` | chat history |
-| POST | `/api/sessions/{id}/messages` | user text in → sawal replies out (runs judge → LLM → approval layer) |
-| POST | `/api/proposals/{id}/cancel` | cancel an approval request |
-| GET  | `/api/policy` | global limits + policy version |
-| POST | `/api/policy` | new limits, **signed by the user in MetaMask** → backend checks signer + version |
-| GET  | `/api/privacy` | who-can-see-what ledger (built from current settings) + local settings |
-| POST | `/api/privacy/settings` | turn log redaction on / off |
-| GET  | `/api/audit-log` | audit log entries, oldest first |
-| GET  | `/api/proposals/{id}/review` | data for review & sign: proposed / authorised / will-be-signed + exact tx |
-| POST | `/api/proposals/{id}/authorise` | user typed amount → backend re-checks everything, returns the exact tx |
-| POST | `/api/proposals/{id}/result` | tx hash from MetaMask (or the error) → verify on chain, write audit log |
+`src/api.js` documents every endpoint with its request and response JSON; with the backend running,
+FastAPI's own list is at `http://127.0.0.1:8000/docs`.
 
 ## Signing flow
 
 ```
-review screen ──authorise──> backend re-checks (hash, expiry, single-use, policy, typed amount)
+review screen ──authorise──> backend re-checks (hash, expiry, single-use, limits, typed amount)
               <──── exact tx ─
               ──── tx ──────> MetaMask popup → user confirms → MetaMask signs + broadcasts
               <── tx hash ───
-              ──result(hash)─> backend checks the on-chain tx matches, writes ledger + audit log
+              ──result(hash)─> backend checks the on-chain tx matches, writes the audit log
 ```
-
-The frontend never sees keys and never builds the tx itself; it passes the backend's
-tx to MetaMask unchanged ([src/wallet.js](src/wallet.js)). In mock mode no MetaMask is
-needed, and a fake hash is returned.

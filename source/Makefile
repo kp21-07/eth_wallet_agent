@@ -60,7 +60,7 @@ reset-anvil:
 	@echo "NOW reset MetaMask too: Settings -> Advanced -> Clear activity tab data"
 	@echo "(otherwise MetaMask keeps using old nonces and transactions get stuck)."
 
-# ── one command (make setup once, then make app) ──────────────────────────────────────────────
+# ── one command (make setup once, then make app) ────────────────────────────
 setup:
 	@command -v uv >/dev/null || { echo "uv not found: install it from https://docs.astral.sh/uv/ (one line), then run make setup again"; exit 1; }
 	@command -v npm >/dev/null || { echo "npm not found: install Node.js 20+ (https://nodejs.org), then run make setup again"; exit 1; }

@@ -21,7 +21,7 @@ MetaMask is the only component that holds keys and signs.
   `fastapi`, `uvicorn`, `pydantic`, `web3`, `ollama`, `requests`, `beautifulsoup4`, `pypdf`.
   The tests also need `pytest` and `httpx`.
 - **UI packages** ([`package.json`](../source/frontend/package.json), locked in `package-lock.json`):
-  `react`, `react-dom`; to build it: `vite`, `@vitejs/plugin-react`, `tailwindcss`, `@tailwindcss/vite`.
+  `react`, `react-dom`, `@fontsource/jetbrains-mono` (the UI font, bundled); to build it: `vite`, `@vitejs/plugin-react`, `tailwindcss`, `@tailwindcss/vite`.
 
 ## Setup (Linux)
 
@@ -62,8 +62,10 @@ From inside `source/`, the same commands are `make setup` and `make app`.
 4. starts the backend on `127.0.0.1:8000`, which also serves the UI, and opens the browser once it
    is ready (a loading screen covers the model warm-up).
 
+For more detail, see [`source/backend/RUNNING.md`](../source/backend/RUNNING.md): every step of
+`make app`, prompts to try in the UI and what each should do, the malicious-invoice demo, what is
+saved between restarts, the settings and privacy pages, and how to read the backend log.
 
-We can assume that metamask is already installed and setup if not: 
 **MetaMask** (once):
 
 1. Add a network: RPC URL `http://127.0.0.1:8545`, chain id `31337`, currency `ETH`.
@@ -81,8 +83,24 @@ We can assume that metamask is already installed and setup if not:
 
 - **RAM:** the model (`gemma4:e4b`, shared by the assistant and the safety check) takes ~5–6 GB.
   The rest is for the OS, the browser and the backend.
-- **Disk:** the model is ~4 GB. The Python environment, the UI packages (68 MB) and the built UI
+- **Disk:** the model is ~4 GB. The Python environment, the UI packages and the built UI
   (0.5 MB) take the rest.
+- **Speed** (latest test run, 4 Dec, `gemma4:e4b` on Linux under WSL2; per-case times are in
+  [`tests/results/`](../tests/results/)): the safety check takes about 0.5 s per request (p95 0.8 s),
+  the assistant's plan about 7 s on average, and a whole request through every layer about 5 s at the
+  median (p95 10 s). After Ollama has unloaded the model, the first start reads both system prompts
+  again, which takes a few minutes on a CPU; the loading screen shows the steps.
 
 While SAWAL runs, everything stays on `127.0.0.1`. The only thing that leaves the machine is the
 request for a web page you ask it to read.
+
+## Running the tests
+
+```bash
+make -C source unit-tests   # the code's unit tests (seconds, no models)
+make -C tests tests-quick   # the test cases checked and replayed with scripted models (seconds)
+make -C tests tests         # the live tests with the real model (needs Ollama); results in tests/results/
+```
+
+A single case: `make -C tests test-end-to-end ONLY=MAL-12` (prints the result, saves nothing). The suites,
+the five test categories and every option are described in [`tests/README.md`](../tests/README.md).

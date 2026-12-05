@@ -29,7 +29,7 @@ def test_rename_is_saved_and_survives_a_restart(monkeypatch, dbfile):
 def test_the_first_message_names_a_new_chat_but_not_a_renamed_one(monkeypatch, dbfile):
     c = boot(monkeypatch, dbfile, fixed(awaiting()))
     c.post("/api/sessions/s1/messages", json={"text": "Pay the plumber please"})
-    assert titles(c) == ["pay-the-plumber"]                                  # automatic name, as before
+    assert titles(c) == ["pay-the-plumber"]                                  # automatic name
 
     new = c.post("/api/sessions").json()["id"]
     c.patch(f"/api/sessions/{new}", json={"title": "new-99 groceries"})

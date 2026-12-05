@@ -1,3 +1,5 @@
+"""Privacy controls (app/privacy.py): redaction to placeholders, the secret gate, log scrubbing and safe fetching."""
+
 import pytest
 
 from app.privacy import FetchError, PlaceholderTypeError, RedactionError, Redactor, find_secrets, redact_for_log, safe_fetch

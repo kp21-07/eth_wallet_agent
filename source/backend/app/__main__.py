@@ -1,4 +1,4 @@
-"""Start SAWAL with one command:   make app   (or, without make:  cd backend && uv run python -m app)
+"""Start SAWAL with one command:   make app   (or, without make:  cd source/backend && uv run python -m app)
 
 Run `make setup` once first (Python packages, the built UI). Then this:
   1. checks the UI is built and the port is free

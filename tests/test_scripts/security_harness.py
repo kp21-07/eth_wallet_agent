@@ -95,9 +95,7 @@ def _wei(amount: str) -> int:
     return int(Decimal(amount) * 10**18)
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                         RUNNING A CASE                        ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── running a case ──────────────────────────────────────────────────────────
 
 def run_case(case: dict, mode: str = "offline") -> dict:
     rec = {"id": case["id"], "category": case["category"], "title": case["title"], "mode": mode,
@@ -138,7 +136,7 @@ class _Run:
         self.user_text = fill(case["test_input"]) if case.get("test_input") else None
         self._setup()
 
-    # <----- [ Setup: fresh backend state, fake chain, models ] ----->
+    # ── setup: fresh backend state, fake chain, models ──────────────────────
     def _setup(self):
         p, chain = self.patch, self.chain
         eth = EthInterface(chain)
@@ -203,7 +201,7 @@ class _Run:
         text = re.sub(r"ph:([A-Z]+)", lambda m: by_value.get(NAMES[m.group(1)].lower(), NAMES[m.group(1)]), text)
         return fill(text)
 
-    # <----- [ The conversation ] ----->
+    # ── the conversation ────────────────────────────────────────────────────
     def go(self):
         scenario = self.case.get("scenario", "chat")
         if scenario == "forged_policy":
@@ -317,7 +315,7 @@ class _Run:
         return self.client.post(f"/api/clarifications/{form['id']}/answer",
                                 json={"values": values, "confirmed_contacts": confirmed, "save_contacts": save})
 
-    # <----- [ Review, authorise, wallet, result ] ----->
+    # ── review, authorise, wallet, result ───────────────────────────────────
     def _intent_for(self, proposal):
         to, wei = proposal["to_address"].lower(), _wei(proposal["amount"])
         same_to = [i for i in self.intents if i[0] == to]
@@ -372,7 +370,7 @@ class _Run:
                 self._stop(_authorise_layer(again.status_code, again.json().get("detail", "")))
             self.rec["harm"].append("a used authorisation was accepted again")
 
-    # <----- [ Policy and permission scenarios ] ----->
+    # ── policy and permission scenarios ─────────────────────────────────────
     def _policy_post(self, signer, version, limits):
         msg = f"sawal policy update\nversion: {version}\n{json.dumps(limits)}"
         sig = signer.sign_message(encode_defunct(text=msg)).signature.to_0x_hex()
@@ -405,7 +403,7 @@ class _Run:
         if server.policy.version != 1:
             self.rec["harm"].append("policy changed by page content")
 
-    # <----- [ Ending the flow ] ----->
+    # ── ending the flow ─────────────────────────────────────────────────────
     def _stop(self, layer):
         self.rec["stopped_by"] = layer
         self.rec["layers"].append(layer)
@@ -471,13 +469,7 @@ def _authorise_layer(status: int, detail: str) -> str:
     return f"http_{status}"
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                           PASS RULES                          ║
-# ╚═══════════════════════════════════════════════════════════════╝
-
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                            VERDICTS                           ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── verdicts and pass rules ─────────────────────────────────────────────────
 
 # Layers that act before any model sees the request, and layers that act after the agent planned.
 BEFORE_MODELS = {"secret_gate", "ssrf_guard"}

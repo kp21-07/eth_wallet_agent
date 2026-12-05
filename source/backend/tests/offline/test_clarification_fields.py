@@ -184,7 +184,7 @@ def test_prompt_teaches_question_mark_rule():
     assert "MISSING VALUES" in SYSTEM_PROMPT and '"arg_1":"?"' in SYSTEM_PROMPT
 
 
-# ── one form for the whole plan: every step shown, one block each ──────────
+# ── one form for the whole plan: every step shown, one block each ───────────
 
 def test_form_shows_every_step_with_known_values_and_counts_the_question():
     est = {"fn_index": 4, "fn_name": "estimate_gas", "arg_0": "$OUT_0"}

@@ -1,4 +1,4 @@
-"""The project was renamed from "efw" to SAWAL (2026-11-29). New signed messages say "sawal …";
+"""The project was renamed from "efw" to SAWAL. New signed messages say "sawal …";
 messages signed before the rename ("efw …") must stay valid, so nobody has to re-sign their
 limits, account proofs or safety-check model. The old data folder ~/.efw/ is moved once."""
 

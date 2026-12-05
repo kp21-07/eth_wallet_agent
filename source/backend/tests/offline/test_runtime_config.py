@@ -44,7 +44,7 @@ def signed_judge(rc, model, acct=ANVIL0, version=None):
     return message, sign(acct, message)
 
 
-# ---- unsigned values ----
+# ── unsigned values ─────────────────────────────────────────────────────────
 
 def test_defaults_until_something_changes(db):
     rc = make(db)
@@ -119,7 +119,7 @@ def test_hand_edited_values_are_ignored_on_load(db):
     assert len(rc.load_errors) == 3
 
 
-# ---- models ----
+# ── models ──────────────────────────────────────────────────────────────────
 
 def test_assistant_model_must_be_installed(db):
     rc = make(db)
@@ -199,7 +199,7 @@ def test_agent_schema_follows_max_steps(db):
     assert list(agent.output_schema()["properties"]) == ["0", "1"]
 
 
-# ---- API ----
+# ── API ─────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
 def api(db, monkeypatch):

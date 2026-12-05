@@ -34,9 +34,7 @@ def legacy_file(tmp_path, rows):
     return str(path)
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                        ONE LOCAL DATABASE                     ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── one local database ──────────────────────────────────────────────────────
 
 def test_contacts_live_in_sawal_db_next_to_the_app_data(sawal):
     book = ContactBook(sawal)
@@ -82,9 +80,7 @@ def test_stored_addresses_are_checksummed(sawal):
     assert book.find_contact("Alice")[1] == ALICE
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║               IMPORT FROM THE OLD SEPARATE FILE               ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── import from the old separate file ───────────────────────────────────────
 
 def test_old_contacts_file_is_imported_once_and_kept(tmp_path, sawal):
     legacy = legacy_file(tmp_path, [("Alice", ALICE), ("Bob", BOB)])

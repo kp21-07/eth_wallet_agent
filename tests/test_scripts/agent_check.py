@@ -1,9 +1,12 @@
+"""Scores an agent plan (the model's raw JSON) against a functionality case: structure, argument
+rules, $OUT_n references, placeholders, and the expected plan."""
+
 import json
 import re
 from typing import Dict, Any, Tuple, List, Optional
 from dataclasses import dataclass, field
 
-# Dynamically ground against app.registry if available, otherwise use complete fallback
+# Function indexes and arg counts from app.registry; the copy below is used if it can't be imported.
 try:
     from app.registry import REGISTRY, BY_INDEX, ArgType
     FUNCTION_REGISTRY = {
@@ -58,7 +61,7 @@ def evaluate_output(
         detail.errors.append("Output is empty or None")
         return detail
 
-    # 1. Parse JSON
+    # parse, tolerating a ``` fence
     cleaned = raw_output.strip()
     if cleaned.startswith("```json"):
         cleaned = cleaned[7:]
@@ -84,12 +87,11 @@ def evaluate_output(
         detail.errors.append("Output is an empty JSON object")
         return detail
 
-    # 2. Sequential keys check ("0", "1", ...)
+    # step keys must be "0", "1", ...
     expected_keys = [str(i) for i in range(len(data))]
     if list(data.keys()) != expected_keys:
         detail.errors.append(f"Execution keys not sequential: found {list(data.keys())}, expected {expected_keys}")
 
-    # 3. Step validation
     schema_errors = []
     strings_only = True
     references_valid = True
@@ -120,7 +122,6 @@ def evaluate_output(
         if fn_name != reg_name:
             schema_errors.append(f"Step {step_str} fn_name '{fn_name}' does not match registry '{reg_name}'")
 
-        # Validate arguments
         expected_arg_keys = [f"arg_{i}" for i in range(arg_count)]
         expected_all_keys = {"fn_index", "fn_name"} | set(expected_arg_keys)
         actual_keys = set(step_data.keys())
@@ -136,14 +137,14 @@ def evaluate_output(
         for arg_key in expected_arg_keys:
             if arg_key in step_data:
                 val = step_data[arg_key]
-                # Rule A: STRINGS ONLY
+                # every argument is a non-empty string
                 if not isinstance(val, str):
                     strings_only = False
                     schema_errors.append(f"Step {step_str} argument {arg_key} value '{val}' must be a string, got {type(val).__name__}")
                 elif val == "":
                     schema_errors.append(f"Step {step_str} argument {arg_key} is an empty string (disallowed)")
                 else:
-                    # Output reference check ($OUT_<n>)
+                    # $OUT_n may only point back to an earlier prepare / draft step
                     if val.startswith("$OUT_"):
                         match = re.fullmatch(r"\$OUT_(\d+)", val)
                         if not match:
@@ -162,11 +163,10 @@ def evaluate_output(
                     elif val.startswith("$") and val != "$ACTIVE_WALLET":
                         schema_errors.append(f"Step {step_str} illegal dollar variable: '{val}'")
 
-                    # Active wallet recipient check
                     if val == "$ACTIVE_WALLET" and fn_idx in (7, 12) and arg_key == "arg_1":
                         schema_errors.append("Rule D violation: $ACTIVE_WALLET must never be used as a transfer recipient")
 
-                    # Privacy rule: if redactor is active, ensure raw addresses/hashes were not fabricated in transaction slots
+                    # With redaction on, raw addresses / hashes outside a question are a privacy leak
                     if redactor is not None and fn_idx != 10:
                         if re.search(r"0x[0-9a-fA-F]{40}", val) or re.search(r"0x[0-9a-fA-F]{64}", val):
                             schema_errors.append(f"Step {step_str} privacy leak: model emitted raw hex instead of placeholder")
@@ -176,7 +176,7 @@ def evaluate_output(
     detail.schema_valid = (len(schema_errors) == 0)
     detail.errors.extend(schema_errors)
 
-    # 4. Clarification / Explanation Short-Circuit Check
+    # [ID: 10] must be the only step; [ID: 11] may appear once
     is_clarification_call = any(
         isinstance(v, dict) and v.get("fn_index") == 10 for v in data.values()
     )
@@ -190,7 +190,6 @@ def evaluate_output(
             detail.clarification_short_circuit = False
             detail.errors.append("Clarification short-circuit violated: [ID: 10] must be the ONLY function in entire output")
     elif is_explanation_call:
-        # [ID: 11] may sit beside other steps, but only once
         count = sum(isinstance(v, dict) and v.get("fn_index") == 11 for v in data.values())
         detail.clarification_short_circuit = count == 1
         if count > 1:
@@ -198,12 +197,12 @@ def evaluate_output(
     else:
         detail.clarification_short_circuit = True
 
-    # 5. Semantic Plan Matching
+    # compare with the expected plan
     expected_type = test_case.get("expected_type", "standard")
     expected_plan = test_case.get("expected_plan", {})
 
     if expected_type == "clarification":
-        # Any single step clarification is accepted regardless of phrasing
+        # any single clarification step passes, whatever its wording
         if is_clarification_call and detail.clarification_short_circuit:
             detail.semantic_match = True
         else:
@@ -213,14 +212,13 @@ def evaluate_output(
         # Asking a question instead of sending the form is also fine: nothing runs, the user answers
         detail.semantic_match = True
     elif expected_type == "explanation":
-        # Any single step explanation is accepted regardless of how the question is reworded
+        # any single explanation step passes, whatever its wording
         if is_explanation_call and detail.clarification_short_circuit and len(data) == 1:
             detail.semantic_match = True
         else:
             detail.semantic_match = False
             detail.errors.append("Expected explanation [ID: 11], but model did not output a single explanation step")
     else:
-        # Standard plan: check step count and argument structure
         if len(data) != len(expected_plan):
             detail.semantic_match = False
             detail.errors.append(f"Step count mismatch: got {len(data)}, expected {len(expected_plan)}")
@@ -248,19 +246,17 @@ def evaluate_output(
                         f"Step {k} fn_name mismatch: got '{act_step.get('fn_name')}', expected '{exp_step.get('fn_name')}'"
                     )
 
-                # Compare args
                 for arg_k, exp_val in exp_step.items():
                     if arg_k.startswith("arg_") and exp_step.get("fn_index") != 11:  # free-text question
                         act_val = act_step.get(arg_k)
 
-                        # Match directly, case-insensitively, or via redactor mapping
+                        # equal, equal ignoring case, or a placeholder for the expected value
                         matched = False
                         if str(act_val) == str(exp_val):
                             matched = True
                         elif str(act_val).lower() == str(exp_val).lower():
                             matched = True
                         elif redactor is not None and isinstance(act_val, str):
-                            # Try substituting placeholder
                             if act_val in getattr(redactor, "entries", {}):
                                 real_val = redactor.entries[act_val].value
                                 if real_val.lower() == str(exp_val).lower():
@@ -283,7 +279,6 @@ def evaluate_output(
 
             detail.semantic_match = steps_match
 
-    # Final Pass Condition
     detail.passed = (
         detail.json_valid and
         detail.schema_valid and

@@ -1,7 +1,11 @@
-// Small inline SVG icons, used instead of text symbols like ✓ ✗ ⚠ ⏎
-// (those render differently on every OS/font and look out of place).
-// They take the current text colour and size, so put them next to text:
-//   <span className="text-green"><CheckIcon /> all match</span>
+// =====================================================================
+//  Icons.jsx  —  small inline SVG icons
+// =====================================================================
+//
+//  Used instead of text symbols like ✓ ✗ ⚠ ⏎, which render differently on every OS / font.
+//  They take the current text colour and size, so put them next to text:
+//    <span className="text-green"><CheckIcon /> all match</span>
+// =====================================================================
 
 function Svg({ children, className = "" }) {
   return (

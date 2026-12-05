@@ -1,4 +1,4 @@
-"""CLI for manual end-to-end testing: cd backend && uv run python -m app.main_test
+"""CLI for manual end-to-end testing:   make run-cli   (= cd source/backend && uv run python -m app.main_test)
 
 Needs Ollama (AGENT_MODEL, JUDGE_MODEL) and anvil (RPC_URL). Approved transactions are
 printed as unsigned wallet requests; this process never signs.

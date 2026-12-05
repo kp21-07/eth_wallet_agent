@@ -1,20 +1,24 @@
+// =====================================================================
+//  AddressBook.jsx  —  "address book" section of the settings page: the people you pay
+// =====================================================================
+//
+//    ADDRESS BOOK
+//    ┌──────────────────────────────────────────────────────┐
+//    │ Alice      0x70997970C51812dc3A010C7d01b50e0d17dc79C8  added 28/11/2026  🗑 │
+//    │ ravi.eth   0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D                    🗑 │
+//    (click a row to edit it in place)
+//    │ [ name ] [ 0x… address ]                          [add] │
+//    └──────────────────────────────────────────────────────┘
+//
+//  "pay Alice" in the console uses these. The backend checks every value again;
+//  its error text (e.g. "a contact named 'Alice' already exists") is shown as-is.
+// =====================================================================
+
 import { useEffect, useState } from "react";
 import { getContacts, addContact, updateContact, deleteContact } from "../api.js";
 import { XIcon } from "./Icons.jsx";
 import { RemoveButton, Section } from "./Fields.jsx";
 
-// "Address book" section of the settings page.
-//
-//   ADDRESS BOOK
-//   ┌──────────────────────────────────────────────────────┐
-//   │ Alice      0x70997970C51812dc3A010C7d01b50e0d17dc79C8  added 28/11/2026  🗑 │
-//   │ ravi.eth   0x9b2E4c1a77d0e3f5b6a8c9d0e1f2a3b4c5d6c41D                    🗑 │
-//   (click a row to edit it in place)
-//   │ [ name ] [ 0x… address ]                          [add] │
-//   └──────────────────────────────────────────────────────┘
-//
-// "pay Alice" in the console uses these. The backend checks every value again;
-// its error text (e.g. "a contact named 'Alice' already exists") is shown as-is.
 export default function AddressBook({ forceOpen }) {
   const [contacts, setContacts] = useState(null); // null = still loading
   const [editing, setEditing] = useState(null); // name of the row being edited

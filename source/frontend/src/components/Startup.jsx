@@ -1,18 +1,21 @@
+// =====================================================================
+//  Startup.jsx  —  loading screen until the backend is up and the local models are loaded
+// =====================================================================
+//
+//  Polls GET /api/health every second:
+//    no answer        "starting the backend…"   (after 15 s: how to start it)
+//    models warming   "loading the AI models…"  with a timer and the backend's steps. Once the
+//                     model is in memory, "continue anyway" opens the app; the first message then
+//                     waits for the rest (reading ~8k tokens of instructions: minutes on a CPU).
+//    models failed    the problem + the command that fixes it, "try again" / "continue anyway"
+//  Calls onReady() once the models are ready (or the user continues anyway).
+// =====================================================================
+
 import Logo from "./Logo.jsx";
 import { useEffect, useRef, useState } from "react";
 import { getHealth, retryStartup } from "../api.js";
 import { AlertIcon } from "./Icons.jsx";
 import { StepList } from "./Progress.jsx";
-
-// Loading screen shown until the backend is up and the local models are loaded.
-// Polls GET /api/health every second:
-//   no answer        "starting the backend…"   (after 15 s: how to start it)
-//   models warming   "loading the AI models"   with a timer and the steps: load the model, the
-//                    safety check reads its instructions, the assistant reads its (~8k tokens:
-//                    minutes on a CPU after the model was unloaded). Once the model is in memory,
-//                    "continue anyway" opens the app; the first message then waits for the rest.
-//   models failed    the problem + the command that fixes it, "try again" / "continue anyway"
-// Calls onReady() once the models are ready (or the user continues anyway).
 
 const POLL_MS = 1000;
 

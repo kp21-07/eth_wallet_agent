@@ -192,12 +192,6 @@ def test_recipient_typed_by_the_user_needs_no_confirmation(client, monkeypatch):
     assert client.post(f"/api/proposals/{pid}/authorise", json={"typed_amount": "0.1"}).status_code == 200
 
 
-def test_verify_address_endpoint_is_gone(client, monkeypatch):
-    pid = _external_proposal(client, monkeypatch)
-    r = client.post(f"/api/proposals/{pid}/verify-address", json={"address": TO})
-    assert r.status_code in (404, 405)
-
-
 def test_other_statuses_map_to_message_types(client, monkeypatch):
     cases = [
         ({"status": "CLARIFY", "question": "Which asset?", "trace": {}}, {"type": "clarify"}),
@@ -222,7 +216,7 @@ def test_secret_is_not_stored_in_history(client, monkeypatch):
     assert "withheld" in client.get("/api/sessions/s1/messages").json()[0]["text"]
 
 
-# ── policy / privacy / audit log ──────────────────────────────────
+# ── policy / privacy / audit log ────────────────────────────────────────────
 
 from eth_account import Account
 from eth_account.messages import encode_defunct
@@ -262,7 +256,7 @@ def test_policy_update_requires_owner_signature_and_next_version(policy_client):
     assert [e["event"] for e in c.get("/api/audit-log").json()].count("POLICY") == 1
 
 
-# ── spending limits + policy file ──────────────────────────────────────────
+# ── spending limits + policy file ───────────────────────────────────────────
 
 def awaiting_eth(wei, amount_text):
     res = awaiting()
@@ -368,7 +362,7 @@ def test_audit_log_redacts_addresses_and_never_holds_secrets():
 
 
 
-# ── after signing: nonce gap, receipt ──────────────────────────────────────
+# ── after signing: nonce gap, receipt ───────────────────────────────────────
 
 def _authorised(client, monkeypatch):
     pid = propose(client, monkeypatch, awaiting())[-1]["id"]
@@ -450,7 +444,7 @@ def test_transaction_reads_are_shown_as_formatted_rows(client, monkeypatch):
     assert rows["Gas price"] == "1.765931281 gwei" and rows["Data"] == "none"
     assert rows["To"] == TO and rows["From"].startswith(FROM)
     assert status["rows"] == [["Transaction status", "SUCCESS"]]
-    assert shown["text"].startswith("read_transaction_details: {")   # plain text kept for logs / old clients
+    assert shown["text"].startswith("read_transaction_details: {")   # plain text too, for the logs
 
 
 

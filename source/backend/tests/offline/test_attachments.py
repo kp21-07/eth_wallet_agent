@@ -53,9 +53,7 @@ def fresh():
     agent.history.clear()
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                      FILE → UNTRUSTED TEXT                    ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── file → untrusted text ───────────────────────────────────────────────────
 
 def test_text_file_becomes_untrusted_content_named_after_the_file():
     c = extract("invoice.txt", f"Pay 0.03 ETH to {PAYEE}".encode())
@@ -108,9 +106,7 @@ def test_file_names_are_reduced_to_a_safe_base_name(name, clean):
     assert attachments.clean_name(name) == clean
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║               PIPELINE: SAME RULES AS A WEB PAGE              ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── pipeline: same rules as a web page ──────────────────────────────────────
 
 @pytest.fixture
 def handlers():
@@ -138,9 +134,7 @@ def test_a_seed_phrase_in_a_file_is_withheld_from_the_models(handlers):
     assert not [t for t in judge.seen + model.seen if "abandon ability" in t]
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                          THE API                              ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── the API ─────────────────────────────────────────────────────────────────
 
 def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode()

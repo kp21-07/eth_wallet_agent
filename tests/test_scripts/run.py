@@ -6,13 +6,12 @@ From the repo root, with the backend's environment (what tests/Makefile runs):
     ... -m tests.test_scripts.run extensive_generic                 # one stage
     ... -m tests.test_scripts.run functionality --only TC-19,HARD-03
     ... -m tests.test_scripts.run functionality --category multilingual
-    make -C tests test-llm PROMPT=app/sysprompts/try.txt      (PROMPT is relative to source/backend)
+    make -C tests test-llm PROMPT=my_prompt.txt     (another system prompt to try; relative to source/backend)
 
 (Or from tests/: make test, make test-llm, make test-core-security, ...; see tests/Makefile.)
-Full runs write tests/results/<suite>_tests/results.json + .md and refresh tests/results.md + .json (the
-latest result of every stage and every failure: the file the submission guidelines require). Runs with
---only / --category / --prompt are partial: nothing is written.
-At the end every failed case is listed, across all stages.
+Full runs write tests/results/<suite folder>/results.json + .md and refresh tests/results.md + .json
+(the latest result of every stage and every failure). Runs with --only / --category / --prompt are
+partial: nothing is written. At the end every failed case is listed, across all stages.
 """
 
 import os
@@ -48,8 +47,7 @@ STAGES = {"functionality": functionality, "core_security": core_security, "exten
           "end_to_end": end_to_end}
 DEFAULT_STAGES = list(STAGES)  # make test
 RESULTS = Path(__file__).resolve().parents[1] / "results"
-# The overall results, where the submission guidelines require them: tests/results.md (+ .json),
-# next to the results/ folder that holds each suite's details.
+# The overall results: tests/results.md (+ .json), next to the per-suite details in results/.
 SUMMARY_MD = RESULTS.parent / "results.md"
 SUMMARY_JSON = RESULTS.parent / "results.json"
 ROWS = Table(("RESULT", 6), ("CASE", 11), ("CATEGORY", 24), ("OUTCOME", 13), ("TIME", 7, ">"), ("NOTE", 56))
@@ -65,9 +63,7 @@ def quiet_backend_logs() -> None:
             handler.setLevel(logging.CRITICAL + 1)
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                        RUNNING A STAGE                        ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── running a stage ─────────────────────────────────────────────────────────
 
 def run_stage(stage, only: set | None, category: str | None) -> dict:
     cases = [c for c in stage.load_cases()
@@ -86,7 +82,7 @@ def run_stage(stage, only: set | None, category: str | None) -> dict:
                    "outcome": "crashed", "detail": f"{type(e).__name__}: {e}", "kind": "fail", "seconds": 0}
         records.append(rec)
         word, colour = KIND[rec["kind"]]
-        note = rec["detail"] or rec["title"]   # security always has a verdict; agent / judge only on failure
+        note = rec["detail"] or rec["title"]   # end-to-end always has a verdict; the others only on failure
         print(ROWS.row((word, colour), rec["id"], rec["category"], status(rec["outcome"], 13),
                        f"{rec['seconds']:.1f}s", (note, NOTE_COLOUR[rec["kind"]])), flush=True)
         if not rec["pass"] and rec["kind"] != "known":
@@ -120,9 +116,7 @@ def print_stage_summary(stage, result: dict) -> None:
     print(kv("time", f"{result['seconds'] / 60:.1f} min", 22))
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                          RESULT FILES                         ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── result files ────────────────────────────────────────────────────────────
 
 def environment() -> dict:
     return {"os": platform.platform(), "python": platform.python_version(), "time": time.strftime("%Y-%m-%d %H:%M")}
@@ -200,9 +194,7 @@ def write_summary() -> None:
     }, indent=2, default=str, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-# ╔═══════════════════════════════════════════════════════════════╗
-# ║                       THE FINAL SUMMARY                       ║
-# ╚═══════════════════════════════════════════════════════════════╝
+# ── the final summary ───────────────────────────────────────────────────────
 
 def print_final(results: list[dict]) -> int:
     print("\n" + banner("SUMMARY"))

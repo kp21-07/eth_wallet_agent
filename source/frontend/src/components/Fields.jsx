@@ -1,9 +1,9 @@
+// =====================================================================
+//  Fields.jsx  —  small form pieces shared by the settings page (Settings.jsx, Accounts.jsx, …)
+// =====================================================================
+
 import { useState } from "react";
 import { CheckIcon, XIcon, TrashIcon, ChevronIcon, InfoIcon } from "./Icons.jsx";
-
-// ---------------------------------------------------------------------
-// Small form pieces used by the settings page (Settings.jsx, Accounts.jsx)
-// ---------------------------------------------------------------------
 
 export function Status({ status }) {
   return (
@@ -122,7 +122,7 @@ export function RemoveButton({ onRemove, what = "remove" }) {
   );
 }
 
-// A collapsible settings section:  ▸ ACCOUNTS ............................ 2 accounts
+// A collapsible settings section:  ▸ YOUR ACCOUNTS ............... 2 · primary main
 // Open / closed is remembered per section in this browser (a convenience only: if storage is
 // blocked it just starts from `defaultOpen`). `open` forces it open (the first-run screen).
 // `count` goes after the title ("HISTORY (12)"); `extra` = controls on the right of the header

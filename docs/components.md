@@ -18,10 +18,9 @@ The architecture diagram, [`diagram/6621_architecture.svg`](../diagram/6621_arch
 | **Local storage** (`~/.sawal/`: SQLite + `policy.json`) | SQLite existing, JSON schema built | this machine (files mode 0600) | chats, payments, accounts, contacts, settings, the audit log (addresses shortened by default) | keys, seed phrases, page / file text (only flagged lines are kept) | no |
 | **Browser UI** (React, `source/frontend/`) | built | the browser, served by the access layer | what the access layer sends it | keys | no (it asks MetaMask) |
 | **Websites you link** | external | the internet | one plain GET from your IP, at that time | your request, addresses, wallet, anything else | no |
-| **Google Fonts** (the UI's font, JetBrains Mono) | external | the internet | a font request from your IP each time the UI loads, and the time | anything about your wallet, requests or chats | no |
 | **Public chain** | external | public | what any transfer makes public: from, to, amount, gas, time (data is always `0x`) | everything else | no |
 
-The privacy page in the app shows the same information as it actually happened: every DISCLOSED audit entry says which party learned what (§3.10).
+The privacy page in the app shows the same information as it actually happened: every DISCLOSED audit entry says which party learned what (§3.11).
 
 ## 2. Existing components we use
 
@@ -59,11 +58,17 @@ flowchart LR
     K --> L[[MetaMask<br/>you sign]]
     L --> M[After-signing check]
 
-    classDef model fill:#fde68a,stroke:#b45309,color:#000
-    classDef sign fill:#bbf7d0,stroke:#15803d,color:#000
-    classDef stop fill:#fecaca,stroke:#b91c1c,color:#000
-    class E,F model
+    %% Same colours as the architecture diagram: red = signing, amber = untrusted,
+    %% green = local model, blue = check enforced in code, grey = stopped.
+    classDef sign fill:#fdecea,stroke:#c0392b,color:#000
+    classDef untrusted fill:#fff4e0,stroke:#d68910,color:#000
+    classDef model fill:#eaf6ee,stroke:#1e8449,color:#000
+    classDef check fill:#eaf2fb,stroke:#2e86c1,color:#000
+    classDef stop fill:#f2f3f4,stroke:#566573,color:#000
     class L sign
+    class C untrusted
+    class E,F model
+    class B,D,G,K,M check
     class X stop
 ```
 
@@ -159,12 +164,11 @@ There are no standing permissions ("grants"): every payment is authorised on its
 | The model (fooled or wrong) | an invented recipient, a changed amount, an extra step | validation (no raw or invented addresses, typed arguments), amounts must be the user's own words, the form, the limits, the review screen; it can't sign |
 | The node | a wrong chain, misreporting a transaction | the chain id check at authorise; the after-signing comparison with what the user authorised; a remote node also sees the user's IP and addresses (shown on the privacy page) |
 | The access layer itself | — | holds no key: the worst it can do is propose something; MetaMask still shows the exact transaction, and the user confirms it |
-| Our team | — | runs nothing: no server, no keys, no telemetry; nothing leaves the machine apart from the pages the user links, the node calls (local with Anvil) and the UI font (§6) |
+| Our team | — | runs nothing: no server, no keys, no telemetry; nothing leaves the machine apart from the pages the user links and the node calls (local with Anvil) |
 
 ## 6. Limits we know about
 
 - A website sees the user's IP address and the time when a linked page is fetched (shown in the privacy page). A remote `RPC_URL` sees the user's addresses and IP.
-- The UI loads its font from Google Fonts (`source/frontend/index.html`), so Google sees the user's IP and when the UI is opened. Nothing about the wallet is sent; bundling the font locally removes it.
 - Only plain ETH transfers and reads are supported; token transfers, approvals and swaps are not.
 - Anyone who can write the user's files can restore an older signed policy (the user's own signature, still valid); out of scope ("assume the laptop is clean").
 - The safety check is a model: it can miss attacks and block legitimate requests. It is one layer; validation, the limits, the recipient check and the user's confirmation do not depend on it. Measured results and failures: [`tests/results/`](../tests/results/) and [`docs/failure_analysis.md`](failure_analysis.md).

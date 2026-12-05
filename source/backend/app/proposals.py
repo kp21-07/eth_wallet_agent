@@ -52,7 +52,7 @@ class Proposal:
     tx: dict                      # unsigned, hex-encoded wallet request
     action_hash: str
     model_args: dict              # what the model proposed (placeholders, raw strings)
-    recipient_source: str | None  # "user" | "external:<src>"
+    recipient_source: str | None  # the recipient's Redactor source: "user", "external:<src>", ...
     tainted: bool
     warning: str | None           # shown to the user (amber); informational, not a gate
     checks: list[dict]

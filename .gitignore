@@ -1,25 +1,11 @@
-old/
-
-# React
-node_modules/
-dist/
-
 # Python
 __pycache__/
 .venv/
-
-# Vim
-*.swp
-tags
-
-# pytest
 .pytest_cache/
 
-# Local anvil chain state (make run-anvil)
+# Frontend
+node_modules/
+dist/
+
+# Local chain state (make run-anvil / make app)
 .anvil/
-
-# Local environment settings: may hold a node URL with an API key (SEPOLIA_RPC_URL)
-.env
-
-# archives tests
-archive/

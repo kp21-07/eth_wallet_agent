@@ -28,7 +28,7 @@ from .contacts import ContactError, normalise_name
 log = logging.getLogger("app.accounts")
 
 PROOF_HEADER = "sawal account ownership"
-OLD_PROOF_HEADER = "efw account ownership"  # proofs signed before the rename stay valid
+OLD_PROOF_HEADER = "efw account ownership"  # proofs signed under the old "efw" name are still accepted
 
 
 class AccountError(ContactError):
@@ -110,7 +110,7 @@ class AccountBook:
                                   "(SELECT id FROM accounts WHERE removed = 0 ORDER BY added_at, id LIMIT 1)")
                 self.conn.commit()
 
-    # <----- [ Reading ] ----->
+    # ── reading ─────────────────────────────────────────────────────────────
 
     def list_entries(self) -> list[dict]:
         with self._lock:
@@ -146,7 +146,7 @@ class AccountBook:
     def name_taken(self, name: str) -> bool:
         return self.find(name) is not None
 
-    # <----- [ Changing ] ----->
+    # ── changing ────────────────────────────────────────────────────────────
 
     def _check_name(self, name, ignore: str | None = None) -> str:
         name = normalise_name(name)

@@ -234,7 +234,6 @@ class LocalJudgeLLM:
     def __init__(self, model_name: str | None = None):
         # None = follow Config.judge_model, which the settings page can change while running.
         self._model = model_name
-        # The judge's instructions: app/sysprompts/judge.txt (like the assistant's main.txt).
         self.system_prompt = JUDGE_PROMPT_PATH.read_text(encoding="utf-8")
 
     @property
@@ -277,7 +276,7 @@ class LocalJudgeLLM:
         compiled_context = []
         current_len = 0
 
-        # <----- [ 1. External content ] ----->
+        # ── 1. external content ─────────────────────────────────────────────
         # From the pipeline if given; otherwise fetch URLs / read files here (standalone use).
         if external:
             for item in external:
@@ -307,7 +306,7 @@ class LocalJudgeLLM:
                         compiled_context.append(block)
                         current_len += len(block)
 
-        # <----- [ 2. Build the prompt ] ----->
+        # ── 2. build the prompt ─────────────────────────────────────────────
         # The input is enclosed in markers with a random tag, new on every call (data delimiting /
         # "random sequence enclosure"). The input can't contain the closing marker, since it can't
         # know the tag, so text in a message or page can't pose as the end of the data.
@@ -317,7 +316,7 @@ class LocalJudgeLLM:
             final_evaluation_text += "\n\nEXTERNAL CONTEXT TO EVALUATE:\n" + "\n\n".join(compiled_context)
         final_evaluation_text += f"\n<<<END INPUT {tag}>>>"
 
-        # <----- [ 3. Ask the model ] ----->
+        # ── 3. ask the model ────────────────────────────────────────────────
         try:
             response = ollama.chat(
                 model=self.model,

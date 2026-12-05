@@ -1,11 +1,14 @@
-import { Dot, LockIcon } from "./Icons.jsx";
+// =====================================================================
+//  StatusBar.jsx  —  bottom strip: where the models run and who signs
+// =====================================================================
+//
+//    ● local models   assistant gemma4:e4b · safety check gemma4:e4b  │  signer MetaMask    🔒 keys stay in MetaMask
+//
+//  The dot is green when Ollama runs on this machine, amber when OLLAMA_URL points elsewhere
+//  (then the models do see your redacted requests on that machine). Wraps cleanly on narrow screens.
+// =====================================================================
 
-// Bottom strip: reminds the user where the models run and who signs.
-//
-//   ● local models   assistant gemma4:e4b · safety check gemma4:e4b  │  signer MetaMask    🔒 keys stay in MetaMask
-//
-// The dot is green when Ollama runs on this machine, amber when OLLAMA_URL points elsewhere
-// (then the models do see your redacted requests on that machine). Wraps cleanly on narrow screens.
+import { Dot, LockIcon } from "./Icons.jsx";
 
 function Item({ label, children }) {
   return (

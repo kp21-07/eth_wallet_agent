@@ -1,3 +1,7 @@
+// =====================================================================
+//  Console.jsx  —  the chat: messages, input box, attachments, @contact picker, queued messages
+// =====================================================================
+
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
   getMessages,
@@ -239,7 +243,9 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     }
   }
 
-  // ---------------- commands ----------------
+  // ---------------------------------------------------------------------
+  // Commands
+  // ---------------------------------------------------------------------
   async function runCommand(text) {
     const name = text.split(" ")[0].toLowerCase();
 
@@ -278,7 +284,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
           break;
         }
         case "/settings":
-        case "/permissions": // old name
+        case "/permissions": // alias, not listed in commands.js
           onNavigate("settings");
           break;
         case "/privacy":
@@ -345,7 +351,9 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     }
   }
 
-  // ---------------- proposals ----------------
+  // ---------------------------------------------------------------------
+  // Proposals
+  // ---------------------------------------------------------------------
   async function handleCancel(proposalId) {
     await cancelProposal(proposalId);
     // Mark that proposal as cancelled so its buttons disappear.
@@ -360,7 +368,7 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
   }
 
   // Called by the review screen after MetaMask sent the tx and the backend checked it.
-  // `result` = backend's answer from POST /result:
+  // `result` = the backend's answer from POST /api/proposals/{id}/result (reportResult):
   //   { status: "confirmed" | "submitted", message: "✓ confirmed in block 12 · fee …" }
   function handleSigned(proposalId, txHash, result) {
     setReviewingId(null);
@@ -375,7 +383,9 @@ export default function Console({ sessionId, sessionTitle, onNewSession, onNavig
     onWalletChanged(); // the balance changed — App re-reads it for the top bar
   }
 
-  // ---------------- clarification form ----------------
+  // ---------------------------------------------------------------------
+  // Clarification form
+  // ---------------------------------------------------------------------
   // The user filled in the missing values. The backend completes its stored plan
   // (no model call) and replies like POST /messages, usually with a proposal.
   // If the backend rejects a value, the error is thrown back to the form to show.

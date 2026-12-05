@@ -288,7 +288,7 @@ def test_prompt_teaches_contact_rule():
     assert "CONTACT NAMES" in SYSTEM_PROMPT and '"arg_1":"@alice"' in SYSTEM_PROMPT
 
 
-# ── Address book API (permissions page) ─────────────────────────────────────
+# ── address book API (settings page) ────────────────────────────────────────
 
 def test_address_book_crud(client, book):
     assert client.get("/api/contacts").json() == {"contacts": []}

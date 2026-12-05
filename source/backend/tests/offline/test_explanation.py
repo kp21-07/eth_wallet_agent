@@ -18,7 +18,7 @@ def test_says_what_is_sent_from_whom_to_whom_once(client, monkeypatch):
     assert lines[1] == "Network fee: at most 0.000063 ETH, paid on top of the amount."   # 21000 gas × 3 gwei
     assert lines[2].startswith("Public on anvil, forever: your address, the recipient, the amount and the time.")
     assert "Nothing else is attached" in lines[2]
-    assert len(lines) == 3   # the "nothing is sent until MetaMask" sentence was dropped (2026-11-29)
+    assert len(lines) == 3   # exactly three lines
 
 
 def test_it_follows_the_transaction_not_what_the_model_said(client, monkeypatch):

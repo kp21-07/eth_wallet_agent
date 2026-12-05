@@ -1,3 +1,18 @@
+// =====================================================================
+//  ReviewSign.jsx  —  the review & sign screen, opened over the console
+// =====================================================================
+//
+//  Shows three columns side by side so the user can compare them:
+//    MODEL PROPOSED  — what the LLM suggested
+//    YOU AUTHORISED  — what the user confirmed
+//    WILL BE SIGNED  — what is actually in the transaction
+//
+//  Signing steps when the user presses "sign":
+//    1. backend re-checks and returns the exact tx      (authorise)
+//    2. MetaMask shows its popup, signs and broadcasts   (sendWithMetaMask)
+//    3. backend is told the tx hash                      (reportResult)
+// =====================================================================
+
 import Logo from "./Logo.jsx";
 import { useEffect, useState } from "react";
 import { getReview, authorise, reportResult, getProgress } from "../api.js";
@@ -8,17 +23,6 @@ import { Section } from "./Fields.jsx";
 
 const POLL_MS = 500; // how often the signing steps are asked for (GET /progress)
 
-// "review & sign" screen (design 02). Opens over the console.
-//
-// Shows three columns side by side so the user can compare them:
-//   MODEL PROPOSED  — what the LLM suggested
-//   YOU AUTHORISED  — what the user confirmed
-//   WILL BE SIGNED  — what is actually in the transaction
-//
-// Signing steps when the user presses "sign":
-//   1. backend re-checks and returns the exact tx      (authorise)
-//   2. MetaMask shows its popup, signs and broadcasts   (sendWithMetaMask)
-//   3. backend is told the tx hash                      (reportResult)
 export default function ReviewSign({ proposalId, sessionId, sessionTitle, onClose, onSigned }) {
   const [review, setReview] = useState(null);
   const [typed, setTyped] = useState("");
@@ -52,7 +56,6 @@ export default function ReviewSign({ proposalId, sessionId, sessionTitle, onClos
     };
   }, [busy, error, sessionId, proposalId]);
 
-  // Load the review data.
   useEffect(() => {
     getReview(proposalId)
       .then(setReview)
@@ -203,7 +206,7 @@ export default function ReviewSign({ proposalId, sessionId, sessionTitle, onClos
                 </ul>
               )}
 
-              {/* Who will see this payment, per party. Older backends only send public / private. */}
+              {/* Who will see this payment, per party; without `disclosures`, the plain public / private lists. */}
               {review.disclosures ? (
                 <Disclosures rows={review.disclosures} neverShared={review.never_shared} />
               ) : (

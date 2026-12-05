@@ -2,7 +2,7 @@
  "run_id": "2026-11-22T16-36-43Z_dev-laptop_gemma4_e4b_cpu_dev",
  "machine": {
   "id": "dev-laptop",
-  "hostname": "kparjanya-Inspiron-16-5620",
+  "hostname": "dev-laptop",
   "cpu": "12th Gen Intel(R) Core(TM) i5-1240P",
   "threads": 16,
   "ram_gb": 15.5,
