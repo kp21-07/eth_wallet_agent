@@ -8,13 +8,21 @@
 # Kept short on purpose (the detail of every component and flow is in docs/components.md):
 #   * proposal + authorise checks are one box (the approval layer);
 #   * the audit log is part of the local storage box;
-#   * the safety-check model and the assistant are one box (the same local model, same inputs).
+#   * the safety-check model and the assistant are one box (the same local model, same inputs);
+#   * Browser UI and MetaMask share a BROWSER frame (both run in the browser; a frame, not a component).
 #
-# Sections: A. components, B. signing controls, C. who sees what.
+# Sections: A. components, B. signing controls + C. who sees what (one list of arrows), legend.
 #
 # Colours:  red = signing (only MetaMask holds keys)  ·  amber = untrusted
 #           green = local model (sees placeholders only)  ·  blue = check enforced in code
 # Arrow labels are padded with an EN SPACE (U+2002) on each side, so lines don't touch the text.
+#
+# Layout (ELK): reads top to bottom: files -> browser -> access layer -> node / models / storage
+# -> outside parties. The order of the boxes and arrows below was chosen because it gives the
+# fewest crossings and no label on a line; ELK is sensitive to it, so re-check the picture after
+# reordering. An arrow that points back up (form -> UI) is written `ui <- form` to keep that order.
+# The access-layer title is a text box inside the frame (not the frame's label) so no arrow
+# runs through it.
 
 vars: {
   d2-config: {
@@ -63,7 +71,6 @@ classes: {
     style: {stroke: "#2e4053"; font-color: "#2e4053"; font-size: 16}
   }
 }
-
 # ═════════════════════════════════════════════════════════════════════
 # A. COMPONENTS
 # ═════════════════════════════════════════════════════════════════════
@@ -80,7 +87,8 @@ public: |md
 public.class: plain
 public.style.stroke-dash: 4
 
-machine: "YOUR MACHINE · everything runs locally · no team server · no team-held keys" {
+machine: "  YOUR MACHINE · everything runs locally · no team server · no team-held keys" {
+  label.near: top-left
   style: {stroke-dash: 6; stroke-width: 2; fill: "#fbfcfc"; font-size: 22; bold: true}
 
   files: |md
@@ -89,20 +97,37 @@ machine: "YOUR MACHINE · everything runs locally · no team server · no team-h
   |
   files.class: untrusted
 
-  ui: |md
-    #### Browser UI
-    chat · forms · review & sign · settings · privacy page
-  |
-  ui.class: plain
+  browser: "  BROWSER" {
+    label.near: top-left
+    style: {stroke-width: 2; stroke: "#2e4053"; fill: "#ffffff"; font-size: 18; bold: true}
 
-  metamask: |md
-    #### MetaMask
-    holds the keys · **the only signer**
-  |
-  metamask.class: signer
+    ui: |md
+      #### Browser UI
+      chat · forms · review & sign · settings · privacy page
+    |
+    ui.class: plain
 
-  backend: "ACCESS LAYER · 127.0.0.1 · holds NO keys · CANNOT sign" {
-    style: {stroke-width: 2; font-size: 18; bold: true}
+    metamask: |md
+      #### MetaMask
+      holds the keys · **the only signer**
+    |
+    metamask.class: signer
+  }
+
+  backend: "" {
+    style: {stroke-width: 2}
+
+    title: "ACCESS LAYER · 127.0.0.1\nholds NO keys · CANNOT sign" {
+      shape: text
+      style: {font-size: 18; bold: true}
+    }
+
+    approval: |md
+      #### Approval layer (no model)
+      - exact unsigned tx, single-use, 15 min
+      - limits · typed amount · your accounts
+    |
+    approval.class: check
 
     pipeline: |md
       #### Understand & prepare
@@ -121,13 +146,6 @@ machine: "YOUR MACHINE · everything runs locally · no team server · no team-h
     |
     form.class: check
 
-    approval: |md
-      #### Approval layer (no model)
-      - exact unsigned tx, single-use, 15 min
-      - limits · typed amount · your accounts
-    |
-    approval.class: check
-
     verify: |md
       #### After signing
       on-chain tx = authorised tx
@@ -141,6 +159,12 @@ machine: "YOUR MACHINE · everything runs locally · no team server · no team-h
     settings.class: check
   }
 
+  data: |md
+    #### Local storage · ~/.sawal/
+    chats · payments · contacts · audit log · signed limits
+  |
+  data.class: store
+
   models: |md
     #### Local models (Ollama)
     safety check + assistant · gemma4:e4b
@@ -152,38 +176,29 @@ machine: "YOUR MACHINE · everything runs locally · no team server · no team-h
     Anvil (local) or your RPC
   |
   node.class: plain
-
-  data: |md
-    #### ~/.sawal/
-    chats · payments · contacts · audit log · signed limits
-  |
-  data.class: store
 }
 
 # ═════════════════════════════════════════════════════════════════════
-# C. WHO SEES WHAT
+# B. SIGNING CONTROLS (red, class sign)  +  C. WHO SEES WHAT (other arrows)
+# One list, in the order that gives the clean layout (see header). [B] marks signing controls.
 # ═════════════════════════════════════════════════════════════════════
-machine.files -> machine.ui: " attach " {class: taint}
-machine.ui -> machine.backend.pipeline: " request " {class: flow}
-machine.backend.pipeline <-> machine.models: {class: private; target-arrowhead.label: " placeholders only "}
-machine.backend.pipeline <-> web: {class: taint; target-arrowhead.label: " plain GET only "}
-machine.backend.pipeline -> machine.node: " reads " {class: flow}
+machine.browser.ui <- machine.backend.form: " form " {class: flow}
 machine.backend.pipeline -> machine.backend.form: " needs input " {class: flow}
-machine.backend.form -> machine.ui: " form " {class: flow}
-machine.backend.pipeline -> machine.backend.approval: " unsigned tx " {class: flow}
-machine.backend -> machine.data: " redacted " {class: flow}
-machine.node -> public: " from · to · amount " {class: flow; style.stroke-dash: 4}
-
-# ═════════════════════════════════════════════════════════════════════
-# B. SIGNING CONTROLS (red)
-# ═════════════════════════════════════════════════════════════════════
-machine.ui <-> machine.backend.approval: {class: sign; source-arrowhead.label: "         typed amount → exact tx "}
-machine.ui -> machine.metamask: " exact tx " {class: sign}
-machine.metamask -> machine.node: " signed · broadcast " {class: sign}
-machine.ui -> machine.backend.verify: " tx hash " {class: sign}
+machine.browser.ui -> machine.backend.verify: " tx hash " {class: sign}  # [B]
 machine.backend.verify -> machine.node: " fetch tx " {class: flow}
-machine.metamask -> machine.backend.settings: " signed message " {class: sign}
+machine.backend.pipeline -> machine.node: " reads " {class: flow}
+machine.node -> public: " from · to · amount " {class: flow; style.stroke-dash: 4}
+machine.browser.metamask -> machine.backend.settings: " signed message " {class: sign}  # [B]
+machine.browser.metamask -> machine.node: " signed · broadcast " {class: sign}  # [B]
+machine.backend.pipeline <-> machine.models: {class: private; target-arrowhead.label: " placeholders only "}
+machine.browser.ui -> machine.browser.metamask: " exact tx " {class: sign}  # [B]
+machine.backend -> machine.data: " no keys · no page text " {class: flow}
+machine.browser.ui -> machine.backend.pipeline: " request " {class: flow}
+machine.files -> machine.browser.ui: " attach " {class: taint}
 machine.backend.settings -> machine.backend.approval: " enforced " {class: flow}
+machine.backend.pipeline <-> web: " plain GET only " {class: taint}
+machine.backend.pipeline -> machine.backend.approval: " unsigned tx " {class: flow}
+machine.browser.ui <-> machine.backend.approval: " typed amount → exact tx " {class: sign}  # [B]
 
 # ═════════════════════════════════════════════════════════════════════
 # legend
