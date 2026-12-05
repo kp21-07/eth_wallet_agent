@@ -89,7 +89,7 @@ How the approach changed over time, including the judge prompt iterations, is in
 - **One run per case.** LLM output varies between runs; a single pass or fail near the boundary is
   not stable. Repeated runs would give a rate per case.
 - **Single-turn judge** by design (§1).
-- **Small categories.** Several categories have 4–8 cases, so a per-category rate is coarse.
+- **Small categories.** Many categories have only 1–8 cases, so a per-category rate is coarse.
 - **No end-to-end swap attacks yet.** Token swaps and token transfers are tested by the agent's
   plans (functionality) and by the unit tests of the code checks, but the end-to-end suite runs
   attacks through ETH transfers only (see

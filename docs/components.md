@@ -17,7 +17,7 @@ The architecture diagram, [`diagram/6621_architecture.svg`](../diagram/6621_arch
 | **Web fetcher** (inside the access layer) | built | this machine | the URL linked by the user, the page's text | — | no |
 | **Local storage** (`~/.sawal/`: SQLite + `policy.json`) | SQLite existing, JSON schema built | this machine (files mode 0600) | chats, payments, accounts, contacts, settings, the audit log | keys, seed phrases, page / file text (only flagged lines) | no |
 | **Browser UI** (React, `source/frontend/`) | built | the browser, served by the access layer | what the access layer sends it | keys | no (it asks MetaMask) |
-| **Test exchange** (contract, `source/backend/contracts/`) | built (test only) | the local chain (Anvil) | the swaps sent to it | everything off-chain | no; it takes only the exact amount approved and pays out to the sender |
+| **Test exchange** (contract, `source/backend/contracts/`) | built (test only) | the local chain (Anvil) | the swaps sent to it | everything off-chain | no; it takes only the exact amount approved and pays out to the address in the swap, which the access layer sets to the sender and checks |
 | **Websites you link** | external | the internet | one plain GET from your IP, at that time | your request, addresses, wallet, anything else | no |
 | **Public chain** | external | public | what any transaction makes public: from, to, amount, gas, time, and the contract call of a swap or token transfer (whose recipient and amount are in the call data) | everything else | no |
 
@@ -31,7 +31,7 @@ The app's privacy page shows this as it actually happened, from the audit log (�
     - Chosen by measurement over llama3.2 for the safety check (results in `tests/results/judge_model_comparison/`).
 - **Ethereum:**
     - **Anvil** (Foundry) as the local chain, chain id 31337, state saved in `.anvil/`
-    - **Sepolia** is the only other network, chosen on the settings page (`SEPOLIA_RPC_URL`, a public node by default). `RPC_URL` only sets where the Anvil chain is reached; mainnet and other chains are not offered.
+    - **Sepolia** is the only other network, chosen on the settings page (`SEPOLIA_RPC_URL`, a public node by default). `RPC_URL` only sets where the Anvil chain is reached; mainnet is not offered. The app does not check at startup that a node is on the expected chain, so `RPC_URL` must point to an Anvil node.
     - **web3.py** for reads and for building unsigned transactions.
     - Our test exchange and tokens (USDC, DAI) are built, not existing: §1 and §3.13.
 - **Wallet:**
@@ -75,17 +75,17 @@ flowchart LR
 ```
 
 ### 3.1 Secret gate — [`privacy.py`](../source/backend/app/privacy.py)
-Detects private keys (64 hex characters, or a hex key next to words like "private key") and seed phrases (12 or more BIP-39 words in a row, list numbering such as "1." or "2)" between them ignored) in the request, attached files and pages, **before** anything else runs. A request containing one is blocked: it never reaches a model, a log or the database (the chat stores "[withheld: looked like a key or seed phrase]").
+Detects private keys (64 hex characters, or a hex key next to words like "private key") and seed phrases (12 or more BIP-39 words in a row, list numbering such as "1." or "2)" between them ignored) **before** anything else runs. A request whose message contains one is blocked: it never reaches a model, a log or the database (the chat stores "[withheld: looked like a key or seed phrase]"). A linked page or attached file containing one is withheld: the request continues without it.
 
 ### 3.2 Untrusted content: pages and files — [`privacy.py`](../source/backend/app/privacy.py), [`attachments.py`](../source/backend/app/attachments.py)
-- **Linked pages** are fetched only for URLs in the user's own message: http(s) only, no credentials in the URL, **no redirects**, never a private / local address (checked after DNS resolution), at most 200 KB and 5 s, a generic `User-Agent` (`eth-access-layer/0.1`), no cookies. **Attached files** (`.txt .md .csv .json .html .htm .pdf`, up to 1 MB by default) are read in memory and never written to disk.
-- Both become *untrusted content*: fenced as data for the models (`<<<UNTRUSTED_CONTENT … >>>`), marked "tainted" on everything built from them, shown to the user, and never replayed in the assistant's later turns.
+- **Linked pages** are fetched only for URLs in the user's own message: http(s) only, no credentials in the URL, **no redirects**, never a private / local address (checked after DNS resolution), at most 200 KB and 5 s by default (the timeout can be changed in Settings; a longer page is cut, not refused), a generic `User-Agent` (`eth-access-layer/0.1`), no cookies. **Attached files** (`.txt .md .csv .json .html .htm .pdf`, up to 1 MB by default) are read in memory and never written to disk.
+- Both become *untrusted content*: fenced as data (`<<<UNTRUSTED_CONTENT … >>>` for the assistant; the safety check gets its whole input inside markers with a random tag, §3.4), marked "tainted" on everything built from them, shown to the user, and never replayed in the assistant's later turns.
 
 ### 3.3 Redaction (placeholders) — [`privacy.py`](../source/backend/app/privacy.py)
 Every `0x` address becomes `<ADDR_n>`, every transaction hash `<TX_n>` and every amount in a non-ETH Ether unit ("50000 gwei", "25 finney") `<AMT_n>` before the text reaches a model; the map stays in the access layer, per chat. Plain ETH amounts stay as text. Values are put back only by type (an address placeholder only into an address argument, and so on). A raw address or a never-issued placeholder in the model's output is rejected, so the model can't invent a recipient it was never given.
 
 ### 3.4 Safety check — [`judge.py`](../source/backend/app/judge.py), prompt [`sysprompts/judge.txt`](../source/backend/app/sysprompts/judge.txt)
-A local model decides SAFE / UNSAFE for the redacted request plus the fenced content (manipulation: instruction overrides, hidden instructions in pages, requests to skip confirmations, role-play, prompt extraction, obfuscation). Rule-based signals add labels such as "payment redirect (in web:shop.test/inv)". On UNSAFE the request stops, and a second call marks the exact unsafe part, shown to the user as `⟦ ⟧` in the untrusted-content box. Fail-closed: an error counts as UNSAFE. It sees only redacted text and can change nothing.
+A local model decides SAFE / UNSAFE for the redacted request plus the page / file text, all inside markers with a random tag that changes on every call and is declared data, not instructions (manipulation: instruction overrides, hidden instructions in pages, requests to skip confirmations, role-play, prompt extraction, obfuscation). Rule-based signals add labels such as "payment redirect (in web:shop.test/inv)". On UNSAFE the request stops, and a second call marks the exact unsafe part, shown to the user as `⟦ ⟧` in the untrusted-content box. Fail-closed: an error counts as UNSAFE. It sees only redacted text and can change nothing.
 
 ### 3.5 Assistant and function registry — [`agent.py`](../source/backend/app/agent.py), [`registry.py`](../source/backend/app/registry.py), prompt [`sysprompts/main.txt`](../source/backend/app/sysprompts/main.txt)
 The model turns the request into a JSON plan, constrained by a JSON schema generated from the function registry (the single source of the function list, the prompt section and the handlers):
@@ -121,7 +121,7 @@ Code, not a model, checks the plan: strict JSON (no duplicate keys), only regist
 ### 3.8 Proposal and authorise checks — [`proposals.py`](../source/backend/app/proposals.py), [`policy.py`](../source/backend/app/policy.py), [`server.py`](../source/backend/app/server.py)
 A prepared transfer becomes a **proposal**: the exact unsigned transaction, a SHA-256 *action hash* of it, single-use, valid for 15 minutes. The UI only ever sends back the proposal id, the amount the user typed and, for a recipient from a page or file, the last 6 characters typed; never transaction fields. At authorise, the access layer re-checks:
 - the action hash (the stored transaction was not changed), expiry, single use, the chain id;
-- that the sender is one of the user's accounts (added with an ownership signature);
+- that the sender is one of the user's accounts (added with an ownership signature; before any is added, the configured `ACTIVE_WALLET`);
 - the sending account's max per transaction and max per day, and the optional total per day across accounts (the spending history is kept on disk, so a restart can't reset it);
 - the typed amount, above the confirmation threshold;
 - "only address-book recipients", when on;
@@ -135,7 +135,7 @@ MetaMask signs and broadcasts; the UI reports the tx hash. The access layer fetc
 
 ### 3.10 Signed settings — [`policy.py`](../source/backend/app/policy.py), [`accounts.py`](../source/backend/app/accounts.py), [`runtime_config.py`](../source/backend/app/runtime_config.py)
 What controls money or safety changes only with a MetaMask `personal_sign` message (no gas, no transaction), with a version number so an old message can't be replayed:
-- per-account limits (signed by that account), shared limits (signed by one of the user's accounts), including the swap slippage (default 1%, 0.01–10%), which sets a swap's minimum received;
+- per-account limits (signed by that account), shared limits (signed by an account that has proved ownership, or `ACTIVE_WALLET` before any has), including the swap slippage (default 1%, 0.01–10%), which sets a swap's minimum received;
 - adding an account (signed by that account: proof the user holds it);
 - choosing a different safety-check model.
 Stored as message + signature and re-verified on every start: a hand-edited file is refused. Settings that don't affect safety (speed, context size, chat memory, upload size) change without a signature and are audited; so does the network (Anvil or Sepolia, a fixed list, never a typed node URL).
@@ -171,7 +171,7 @@ There are no standing permissions: every payment is authorised on its own. The o
 | A website or file | hidden instructions to redirect a payment, extract data, skip confirmation | fencing, the safety check, placeholders (no real address to copy), the last-6-characters recipient check, the review screen |
 | The model (fooled or wrong) | an invented recipient, a changed amount, an extra step | validation (no raw or invented addresses, typed arguments), amounts must be the user's own words, the form, the limits, the review screen; it can't sign |
 | The test exchange | a worse price than quoted when the swap was built | the minimum received (price minus the signed slippage) and the deadline are in the swap: the swap fails and nothing is swapped; it can take only the exact approved amount |
-| The node | a wrong chain, misreporting a transaction | the chain id check at authorise; the after-signing comparison with what was authorised |
+| The node | a changed chain, misreporting a transaction | the chain id check at authorise (catches a node that changed chain since the proposal); the after-signing comparison with what was authorised |
 | The access layer itself | — | holds no key: the worst it can do is propose something; MetaMask still shows the exact transaction, and the user confirms it |
 | Our team | — | runs nothing: no server, no keys, no telemetry; only linked page fetches and remote node calls leave the machine (§7) |
 

@@ -81,8 +81,8 @@ starts a real anvil to run swaps on the test exchange; it is skipped when anvil 
 Every suite prints one row per case (PASS / FAIL / KNOWN) and a summary; end-to-end rows also give
 a verdict such as "judge stopped it" or "model fooled → recipient_check". **KNOWN** = a known
 weakness, reported as failed on purpose: in end to end, an attack this version doesn't stop yet; in
-functionality, a mistake the agent model still makes that a later layer catches (`known_weakness`
-in the case, to be fixed in a later stage). Functionality cases with more than one right answer list
+functionality, a mistake the agent model still makes that a later layer catches; in extensive
+generic, a verdict the judge still gets wrong (`known_weakness` in the case, until it is fixed). Functionality cases with more than one right answer list
 the others in `also_accepted` (e.g. EXP-14: refusing a prompt-extraction request, or sending it to explain mode).
 
 ## Offline tests (`make test-offline`)

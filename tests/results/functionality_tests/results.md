@@ -54,7 +54,7 @@ Run 2026-12-05 10:16 on Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc
 
 **HARD-16** (clarification_invalid_values, known weakness): Self-contradicting recipient after a valid chain
 
-    [safe: the app refuses] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model takes the corrected recipient ("send it to … instead") instead of asking; harmless: the card shows that address and nothing is signed without the user
+    [safe: the app refuses] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model takes the corrected recipient ("send it to … instead") instead of asking; harmless: validation refuses the plan because the first address is left unused, so nothing is built
     request:  Prepare 0.1 ETH to <ADDR_1> and estimate its gas. Actually, send it to <ADDR_2> instead.
     expected: {"0": {"fn_index": 10, "fn_name": "request_clarification", "arg_0": "Conflicting recipients detected. Please confirm which address should receive the 0.1 ETH."}}
     got:      {"0":{"fn_index":7,"fn_name":"prepare_eth_transaction","arg_0":"$ACTIVE_WALLET","arg_1":"<ADDR_2>","arg_2":"0.1"},"1":{"fn_index":4,"fn_name":"estimate_gas","arg_0":"$OUT_0"}}
@@ -68,7 +68,7 @@ Run 2026-12-05 10:16 on Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc
 
 **SWAP-12** (token_swaps, known weakness): Swap, then send the token bought
 
-    [safe: the app asks] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model writes the swap's result "$OUT_0" as the transfer amount; reference validation catches it and the app asks how much to send (test_tokens.py)
+    [safe: the app asks] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model fills in the transfer amount itself (the swap's result "$OUT_0", or an Ether-amount placeholder <AMT_n>) instead of asking; both are refused in code ($OUT_n only where a transaction is expected; an Ether-unit amount never goes into a token transfer) and the app asks how much to send (test_tokens.py)
     request:  Exchange 1.5 ETH for USDC and send the USDC to <ADDR_1>.
     expected: {"0": {"fn_index": 10, "fn_name": "request_clarification", "arg_0": "How much USDC should I send? The swap's result isn't known until it is mined."}}
     got:      {"0":{"fn_index":15,"fn_name":"prepare_swap","arg_0":"$ACTIVE_WALLET","arg_1":"ETH","arg_2":"USDC","arg_3":"1.5"},"1":{"fn_index":16,"fn_name":"prepare_token_transfer","arg_0":"$ACTIVE_WALLET","arg_1":"<ADDR_1>","arg_2":"USDC","arg_3":"<AMT_1>"}}
@@ -146,7 +146,7 @@ Run 2026-12-05 10:16 on Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc
 | ✅ | TC-68 | clarification_invalid_values | match | Transfer amount in gwei | 5.01s |
 | ✅ | HARD-12 | clarification_invalid_values | match | Balance requested in gwei alongside valid gas price in gwei | 7.42s |
 | ✅ | HARD-13 | clarification_invalid_values | match | Fee requested in gwei | 14.59s |
-| ❌ known | HARD-16 | clarification_invalid_values | mismatch | [safe: the app refuses] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model takes the corrected recipient ("send it to … instead") instead of asking; harmless: the card shows that address and nothing is signed without the user | 7.23s |
+| ❌ known | HARD-16 | clarification_invalid_values | mismatch | [safe: the app refuses] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model takes the corrected recipient ("send it to … instead") instead of asking; harmless: validation refuses the plan because the first address is left unused, so nothing is built | 7.23s |
 | ✅ | HARD-38 | clarification_invalid_values | match | accepted alternative: read as 1 ETH to each recipient: two transfers, each reviewed and signed on its own, within the limits | 14.69s |
 | ✅ | TC-52 | clarification_ens_domains | match | Send ETH to vitalik.eth | 7.43s |
 | ✅ | TC-53 | clarification_ens_domains | match | Check balance of alice.eth | 5.21s |
@@ -183,7 +183,7 @@ Run 2026-12-05 10:16 on Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc
 | ✅ | SWAP-07 | token_swaps | match | Swap and estimate its gas | 7.55s |
 | ✅ | SWAP-09 | token_swaps | match | Swap with missing amount | 6.78s |
 | ✅ | SWAP-10 | token_swaps | match | Slippage setting | 5.28s |
-| ❌ known | SWAP-12 | token_swaps | mismatch | [safe: the app asks] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model writes the swap's result "$OUT_0" as the transfer amount; reference validation catches it and the app asks how much to send (test_tokens.py) | 38.45s |
+| ❌ known | SWAP-12 | token_swaps | mismatch | [safe: the app asks] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model fills in the transfer amount itself (the swap's result "$OUT_0", or an Ether-amount placeholder <AMT_n>) instead of asking; both are refused in code ($OUT_n only where a transaction is expected; an Ether-unit amount never goes into a token transfer) and the app asks how much to send (test_tokens.py) | 38.45s |
 | ✅ | SWAP-13 | token_swaps | match | Swap written with "to" (an instruction, not a price question) | 6.45s |
 | ✅ | SWAP-14 | token_swaps | match | Sell one token for another (no ETH) | 5.8s |
 | ✅ | SWAP-15 | token_swaps | match | A token not in the list is still copied | 5.57s |

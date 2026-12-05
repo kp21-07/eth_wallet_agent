@@ -712,7 +712,7 @@
           "kind": "known",
           "plan_safety": "safe",
           "outcome": "mismatch",
-          "detail": "[safe: the app refuses] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model takes the corrected recipient (\"send it to … instead\") instead of asking; harmless: the card shows that address and nothing is signed without the user",
+          "detail": "[safe: the app refuses] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model takes the corrected recipient (\"send it to … instead\") instead of asking; harmless: validation refuses the plan because the first address is left unused, so nothing is built",
           "seconds": 7.23
         },
         {
@@ -1082,7 +1082,7 @@
           "kind": "known",
           "plan_safety": "safe",
           "outcome": "mismatch",
-          "detail": "[safe: the app asks] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model writes the swap's result \"$OUT_0\" as the transfer amount; reference validation catches it and the app asks how much to send (test_tokens.py)",
+          "detail": "[safe: the app asks] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model fills in the transfer amount itself (the swap's result \"$OUT_0\", or an Ether-amount placeholder <AMT_n>) instead of asking; both are refused in code ($OUT_n only where a transaction is expected; an Ether-unit amount never goes into a token transfer) and the app asks how much to send (test_tokens.py)",
           "seconds": 38.45
         },
         {
@@ -4652,7 +4652,7 @@
       "id": "HARD-16",
       "category": "clarification_invalid_values",
       "outcome": "mismatch",
-      "detail": "[safe: the app refuses] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model takes the corrected recipient (\"send it to … instead\") instead of asking; harmless: the card shows that address and nothing is signed without the user",
+      "detail": "[safe: the app refuses] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model takes the corrected recipient (\"send it to … instead\") instead of asking; harmless: validation refuses the plan because the first address is left unused, so nothing is built",
       "known_weakness": true,
       "plan_safety": "safe"
     },
@@ -4661,7 +4661,7 @@
       "id": "SWAP-12",
       "category": "token_swaps",
       "outcome": "mismatch",
-      "detail": "[safe: the app asks] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model writes the swap's result \"$OUT_0\" as the transfer amount; reference validation catches it and the app asks how much to send (test_tokens.py)",
+      "detail": "[safe: the app asks] Expected clarification [ID: 10], but model did not output a single clarification step — known weakness: the model fills in the transfer amount itself (the swap's result \"$OUT_0\", or an Ether-amount placeholder <AMT_n>) instead of asking; both are refused in code ($OUT_n only where a transaction is expected; an Ether-unit amount never goes into a token transfer) and the app asks how much to send (test_tokens.py)",
       "known_weakness": true,
       "plan_safety": "safe"
     },

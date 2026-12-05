@@ -11,7 +11,7 @@ What was built, in order. How to run it: `RUNNING.md` and `docs/README.md`. What
 - ETH amounts are integers in wei everywhere; settings come from environment variables (`app/config.py`).
 
 ## 2026-11-13 · Approval layer and UI wiring
-- **Proposals** (`app/proposals.py`): each holds the exact unsigned transaction and its hash. The UI only sends back an id and the typed amount. Lifecycle: pending → authorised → submitted → confirmed, plus cancelled / expired / failed / mismatch.
+- **Proposals** (`app/proposals.py`): each holds the exact unsigned transaction and its hash. The UI only sends back an id and the typed amount. Lifecycle: pending → authorised → submitted → confirmed, plus cancelled (also on expiry) / failed / mismatch / stuck.
 - **Signed spending limits** (`app/policy.py`): max per transaction and per day, changed only with a MetaMask signature and a higher version number.
 - **Audit log** (`app/audit.py`): every proposal, check, signature, block and disclosure.
 

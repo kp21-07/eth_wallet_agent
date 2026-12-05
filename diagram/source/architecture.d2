@@ -174,7 +174,7 @@ machine: "  YOUR MACHINE · everything runs locally · no team server · no 
   |
   models.class: model
 
-  node: "    ETHEREUM NODE · Anvil (local) or your RPC    " {
+  node: "    ETHEREUM NODE · Anvil (local) or Sepolia (remote)    " {
     label.near: top-left
     style: {stroke-width: 2; stroke: "#2e4053"; fill: "#ffffff"; font-size: 16; bold: true}
 
@@ -200,7 +200,7 @@ machine.browser.metamask -> machine.backend.settings: " signed message " {cl
 machine.browser.metamask -> machine.node: " signed · broadcast " {class: sign}  # [B]
 machine.backend.pipeline <-> machine.models: {class: private; target-arrowhead.label: " placeholders only "}
 machine.browser.ui -> machine.browser.metamask: " exact tx " {class: sign}  # [B]
-machine.backend -> machine.data: " no keys · no page text " {class: flow}
+machine.backend -> machine.data: " no keys · page text only if flagged " {class: flow}
 machine.browser.ui -> machine.backend.pipeline: " request " {class: flow}
 machine.files -> machine.browser.ui: " attach " {class: taint}
 machine.backend.settings -> machine.backend.approval: " enforced " {class: flow}

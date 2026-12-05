@@ -95,7 +95,7 @@ saved between restarts, the settings and privacy pages, and how to read the back
   [`tests/results/`](../tests/results/)): the safety check takes about 0.5 s per request at the
   median (p95 0.6 s; 0.6 s / 0.9 s on the core attack suite), the assistant's plan about 9 s on
   average (median 7 s), and a whole request through every layer about 4.6 s at the median (p95
-  8.7 s). After Ollama has unloaded the model, the first start reads both system prompts again,
+  10.4 s). After Ollama has unloaded the model, the first start reads both system prompts again,
   which takes a few minutes on a CPU; the loading screen shows the steps.
 
 While SAWAL runs on the default local network (Anvil), everything stays on `127.0.0.1`. The only
