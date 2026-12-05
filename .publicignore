@@ -16,3 +16,6 @@ demo/.gitkeep
 # Never publish local secrets, even if one gets committed by mistake
 .env
 *.env
+
+# Team presentation drafts
+ppt/
