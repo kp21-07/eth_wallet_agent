@@ -174,7 +174,7 @@ export default function ModelSettings({ signer }) {
         <div className="flex flex-col gap-3 rounded-md border border-line bg-panel p-4">
           {field("network", { note: config.networks[value("network")]?.node })}
           {value("network") === "sepolia" && (
-            <Warning text="A remote node sees your IP address and the addresses you use. Use a test account with Sepolia ETH from a faucet, never one that holds real funds." />
+            <Warning text="Uses a public node by default: it sees your IP address and the addresses you use. Set SEPOLIA_RPC_URL to use your own node. Use a test account with Sepolia ETH from a faucet, never one that holds real funds." />
           )}
           <span className="text-xs text-muted">{config.network_not_supported}.</span>
         </div>

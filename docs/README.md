@@ -101,6 +101,8 @@ saved between restarts, the settings and privacy pages, and how to read the back
 While SAWAL runs on the default local network (Anvil), everything stays on `127.0.0.1`. The only
 thing that leaves the machine is the request for a web page you ask it to read. On Sepolia, or with
 a remote `RPC_URL`, the node requests also go out: that node sees your IP and the addresses you use.
+The Sepolia node is a public one only as a convenience default: set `SEPOLIA_RPC_URL` to your own node
+(e.g. a local Geth or Reth synced to Sepolia), so no third-party node sees your IP next to your addresses.
 
 ## Running the tests
 
