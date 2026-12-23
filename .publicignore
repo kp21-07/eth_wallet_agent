@@ -19,3 +19,9 @@ demo/.gitkeep
 
 # Team presentation drafts
 ppt/
+
+# Root .gitignore
+.gitignore
+
+# Demo video: over GitHub's 100 MB limit; the link is in demo/6621_demo.txt
+demo/6621_demo.mp4

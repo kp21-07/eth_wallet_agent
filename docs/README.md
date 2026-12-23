@@ -5,6 +5,8 @@ node (Anvil, the default network), the access layer (a FastAPI backend on `127.0
 your browser. Choosing Sepolia in the settings (or a remote `RPC_URL`) uses a remote node instead.
 MetaMask is the only component that holds keys and signs.
 
+The link to the demo video is in [`demo/6621_demo.txt`](../demo/6621_demo.txt).
+
 ## Dependencies
 
 | Tool | Version | Used for |
